@@ -1,0 +1,120 @@
+name: Deploy GitHub Pages
+
+on:
+  schedule:
+    # 每日 UTC 04:00（台北時間 UTC+8 中午 12:00）自動抓取最新比價資料並部署
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+    inputs:
+      refresh_steam:
+        description: '強制重新抓取全部 Steam 元資料（預設 false 僅對新 AppID 增量補抓）'
+        required: false
+        default: false
+        type: boolean
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - 'README.md'
+      - 'LICENSE'
+      - 'start.bat'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Fetch Data & Build Static Site
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Compute Steam cache key metadata
+        id: cache-meta
+        shell: bash
+        run: |
+          echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Steam metadata & tags
+        uses: actions/cache@v4
+        with:
+          path: |
+            data/steam_meta.json
+            data/steam_tags.json
+          key: steam-meta-${{ steps.cache-meta.outputs.week }}-${{ github.run_id }}
+          restore-keys: |
+            steam-meta-${{ steps.cache-meta.outputs.week }}-
+            steam-meta-
+
+      - name: Fetch IndieGala prices & build SQLite database
+        shell: bash
+        env:
+          REFRESH_STEAM: ${{ inputs.refresh_steam || false }}
+        run: |
+          set -euo pipefail
+          mkdir -p data
+
+          EXTRA_ARGS=()
+          if [ "${REFRESH_STEAM}" = "true" ]; then
+            EXTRA_ARGS+=(--refresh-steam)
+          fi
+
+          # 當 data/catalog_regions/ 為空且未帶 --skip-catalog 時，fetch_data.py 會依序抓取最新匯率、
+          # 109 幣別全站 RSS 並自動執行商店全目錄掃描（避免使用會啟用離線 RSS 的 --catalog-region）；
+          # 若雲端 IP 掃描商店目錄遇限流失敗，則以 --skip-catalog --use-cache 無縫沿用剛下載之最新 RSS 建庫。
+          echo "=== 開始抓取最新匯率、109 幣別 RSS 與商店全目錄 ==="
+          if python fetch_data.py --workers 2 --catalog-workers 4 "${EXTRA_ARGS[@]}"; then
+            echo "=== 完整建庫成功（RSS + 商店全目錄 + Steam 元資料） ==="
+          else
+            echo "::warning::商店全目錄掃描或首次抓取失敗，自動降級為純 109 幣別 RSS 模式重跑（重用已下載快取）..."
+            python fetch_data.py --skip-catalog --use-cache --workers 2 "${EXTRA_ARGS[@]}"
+          fi
+
+      - name: Build static site bundle (dist/)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python build_static_site.py --db data/indiegala.db --out dist
+          test -f dist/index.html
+          test -f dist/style.css
+          test -f dist/app.js
+          test -f dist/.nojekyll
+          test -f dist/data/manifest.json
+          test -f dist/data/catalog.json.gz
+          test -f dist/data/prices_major.json.gz
+          test -f dist/data/prices_all.json.gz
+          test -f dist/data/details_extra.json.gz
+          ls -lh dist/ dist/data/
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

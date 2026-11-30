@@ -1,6 +1,9 @@
 # IndieGala 全球跨區比價工具
 
-本機執行的 IndieGala 全站跨區比價、商店全目錄補齊、Steam 評價整合與篩選系統，採用 **Python 3.12 標準庫 + SQLite (WAL / FTS5) + 原生 HTML/CSS/ES Module + Apple 26 (Liquid Glass) 液態玻璃介面與純 SVG 美術系統** 建置，**零外部套件與 CDN 依賴**。
+> **線上版（GitHub Pages，免安裝即開即用）**：[**https://superboy234.github.io/indiegala-price-compare/**](https://superboy234.github.io/indiegala-price-compare/)  
+> 由 GitHub Actions 每日台北時間中午 12:00（UTC 04:00）自動抓取最新全站匯率與價格並打包為靜態 Gzip 資料包，瀏覽器端原生解壓即時比價。
+
+同時支援本機執行的 IndieGala 全站跨區比價、商店全目錄補齊、Steam 評價整合與篩選系統，採用 **Python 3.12 標準庫 + SQLite (WAL / FTS5) + 原生 HTML/CSS/ES Module + Apple 26 (Liquid Glass) 液態玻璃介面與純 SVG 美術系統** 建置，**零外部套件與 CDN 依賴**。
 
 支援全站 109 種幣別即時匯率換算、自動排除無庫存與禁售國假低價（預設排除 `RUB` 俄羅斯盧布與異常匯率幣別，仍可手動勾選），並支援透過商店全目錄補齊官方 RSS 漏掉的 SEGA / ATLUS（Persona 全系列）、Capcom、Bandai 等數千款商品，搭配 Valve 官方免 Key API 自動補齊 Steam 繁體中文譯名、發行商、開發商、好評率、評論數與遊戲類型標籤。
 
@@ -35,14 +38,18 @@ indiegala-price-compare/
 ├── catalog_sync.py      # 全站商店目錄（/games/ajax/all）地區快照掃描與 VPN 多區疊加工具
 ├── steam_enrich.py      # Valve 官方免 Key API 批次增量抓取與快取 Steam 繁中元資料與標籤清單
 ├── fetch_data.py        # 匯率 API + IndieGala RSS + 商店全目錄 + Steam 元資料整合建庫腳本
+├── build_static_site.py # GitHub Pages 靜態站點打包器（輸出緊湊 Gzip JSON 資料包至 dist/）
 ├── server.py            # 本機多執行緒 HTTP 伺服器（REST API + /api/lucky + 靜態前端 + CSV 匯出）
 ├── start.bat            # Windows 一鍵啟動腳本（缺庫自動引導建庫）
+├── .github/workflows/
+│   └── deploy-pages.yml # GitHub Actions 每日自動抓取、建置與部署 GitHub Pages 工作流程
 ├── LICENSE              # MIT License
 ├── README.md            # 使用說明書
 ├── static/
 │   ├── index.html       # 比價儀表板前端頁面（SVG Sprite、幾何背景、雙頭拉桿、分類膠囊、原生 dialog）
 │   ├── style.css        # 介面樣式（Apple 26 Liquid Glass、亮暗主題、雙頭滑桿分離規則、互動特效）
 │   └── app.js           # 前端互動邏輯（多區/單區比價、類型與高評價篩選、幸運輪盤、SVG 特效引擎）
+├── dist/                # 執行 build_static_site.py 後產生的靜態部署目錄（不納入版控）
 ├── data/                # 執行 fetch_data.py 後自動產生（不納入版控）
 │   ├── indiegala.db     # 本機 SQLite 資料庫
 │   ├── fx_rates.json    # 最新 USD 匯率快取（來源：open.er-api.com）
@@ -149,6 +156,34 @@ python fetch_data.py
 ```
 
 既有 Steam 商品元資料會以增量方式重用快取，僅補抓新上架或尚未快取的 Steam AppID。建庫完成後直接重新整理瀏覽器頁面即可看到最新價格（伺服器每個請求皆開立短生命週期 SQLite 連線，無需重啟 `server.py`）。
+
+---
+
+## 線上版與靜態站點建置（GitHub Pages）
+
+### 線上訪問
+
+- 正式網址：[**https://superboy234.github.io/indiegala-price-compare/**](https://superboy234.github.io/indiegala-price-compare/)
+- **每日自動更新**：`.github/workflows/deploy-pages.yml` 每日於 **UTC 04:00（台北時間中午 12:00）** 自動執行，透過 `actions/cache@v4` 跨次快取 `data/steam_meta.json` 與 `data/steam_tags.json` 僅對新 AppID 增量補抓；亦支援於 GitHub Actions 介面以 `workflow_dispatch` 手動觸發（可勾選 `refresh_steam` 強制全量刷新 Steam 元資料）。
+- **雲端限流防禦**：自動建置時優先抓取最新匯率、全站 109 幣別 RSS 與商店全目錄；若雲端 IP 掃描商店目錄遇限流失敗，將自動以 `--skip-catalog --use-cache` 沿用剛下載之最新 RSS 建庫，確保每日 109 幣別價格更新不中斷。
+
+### 本機打包靜態站點
+
+在已建置 `data/indiegala.db` 後，可於本機執行純標準庫打包器產生完整靜態站點：
+
+```powershell
+python build_static_site.py --db data/indiegala.db --out dist
+```
+
+輸出目錄 `dist/` 包含 `index.html`、`style.css`、`app.js`、`.nojekyll` 以及 `dist/data/` 內的緊湊資料包（Gzip `compresslevel=9`，供前端原生 `DecompressionStream('gzip')` 載入）：
+
+| 檔案 | 說明 |
+| :--- | :--- |
+| `dist/data/manifest.json` | 靜態模式標記、建置版本時間戳與各資料包路徑（未壓縮，約 220 B） |
+| `dist/data/catalog.json.gz` | 全站中繼統計、109 幣別設定、分類與全部商品緊湊陣列（約 1.0 MB，首屏必載） |
+| `dist/data/prices_major.json.gz` | 37 種主力幣別（含 `RUB`）有庫存價格索引（約 0.9 MB，供多區自訂與單區檢視秒查） |
+| `dist/data/prices_all.json.gz` | 全站 109 幣別全部價格與庫存旗標（約 3.7 MB，展開全部幣別或詳情彈窗按需載入） |
+| `dist/data/details_extra.json.gz` | Steam 繁中簡介、禁售國代碼、庫存國數量、DLC 母遊戲 ID 與 Steam 發行商（約 1.2 MB，詳情彈窗按需載入） |
 
 ---
 

@@ -12,6 +12,44 @@
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
+const STATIC_LINK_PREFIX = 'https://www.indiegala.com/store/game/';
+const STATIC_IMG_PREFIX = 'https://www.indiegalacdn.com/store-img_game/games/';
+const STATIC_EXPORT_MAX_ROWS = 20000;
+
+const CSV_COLUMNS = Object.freeze([
+  ['id', '商品ID'],
+  ['title', '遊戲名稱'],
+  ['title_zh', '繁中譯名'],
+  ['publisher', '發行商'],
+  ['developer', '開發商'],
+  ['steam_positive_pct', 'Steam好評率(%)'],
+  ['steam_review_count', 'Steam評論數'],
+  ['steam_review_label', 'Steam評價'],
+  ['tags', '類型標籤'],
+  ['is_dlc', '內容類型'],
+  ['drm', 'DRM'],
+  ['platforms', '平台'],
+  ['on_sale', '特價中'],
+  ['discount_end', '特價結束'],
+  ['usd_base', '美區原價(USD)'],
+  ['usd_final', '美區實價(USD)'],
+  ['usd_discount_pct', '美區折扣(%)'],
+  ['target_currency', '目標幣別'],
+  ['target_base', '目標原價'],
+  ['target_local', '目標實價'],
+  ['target_usd', '目標折合(USD)'],
+  ['ratio', '佔美區比例'],
+  ['save_usd', '省下金額(USD)'],
+  ['twd_final', '台區實價(TWD)'],
+  ['twd_usd', '台區折合(USD)'],
+  ['tw_available', '台灣可售'],
+  ['currency_count', '計價幣別數'],
+  ['region_lock_hint', '鎖區提示'],
+  ['data_source', '資料來源'],
+  ['steamdb_packages_url', 'SteamDB Packages連結'],
+  ['link', 'IndieGala連結'],
+]);
+
 const STORAGE_KEYS = Object.freeze({
   theme: 'ig_price_theme',
   displayCurrency: 'ig_price_display_currency',
@@ -456,12 +494,91 @@ function buildDlcBadgeNode(item) {
 
 function debounce(fn, delayMs) {
   let timer = null;
-  return (...args) => {
+  const wrapped = (...args) => {
     if (timer !== null) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
       fn(...args);
     }, delayMs);
+  };
+  wrapped.cancel = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+  return wrapped;
+}
+
+function createDynamicDebounce(fn, getDelayMs) {
+  let timer = null;
+  const wrapped = (...args) => {
+    if (timer !== null) clearTimeout(timer);
+    const delay = Math.max(0, Number(getDelayMs()) || 0);
+    if (delay <= 0) {
+      timer = null;
+      fn(...args);
+      return;
+    }
+    timer = setTimeout(() => {
+      timer = null;
+      fn(...args);
+    }, delay);
+  };
+  wrapped.cancel = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+  return wrapped;
+}
+
+function isDarkThemeActive() {
+  if (typeof document === 'undefined') return false;
+  const explicit = document.documentElement?.dataset?.theme;
+  if (explicit === 'dark') return true;
+  if (explicit === 'light') return false;
+  return Boolean(
+    typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches
+  );
+}
+
+function normalizeSearchText(raw) {
+  if (!raw) return '';
+  return String(raw)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+function roundDigits(val, digits) {
+  const factor = Math.pow(10, digits);
+  return Math.round(val * factor) / factor;
+}
+
+function expandStaticUrl(rel, prefix) {
+  const clean = String(rel || '').trim();
+  if (!clean) return '';
+  if (/^https?:\/\//i.test(clean)) return clean;
+  return `${prefix}${clean}`;
+}
+
+function buildSteamLinksForGame(steamAppId, title) {
+  const aid = toFiniteNumber(steamAppId);
+  if (aid !== null && aid > 0) {
+    const intAid = Math.trunc(aid);
+    return {
+      steamdb_packages_url: `https://steamdb.info/app/${intAid}/subs/`,
+      steam_store_url: `https://store.steampowered.com/app/${intAid}/`,
+    };
+  }
+  const encodedTitle = encodeURIComponent(String(title || '')).replace(/%20/g, '+');
+  return {
+    steamdb_packages_url: `https://steamdb.info/search/?a=sub&q=${encodedTitle}`,
+    steam_store_url: null,
   };
 }
 
@@ -761,6 +878,7 @@ const dom = {
   // 視覺特效覆蓋層
   fxOverlay: document.getElementById('fx-overlay'),
   fxTrailSvg: document.getElementById('fx-trail-svg'),
+  fxTrailGlowSegments: document.getElementById('fx-trail-glow-segments'),
   fxTrailSegments: document.getElementById('fx-trail-segments'),
   fxTrailSparkles: document.getElementById('fx-trail-sparkles'),
   fxBurstSvg: document.getElementById('fx-burst-svg'),
@@ -975,25 +1093,26 @@ function syncDialogCursorGuard() {
 /* ==========================================================================
    純 SVG 互動特效引擎：
    - 1:1 像素座標系（零縮放偏移）
-   - 雙切面水晶幾何摺紙鼠標（指尖 (2,2) 零延遲貼合 + Hover 微光菱形）
-   - 小雪風純 SVG 白貓跟隨夥伴（平滑阻尼追逐、步頻自適應、停穩後自動移交純 CSS 待機並停機 rAF）
-   - 指尖精準錨定 16 段時間衰減流光絲帶（漸粗漸亮，任意方向精準漸隱）+ 8 顆四角星塵
-   - 3 層次複合純 SVG 點擊煙火（中心閃星 + 雙環錯時波紋 + 16 顆多型態物理微粒，4 槽位物件池零 GC）
+   - 雙切面水晶幾何摺紙鼠標（指尖 (2,2) 零延遲貼合 + Hover 微光菱形 + 中鍵防 Autoscroll 覆蓋保護）
+   - 小雪風純 SVG 白貓跟隨夥伴（456 px/s 輕快追逐、安全 84px 停靠不擋點擊、停穩自動移交純 CSS 待機）
+   - 雙層極光流光絲帶（底層 16 段 1.5→8.5px 霓虹柔光 + 內層 16 段 0.8→3.4px 高對比亮芯）+ 12 顆星芒/菱形星塵
+   - 3 層次超明顯華麗純 SVG 點擊粒子（780ms、22px 中心閃星 + 雙粗亮波紋 + 20 顆高飽和粒子，4 槽位物件池零 GC）
    ========================================================================== */
 
 const fxEngine = (() => {
   const MAX_TRAIL_POINTS = 17; // 17 點構成 16 條獨立線段
   const TRAIL_SEGMENTS = MAX_TRAIL_POINTS - 1;
-  const TRAIL_TTL_MS = 220;
-  const TRAIL_SPARKLE_POOL = 8;
+  const TRAIL_TTL_MS = 260;
+  const TRAIL_SPARKLE_POOL = 12;
 
   const BURST_POOL_SIZE = 4;
-  const BURST_STREAKS = 4;
-  const BURST_STARS = 4;
+  const BURST_DURATION_MS = 780;
+  const BURST_STREAKS = 6;
+  const BURST_STARS = 6;
   const BURST_DIAMONDS = 4;
   const BURST_DOTS = 4;
 
-  // 小雪風白貓夥伴物理與停機常數
+  // 小雪風白貓夥伴物理與停機常數（保留安全 84px 停靠與 60px 避讓淨空，追逐速度調整為 760*0.6 = 456 px/s）
   const CAT_FOLLOW_OFFSET_X = 66;
   const CAT_FOLLOW_OFFSET_Y = 52; // 中心距指尖約 84px（貓體邊緣淨空約 60px），完全不遮擋點擊目標
   const CAT_SAFE_DIST = Math.hypot(CAT_FOLLOW_OFFSET_X, CAT_FOLLOW_OFFSET_Y); // 約 84.02px
@@ -1001,21 +1120,57 @@ const fxEngine = (() => {
   const CAT_RUN_START_DIST = 98; // 局部小範圍微調點擊時靜坐觀看，移遠超過 98px 才跟隨
   const CAT_AVOID_MIN_DIST = 60; // 滑鼠逼近至 60px 內時主動往反方向或斜後方避讓到 84px 安全點
   const CAT_STEER_BUFFER_DIST = 78; // 追逐途中提前平滑繞開游標禁區的感應半徑
-  const CAT_SETTLE_DIST = 2.2;
-  const CAT_SETTLE_SPEED = 14;
+  const CAT_SETTLE_DIST = 2.4;
+  const CAT_SETTLE_SPEED = 18;
   const CAT_IDLE_RAF_GRACE_MS = 300;
-  const CAT_MAX_SPEED = 185; // 悠閒軟萌小跑步極速 (px/s)
-  const CAT_APPROACH_GAIN = 3.0; // 平滑緩停比例增益（臨界阻尼近零過衝）
-  const CAT_AVOID_GAIN = 4.2; // 主動避讓時輕快讓位的起步增益
-  const CAT_VELOCITY_SMOOTH = 8.8; // 幀率無關阻尼平滑係數
+  const CAT_MAX_SPEED = 456; // 輕快活潑追逐極速 (760 × 0.6 = 456 px/s)
+  const CAT_APPROACH_GAIN = 5.4; // 平滑緩停比例增益（臨界阻尼近零過衝）
+  const CAT_AVOID_GAIN = 6.8; // 主動避讓時輕快讓位的起步增益
+  const CAT_VELOCITY_SMOOTH = 10.5; // 幀率無關阻尼平滑係數
   const CAT_EDGE_MARGIN = 32;
 
-  const SEMANTIC_PALETTES = {
-    brand: ['#38bdf8', '#60a5fa', '#a78bfa', '#ffffff'],
-    lucky: ['#fde047', '#f59e0b', '#fb7185', '#ffffff'],
-    emerald: ['#6ee7b7', '#10b981', '#22d3ee', '#ffffff'],
-    steamdb: ['#38bdf8', '#0ea5e9', '#818cf8', '#ffffff'],
+  // 高飽和雙主題點擊粒子色盤：淺色背景採深飽和寶石色防止被白底吃掉，深色背景採高亮度霓虹色
+  const SEMANTIC_PALETTES_LIGHT = {
+    brand: ['#0284c7', '#2563eb', '#7c3aed', '#db2777', '#0891b2'],
+    lucky: ['#d97706', '#ea580c', '#e11d48', '#b45309', '#9333ea'],
+    emerald: ['#059669', '#0d9488', '#0284c7', '#16a34a', '#2563eb'],
+    steamdb: ['#0369a1', '#0284c7', '#4f46e5', '#0e7490', '#7c3aed'],
   };
+
+  const SEMANTIC_PALETTES_DARK = {
+    brand: ['#38bdf8', '#60a5fa', '#c084fc', '#f472b6', '#22d3ee'],
+    lucky: ['#fde047', '#fbbf24', '#fb7185', '#f97316', '#f472b6'],
+    emerald: ['#34d399', '#2dd4bf', '#38bdf8', '#a3e635', '#6ee7b7'],
+    steamdb: ['#38bdf8', '#22d3ee', '#818cf8', '#c084fc', '#7dd3fc'],
+  };
+
+  // 雙層極光流光 4 停點（尾段霓虹紫粉 -> 中段電光藍 -> 指尖亮天青）
+  const AURORA_STOPS_DARK = [
+    [244, 114, 182], // #f472b6 尾段霓虹粉
+    [192, 132, 252], // #c084fc 霓虹紫
+    [96, 165, 250],  // #60a5fa 中段電光藍
+    [56, 189, 248],  // #38bdf8 指尖亮天青
+  ];
+  const AURORA_STOPS_LIGHT = [
+    [219, 39, 119],  // #db2777 飽滿洋紅粉
+    [147, 51, 234],  // #9333ea 飽滿紫晶
+    [37, 99, 235],   // #2563eb 飽滿電光藍
+    [2, 132, 199],   // #0284c7 飽滿亮天青
+  ];
+
+  function sampleAuroraHex(frac, dark) {
+    const stops = dark ? AURORA_STOPS_DARK : AURORA_STOPS_LIGHT;
+    const clamped = Math.max(0, Math.min(1, frac));
+    const scaled = clamped * (stops.length - 1);
+    const idx = Math.min(stops.length - 2, Math.floor(scaled));
+    const localT = scaled - idx;
+    const c0 = stops[idx];
+    const c1 = stops[idx + 1];
+    const r = Math.round(c0[0] + (c1[0] - c0[0]) * localT);
+    const g = Math.round(c0[1] + (c1[1] - c0[1]) * localT);
+    const b = Math.round(c0[2] + (c1[2] - c0[2]) * localT);
+    return `rgb(${r},${g},${b})`;
+  }
 
   let initialized = false;
   let active = false;
@@ -1046,6 +1201,7 @@ const fxEngine = (() => {
   let catLastLuckyEmoteTs = 0;
 
   const trailPoints = []; // { x, y, bornTs }
+  const trailGlowSegmentEls = [];
   const trailSegmentEls = [];
   const trailSparkles = [];
   let nextSparkleIdx = 0;
@@ -1270,12 +1426,33 @@ const fxEngine = (() => {
     cacheCatNodesOnce();
     syncViewportBox();
 
-    const miniStarPath = 'M0 -4 L1.1 -1.1 L4 0 L1.1 1.1 L0 4 L-1.1 1.1 L-4 0 L-1.1 -1.1 Z';
-    const sharpStarPath = 'M0 -6.5 L1.55 -1.55 L6.5 0 L1.55 1.55 L0 6.5 L-1.55 1.55 L-6.5 0 L-1.55 -1.55 Z';
-    const flashStarPath = 'M0 -13 L2.6 -2.6 L13 0 L2.6 2.6 L0 13 L-2.6 2.6 L-13 0 L-2.6 -2.6 Z';
-    const hollowDiamondPath = 'M0 -4.8 L4.8 0 L0 4.8 L-4.8 0 Z';
+    // 軌跡星塵（放大 1.6 倍：半徑 6.4px 四角星芒 + 5.6px 微型菱形晶粒）
+    const trailStarPath = 'M0 -6.4 L1.75 -1.75 L6.4 0 L1.75 1.75 L0 6.4 L-1.75 1.75 L-6.4 0 L-1.75 -1.75 Z';
+    const trailDiamondPath = 'M0 -5.6 L4.6 0 L0 5.6 L-4.6 0 Z';
+    // 點擊粒子（全面放大 1.8–2.2 倍：半徑 22px 中心閃星 + 12.5px 大四角星 + 9.5px 空心菱形）
+    const flashStarPath = 'M0 -22 L4.6 -4.6 L22 0 L4.6 4.6 L0 22 L-4.6 4.6 L-22 0 L-4.6 -4.6 Z';
+    const sharpStarPath = 'M0 -12.5 L3.0 -3.0 L12.5 0 L3.0 3.0 L0 12.5 L-3.0 3.0 L-12.5 0 L-3.0 -3.0 Z';
+    const hollowDiamondPath = 'M0 -9.5 L9.5 0 L0 9.5 L-9.5 0 Z';
 
-    // 1. 預建 16 條獨立流光絲帶線段池（各段各自計算線寬 0.5px→3.4px 與 opacity 0→0.78）
+    // 1a. 預建 16 條底層霓虹柔光帶線段（尾部 1.5px -> 指尖 8.5px，極光漸變色）
+    const glowFrag = document.createDocumentFragment();
+    for (let i = 0; i < TRAIL_SEGMENTS; i += 1) {
+      const glowSeg = svgEl('line', {
+        x1: 0,
+        y1: 0,
+        x2: 0,
+        y2: 0,
+        stroke: '#38bdf8',
+        'stroke-width': '2',
+        'stroke-linecap': 'round',
+        opacity: '0',
+      });
+      trailGlowSegmentEls.push(glowSeg);
+      glowFrag.append(glowSeg);
+    }
+    dom.fxTrailGlowSegments?.replaceChildren(glowFrag);
+
+    // 1b. 預建 16 條內層高對比亮芯光帶線段（尾部 0.8px -> 指尖 3.4px，opacity 0 -> 0.96）
     const segFrag = document.createDocumentFragment();
     for (let i = 0; i < TRAIL_SEGMENTS; i += 1) {
       const seg = svgEl('line', {
@@ -1283,7 +1460,7 @@ const fxEngine = (() => {
         y1: 0,
         x2: 0,
         y2: 0,
-        stroke: 'currentColor',
+        stroke: '#ffffff',
         'stroke-width': '1',
         'stroke-linecap': 'round',
         opacity: '0',
@@ -1293,69 +1470,75 @@ const fxEngine = (() => {
     }
     dom.fxTrailSegments?.replaceChildren(segFrag);
 
-    // 2. 預建 8 顆沿軌跡飄散的微型四角星塵池
+    // 2. 預建 12 顆沿軌跡飄散的發光四角星芒與微型菱形晶粒（壽命約 360ms）
     const spkFrag = document.createDocumentFragment();
     for (let i = 0; i < TRAIL_SPARKLE_POOL; i += 1) {
+      const isDiamond = i % 2 === 1;
       const node = svgEl('path', {
-        d: miniStarPath,
-        fill: 'currentColor',
+        d: isDiamond ? trailDiamondPath : trailStarPath,
+        fill: '#38bdf8',
+        stroke: '#ffffff',
+        'stroke-width': isDiamond ? '1.1' : '0.85',
+        'stroke-linejoin': 'round',
         opacity: '0',
       });
       spkFrag.append(node);
       trailSparkles.push({
         el: node,
+        isDiamond,
         active: false,
         bornTs: 0,
-        ttl: 340,
+        ttl: 360,
         x: 0,
         y: 0,
         vx: 0,
         vy: 0,
         rot: 0,
-        rotSpeed: 120,
-        scale: 0.7,
+        rotSpeed: 150,
+        scale: 1,
       });
     }
     dom.fxTrailSparkles?.replaceChildren(spkFrag);
 
-    // 3. 預建 4 槽位 3 層次複合點擊煙火池（每槽 1 中心閃星 + 2 錯時波紋 + 16 顆多型態物理微粒）
+    // 3. 預建 4 槽位 3 層次超明顯華麗點擊粒子池（1 中心 22px 閃星 + 2 粗亮波紋 + 20 顆大粒子）
     const burstFrag = document.createDocumentFragment();
     for (let s = 0; s < BURST_POOL_SIZE; s += 1) {
       const group = svgEl('g', { opacity: '0' });
 
-      // Layer 1: 中心銳利閃光四角星
+      // Layer 1: 大號中心銳利閃光四角星（半徑 22px，純白亮芯 + 語意彩光邊）
       const flashStar = svgEl('path', {
         d: flashStarPath,
         fill: '#ffffff',
         stroke: '#38bdf8',
-        'stroke-width': '1',
+        'stroke-width': '2.3',
+        'stroke-linejoin': 'round',
         opacity: '0',
       });
       group.append(flashStar);
 
-      // Layer 2: 內環實線波紋 + 外環延遲旋轉細虛線波紋
+      // Layer 2: 內環加粗實線波紋（3.4px, 6->50px）+ 外環延遲 70ms 旋轉虛線波紋（2.3px, 10->78px）
       const innerRing = svgEl('circle', {
         cx: 0,
         cy: 0,
-        r: 4,
+        r: 6,
         fill: 'none',
         stroke: '#38bdf8',
-        'stroke-width': '2',
+        'stroke-width': '3.4',
         opacity: '0',
       });
       const outerRing = svgEl('circle', {
         cx: 0,
         cy: 0,
-        r: 8,
+        r: 10,
         fill: 'none',
         stroke: '#60a5fa',
-        'stroke-width': '1.35',
-        'stroke-dasharray': '5 5',
+        'stroke-width': '2.3',
+        'stroke-dasharray': '8 6',
         opacity: '0',
       });
       group.append(innerRing, outerRing);
 
-      // Layer 3: 16 顆多型態物理微粒（4 光絲 + 4 銳利星芒 + 4 空心菱形 + 4 高光小圓點）
+      // Layer 3: 20 顆放大 1.8–2.2 倍高飽和物理微粒（6 光絲 + 6 大四角星 + 4 空心菱形 + 4 大圓點）
       const streaks = [];
       for (let i = 0; i < BURST_STREAKS; i += 1) {
         const line = svgEl('line', {
@@ -1364,12 +1547,12 @@ const fxEngine = (() => {
           x2: 0,
           y2: 0,
           stroke: '#38bdf8',
-          'stroke-width': '2',
+          'stroke-width': '3.8',
           'stroke-linecap': 'round',
           opacity: '0',
         });
         group.append(line);
-        streaks.push({ el: line, angle: 0, dist: 60, len: 18, phase: 0 });
+        streaks.push({ el: line, angle: 0, dist: 95, len: 32, phase: 0 });
       }
 
       const stars = [];
@@ -1377,16 +1560,19 @@ const fxEngine = (() => {
         const node = svgEl('path', {
           d: sharpStarPath,
           fill: '#60a5fa',
+          stroke: '#ffffff',
+          'stroke-width': '0.95',
+          'stroke-linejoin': 'round',
           opacity: '0',
         });
         group.append(node);
         stars.push({
           el: node,
           angle: 0,
-          dist: 70,
-          gravity: 16,
+          dist: 96,
+          gravity: 22,
           rotStart: 0,
-          rotDelta: 150,
+          rotDelta: 170,
           scale: 1,
           phase: 0,
         });
@@ -1397,8 +1583,8 @@ const fxEngine = (() => {
         const node = svgEl('path', {
           d: hollowDiamondPath,
           fill: 'none',
-          stroke: '#a78bfa',
-          'stroke-width': '1.4',
+          stroke: '#c084fc',
+          'stroke-width': '2.5',
           'stroke-linejoin': 'round',
           opacity: '0',
         });
@@ -1406,11 +1592,11 @@ const fxEngine = (() => {
         diamonds.push({
           el: node,
           angle: 0,
-          dist: 52,
-          gravity: 12,
+          dist: 76,
+          gravity: 16,
           rotStart: 0,
-          rotDelta: 140,
-          scale: 0.9,
+          rotDelta: 155,
+          scale: 1,
           phase: 0,
         });
       }
@@ -1420,17 +1606,19 @@ const fxEngine = (() => {
         const node = svgEl('circle', {
           cx: 0,
           cy: 0,
-          r: 2.2,
-          fill: '#ffffff',
+          r: 4.6,
+          fill: '#38bdf8',
+          stroke: '#ffffff',
+          'stroke-width': '1.1',
           opacity: '0',
         });
         group.append(node);
         dots.push({
           el: node,
           angle: 0,
-          dist: 34,
-          gravity: 18,
-          baseR: 2.2,
+          dist: 60,
+          gravity: 24,
+          baseR: 4.6,
           phase: 0,
         });
       }
@@ -1447,7 +1635,7 @@ const fxEngine = (() => {
         dots,
         active: false,
         startTs: 0,
-        duration: 640,
+        duration: BURST_DURATION_MS,
         cx: 0,
         cy: 0,
       });
@@ -1480,35 +1668,42 @@ const fxEngine = (() => {
   function spawnTrailSparkle(x, y, now) {
     const spk = trailSparkles[nextSparkleIdx];
     nextSparkleIdx = (nextSparkleIdx + 1) % TRAIL_SPARKLE_POOL;
+    const dark = isDarkThemeActive();
+    const color = sampleAuroraHex(0.25 + Math.random() * 0.75, dark);
     const angle = Math.random() * Math.PI * 2;
-    const speed = 10 + Math.random() * 18;
+    const speed = 14 + Math.random() * 24;
     spk.active = true;
     spk.bornTs = now;
-    spk.ttl = 260 + Math.random() * 140;
-    spk.x = x + (Math.random() - 0.5) * 6;
-    spk.y = y + (Math.random() - 0.5) * 6;
+    spk.ttl = 330 + Math.random() * 70; // 均值 ~365ms
+    spk.x = x + (Math.random() - 0.5) * 9;
+    spk.y = y + (Math.random() - 0.5) * 9;
     spk.vx = Math.cos(angle) * speed;
-    spk.vy = Math.sin(angle) * speed + 6;
-    spk.rot = Math.random() * 120;
-    spk.rotSpeed = (Math.random() > 0.5 ? 1 : -1) * (100 + Math.random() * 120);
-    spk.scale = 0.55 + Math.random() * 0.55;
+    spk.vy = Math.sin(angle) * speed + 9;
+    spk.rot = Math.random() * 140;
+    spk.rotSpeed = (Math.random() > 0.5 ? 1 : -1) * (120 + Math.random() * 140);
+    spk.scale = 0.78 + Math.random() * 0.52;
+    spk.el.setAttribute('fill', color);
+    spk.el.setAttribute('stroke', dark ? '#ffffff' : '#f8fafc');
   }
 
   function spawnClickBurst(x, y, semantic = 'brand') {
     if (!active || document.hidden || hasAnyOpenDialog()) return;
-    const palette = SEMANTIC_PALETTES[semantic] || SEMANTIC_PALETTES.brand;
+    const dark = isDarkThemeActive();
+    const paletteMap = dark ? SEMANTIC_PALETTES_DARK : SEMANTIC_PALETTES_LIGHT;
+    const palette = paletteMap[semantic] || paletteMap.brand;
     const slot = burstSlots[nextBurstSlot];
     nextBurstSlot = (nextBurstSlot + 1) % BURST_POOL_SIZE;
 
     slot.active = true;
     slot.startTs = performance.now();
-    slot.duration = 640;
+    slot.duration = BURST_DURATION_MS;
     slot.cx = x;
     slot.cy = y;
 
     slot.group.setAttribute('opacity', '1');
-    slot.flashStar.setAttribute('fill', palette[3]);
+    slot.flashStar.setAttribute('fill', '#ffffff');
     slot.flashStar.setAttribute('stroke', palette[0]);
+    slot.flashStar.setAttribute('stroke-width', dark ? '2.1' : '2.6');
 
     slot.innerRing.setAttribute('cx', x.toFixed(1));
     slot.innerRing.setAttribute('cy', y.toFixed(1));
@@ -1516,55 +1711,58 @@ const fxEngine = (() => {
 
     slot.outerRing.setAttribute('cx', x.toFixed(1));
     slot.outerRing.setAttribute('cy', y.toFixed(1));
-    slot.outerRing.setAttribute('stroke', palette[1]);
+    slot.outerRing.setAttribute('stroke', palette[2]);
 
     const baseAngle = Math.random() * Math.PI * 0.5;
+    const rimStroke = dark ? '#ffffff' : 'rgba(255,255,255,0.92)';
 
-    // 4 條徑向煙火光絲（遠射）
+    // 6 條長且粗亮的徑向煙火光絲（射程 64–125px）
     for (let i = 0; i < slot.streaks.length; i += 1) {
       const st = slot.streaks[i];
-      st.angle = baseAngle + (Math.PI * 2 * i) / BURST_STREAKS + (Math.random() - 0.5) * 0.28;
-      st.dist = 52 + Math.random() * 38; // 52–90px 外圈遠射
-      st.len = 14 + Math.random() * 12;
+      st.angle = baseAngle + (Math.PI * 2 * i) / BURST_STREAKS + (Math.random() - 0.5) * 0.24;
+      st.dist = 64 + Math.random() * 61; // 64–125px
+      st.len = 26 + Math.random() * 18;
       st.phase = Math.random() * Math.PI * 2;
       st.el.setAttribute('stroke', palette[i % palette.length]);
     }
 
-    // 4 顆銳利四角星芒（外圈遠射 48–92px）
+    // 6 顆大號銳利四角星芒（射程 56–124px）
     for (let i = 0; i < slot.stars.length; i += 1) {
       const star = slot.stars[i];
-      star.angle = baseAngle + Math.PI / 4 + (Math.PI * 2 * i) / BURST_STARS + (Math.random() - 0.5) * 0.3;
-      star.dist = 48 + Math.random() * 44;
-      star.gravity = 12 + Math.random() * 14;
+      star.angle = baseAngle + Math.PI / 6 + (Math.PI * 2 * i) / BURST_STARS + (Math.random() - 0.5) * 0.26;
+      star.dist = 56 + Math.random() * 68; // 56–124px
+      star.gravity = 18 + Math.random() * 18;
       star.rotStart = Math.random() * 180;
-      star.rotDelta = (Math.random() > 0.5 ? 1 : -1) * (120 + Math.random() * 160);
-      star.scale = 0.72 + Math.random() * 0.55;
+      star.rotDelta = (Math.random() > 0.5 ? 1 : -1) * (135 + Math.random() * 175);
+      star.scale = 0.85 + Math.random() * 0.48;
       star.phase = Math.random() * Math.PI * 2;
       star.el.setAttribute('fill', palette[(i + 1) % palette.length]);
+      star.el.setAttribute('stroke', rimStroke);
     }
 
-    // 4 顆空心細菱形框（中圈 36–64px）
+    // 4 顆醒目空心幾何菱形框（射程 48–98px）
     for (let i = 0; i < slot.diamonds.length; i += 1) {
       const dm = slot.diamonds[i];
-      dm.angle = baseAngle + Math.PI / 8 + (Math.PI * 2 * i) / BURST_DIAMONDS + (Math.random() - 0.5) * 0.34;
-      dm.dist = 36 + Math.random() * 28;
-      dm.gravity = 10 + Math.random() * 10;
+      dm.angle = baseAngle + Math.PI / 8 + (Math.PI * 2 * i) / BURST_DIAMONDS + (Math.random() - 0.5) * 0.3;
+      dm.dist = 48 + Math.random() * 50; // 48–98px
+      dm.gravity = 14 + Math.random() * 14;
       dm.rotStart = Math.random() * 180;
-      dm.rotDelta = (Math.random() > 0.5 ? 1 : -1) * (100 + Math.random() * 140);
-      dm.scale = 0.68 + Math.random() * 0.45;
+      dm.rotDelta = (Math.random() > 0.5 ? 1 : -1) * (115 + Math.random() * 155);
+      dm.scale = 0.82 + Math.random() * 0.42;
       dm.phase = Math.random() * Math.PI * 2;
       dm.el.setAttribute('stroke', palette[(i + 2) % palette.length]);
     }
 
-    // 4 顆高光小圓點（近圈碎星 24–42px）
+    // 4 顆大高光實心圓點（射程 42–82px）
     for (let i = 0; i < slot.dots.length; i += 1) {
       const dt = slot.dots[i];
-      dt.angle = baseAngle + (Math.PI * 3) / 8 + (Math.PI * 2 * i) / BURST_DOTS + (Math.random() - 0.5) * 0.4;
-      dt.dist = 24 + Math.random() * 18;
-      dt.gravity = 14 + Math.random() * 12;
-      dt.baseR = 1.7 + Math.random() * 1.4;
+      dt.angle = baseAngle + (Math.PI * 3) / 8 + (Math.PI * 2 * i) / BURST_DOTS + (Math.random() - 0.5) * 0.34;
+      dt.dist = 42 + Math.random() * 40; // 42–82px
+      dt.gravity = 20 + Math.random() * 16;
+      dt.baseR = 3.8 + Math.random() * 2.2;
       dt.phase = Math.random() * Math.PI * 2;
-      dt.el.setAttribute('fill', palette[i % palette.length]);
+      dt.el.setAttribute('fill', palette[(i + 3) % palette.length]);
+      dt.el.setAttribute('stroke', rimStroke);
     }
 
     ensureLoop();
@@ -1604,6 +1802,9 @@ const fxEngine = (() => {
 
   function clearTrail() {
     trailPoints.length = 0;
+    for (const seg of trailGlowSegmentEls) {
+      seg.setAttribute('opacity', '0');
+    }
     for (const seg of trailSegmentEls) {
       seg.setAttribute('opacity', '0');
     }
@@ -1807,20 +2008,20 @@ const fxEngine = (() => {
       catFacing = catVx >= 0 ? 1 : -1;
     }
 
-    // 步頻與上下彈跳對齊 185 px/s 悠閒小跑步：輕快「噠噠噠」踏步，緩停時幅度平滑歸零收步
+    // 步頻與上下彈跳對齊 456 px/s 輕快活潑追逐：清晰小跑步伐，緩停時幅度平滑歸零收步
     const speedNorm = Math.min(1, nextSpeed / CAT_MAX_SPEED);
-    const gaitAmp = Math.min(1, nextSpeed / 140);
-    const strideFreq = 6.2 + speedNorm * 7.8;
+    const gaitAmp = Math.min(1, nextSpeed / 220);
+    const strideFreq = 8.0 + speedNorm * 11.5;
     catRunPhase += strideFreq * dt;
 
     const hopWave = Math.abs(Math.sin(catRunPhase));
-    const bounceY = -hopWave * (3.6 * gaitAmp);
-    const tiltDeg = 5.5 * speedNorm;
-    const shadowScale = 1 - hopWave * (0.14 * gaitAmp);
+    const bounceY = -hopWave * (4.4 * gaitAmp);
+    const tiltDeg = 6.8 * speedNorm;
+    const shadowScale = 1 - hopWave * (0.16 * gaitAmp);
 
-    const legSwing = Math.sin(catRunPhase) * (24 * gaitAmp);
-    const pawCross = Math.cos(catRunPhase) * (12 * gaitAmp);
-    const tailSwing = Math.sin(catRunPhase * 1.08) * (15 * gaitAmp) - 5 * gaitAmp;
+    const legSwing = Math.sin(catRunPhase) * (26 * gaitAmp);
+    const pawCross = Math.cos(catRunPhase) * (13.5 * gaitAmp);
+    const tailSwing = Math.sin(catRunPhase * 1.08) * (17 * gaitAmp) - 6 * gaitAmp;
 
     dom.fxCatSvg.style.transform = `translate3d(${catX.toFixed(1)}px, ${catY.toFixed(1)}px, 0)`;
     if (catNodes.flipRoot) {
@@ -1874,11 +2075,11 @@ const fxEngine = (() => {
       keepRunning = true;
     }
 
-    // 1. 游標 1:1 零延遲指尖貼合 + 時間衰減流光絲帶（逐段獨立線寬與透明度）
+    // 1. 游標 1:1 零延遲指尖貼合 + 雙層極光流光絲帶（底層 1.5->8.5px 霓虹柔光 + 內層 0.8->3.4px 高對比亮芯）
     if (pointerVisible && !dialogOpen) {
       dom.fxCursorSvg.style.transform = `translate3d(${pointerX.toFixed(1)}px, ${pointerY.toFixed(1)}px, 0)`;
 
-      // 依壽命 220ms 自然清除過期點
+      // 依壽命 260ms 自然清除過期點
       while (trailPoints.length > 0 && now - trailPoints[0].bornTs > TRAIL_TTL_MS) {
         trailPoints.shift();
       }
@@ -1886,8 +2087,11 @@ const fxEngine = (() => {
       const ptCount = trailPoints.length;
       if (ptCount >= 2) {
         keepRunning = true;
+        const dark = isDarkThemeActive();
+        const glowPeakOpacity = dark ? 0.36 : 0.44;
         const segCount = ptCount - 1;
         for (let i = 0; i < TRAIL_SEGMENTS; i += 1) {
+          const glowSeg = trailGlowSegmentEls[i];
           const seg = trailSegmentEls[i];
           if (i < segCount) {
             const p0 = trailPoints[i];
@@ -1895,25 +2099,46 @@ const fxEngine = (() => {
             const orderFrac = (i + 1) / segCount; // 尾部接近 0 -> 指尖為 1
             const lifeFrac = Math.max(0, 1 - (now - p1.bornTs) / TRAIL_TTL_MS);
             const weight = orderFrac * lifeFrac;
+            const x1 = p0.x.toFixed(1);
+            const y1 = p0.y.toFixed(1);
+            const x2 = p1.x.toFixed(1);
+            const y2 = p1.y.toFixed(1);
+            const auroraColor = sampleAuroraHex(orderFrac, dark);
 
-            seg.setAttribute('x1', p0.x.toFixed(1));
-            seg.setAttribute('y1', p0.y.toFixed(1));
-            seg.setAttribute('x2', p1.x.toFixed(1));
-            seg.setAttribute('y2', p1.y.toFixed(1));
-            seg.setAttribute('stroke-width', (0.5 + weight * 2.9).toFixed(2));
-            seg.setAttribute('opacity', (weight * 0.78).toFixed(2));
+            // 底層霓虹柔光帶：線寬 1.5px -> 8.5px，透明度 0 -> 0.36(深)/0.44(淺)
+            glowSeg.setAttribute('x1', x1);
+            glowSeg.setAttribute('y1', y1);
+            glowSeg.setAttribute('x2', x2);
+            glowSeg.setAttribute('y2', y2);
+            glowSeg.setAttribute('stroke', auroraColor);
+            glowSeg.setAttribute('stroke-width', (1.5 + weight * 7.0).toFixed(2));
+            glowSeg.setAttribute('opacity', (weight * glowPeakOpacity).toFixed(2));
+
+            // 內層高對比亮芯光帶：線寬 0.8px -> 3.4px，透明度 0 -> 0.96
+            seg.setAttribute('x1', x1);
+            seg.setAttribute('y1', y1);
+            seg.setAttribute('x2', x2);
+            seg.setAttribute('y2', y2);
+            seg.setAttribute(
+              'stroke',
+              dark ? (orderFrac > 0.65 ? '#ffffff' : '#e0f2fe') : orderFrac > 0.72 ? '#f0f9ff' : auroraColor
+            );
+            seg.setAttribute('stroke-width', (0.8 + weight * 2.6).toFixed(2));
+            seg.setAttribute('opacity', (weight * 0.96).toFixed(2));
           } else {
+            glowSeg.setAttribute('opacity', '0');
             seg.setAttribute('opacity', '0');
           }
         }
       } else {
-        for (const seg of trailSegmentEls) {
-          seg.setAttribute('opacity', '0');
+        for (let i = 0; i < TRAIL_SEGMENTS; i += 1) {
+          trailGlowSegmentEls[i].setAttribute('opacity', '0');
+          trailSegmentEls[i].setAttribute('opacity', '0');
         }
         if (ptCount === 1) keepRunning = true;
       }
 
-      // 沿軌跡輕微飄散的微型四角星塵
+      // 沿軌跡輕微飄散的 12 顆明顯發光四角星芒與微型菱形晶粒
       for (const spk of trailSparkles) {
         if (!spk.active) continue;
         const t = (now - spk.bornTs) / spk.ttl;
@@ -1927,18 +2152,18 @@ const fxEngine = (() => {
         const sx = spk.x + spk.vx * ease;
         const sy = spk.y + spk.vy * ease;
         const rot = spk.rot + spk.rotSpeed * t;
-        const sc = spk.scale * (1 - t * 0.6);
+        const sc = spk.scale * (1 - t * 0.45);
         spk.el.setAttribute(
           'transform',
           `translate(${sx.toFixed(1)} ${sy.toFixed(1)}) rotate(${rot.toFixed(1)}) scale(${sc.toFixed(2)})`
         );
-        spk.el.setAttribute('opacity', ((1 - t) * 0.75).toFixed(2));
+        spk.el.setAttribute('opacity', ((1 - t) * 0.92).toFixed(2));
       }
     } else if (trailPoints.length > 0) {
       clearTrail();
     }
 
-    // 2. 3 層次複合純 SVG 點擊煙火（中心閃星 + 雙環錯時波紋 + 16 顆多型態物理微粒）
+    // 2. 3 層次超明顯華麗純 SVG 點擊粒子（780ms、22px 中心閃星 + 雙粗亮波紋 + 20 顆大粒子）
     for (const slot of burstSlots) {
       if (!slot.active) continue;
       const elapsed = now - slot.startTs;
@@ -1953,54 +2178,59 @@ const fxEngine = (() => {
       const cx = slot.cx;
       const cy = slot.cy;
 
-      // Layer 1: 中心閃光四角星（0.16s 急爆縮滅）
-      const flashT = elapsed / 160;
+      // Layer 1: 大號中心閃光四角星（半徑 22px，210ms 爆發縮滅）
+      const flashT = elapsed / 210;
       if (flashT < 1) {
-        const flashScale = flashT < 0.35 ? 0.35 + (flashT / 0.35) * 1.15 : 1.5 * (1 - (flashT - 0.35) / 0.65);
-        const flashRot = flashT * 45;
+        const flashScale =
+          flashT < 0.32 ? 0.4 + (flashT / 0.32) * 0.95 : 1.35 * (1 - (flashT - 0.32) / 0.68);
+        const flashRot = flashT * 52;
         slot.flashStar.setAttribute(
           'transform',
           `translate(${cx.toFixed(1)} ${cy.toFixed(1)}) rotate(${flashRot.toFixed(1)}) scale(${Math.max(0.05, flashScale).toFixed(2)})`
         );
-        slot.flashStar.setAttribute('opacity', (1 - flashT).toFixed(2));
+        slot.flashStar.setAttribute('opacity', (1 - flashT * 0.95).toFixed(2));
       } else {
         slot.flashStar.setAttribute('opacity', '0');
       }
 
-      // Layer 2a: 內環實線快速擴散（4px -> 38px，0..360ms）
-      const innerT = elapsed / 360;
+      // Layer 2a: 內環加粗實線波紋（3.4px, 6px -> 50px, 起始 opacity 0.96, 0..440ms）
+      const innerT = elapsed / 440;
       if (innerT < 1) {
         const ie = 1 - Math.pow(1 - innerT, 3);
-        slot.innerRing.setAttribute('r', (4 + ie * 34).toFixed(1));
-        slot.innerRing.setAttribute('stroke-width', (2.1 * (1 - innerT * 0.65)).toFixed(2));
-        slot.innerRing.setAttribute('opacity', ((1 - innerT) * 0.82).toFixed(2));
+        slot.innerRing.setAttribute('r', (6 + ie * 44).toFixed(1));
+        slot.innerRing.setAttribute('stroke-width', (3.4 * (1 - innerT * 0.58)).toFixed(2));
+        slot.innerRing.setAttribute('opacity', ((1 - innerT) * 0.96).toFixed(2));
       } else {
         slot.innerRing.setAttribute('opacity', '0');
       }
 
-      // Layer 2b: 外環細虛線延遲 65ms 旋轉擴散（8px -> 58px，65..580ms）
-      const outerElapsed = elapsed - 65;
-      const outerT = outerElapsed / 515;
+      // Layer 2b: 外環旋轉虛線波紋（延遲 70ms, 2.3px, 10px -> 78px, 起始 opacity 0.85, 70..680ms）
+      const outerElapsed = elapsed - 70;
+      const outerT = outerElapsed / 610;
       if (outerT > 0 && outerT < 1) {
         const oe = 1 - Math.pow(1 - outerT, 3);
-        const oRot = oe * 75;
-        slot.outerRing.setAttribute('r', (8 + oe * 50).toFixed(1));
-        slot.outerRing.setAttribute('transform', `rotate(${oRot.toFixed(1)} ${cx.toFixed(1)} ${cy.toFixed(1)})`);
-        slot.outerRing.setAttribute('opacity', ((1 - outerT) * 0.65).toFixed(2));
+        const oRot = oe * 88;
+        slot.outerRing.setAttribute('r', (10 + oe * 68).toFixed(1));
+        slot.outerRing.setAttribute('stroke-width', (2.3 * (1 - outerT * 0.52)).toFixed(2));
+        slot.outerRing.setAttribute(
+          'transform',
+          `rotate(${oRot.toFixed(1)} ${cx.toFixed(1)} ${cy.toFixed(1)})`
+        );
+        slot.outerRing.setAttribute('opacity', ((1 - outerT) * 0.85).toFixed(2));
       } else {
         slot.outerRing.setAttribute('opacity', '0');
       }
 
-      // Layer 3: 16 顆多型態物理微粒（急爆緩停 1-(1-t)^4 + 重力弧線 + 末段 twinkle）
+      // Layer 3: 20 顆多型態物理微粒（急爆緩停 1-(1-t)^4 + 微重力 + 尾段閃爍）
       const easeBurst = 1 - Math.pow(1 - t, 4);
-      const fadeBase = Math.max(0, 1 - Math.pow(t, 1.45));
+      const fadeBase = Math.max(0, 1 - Math.pow(t, 1.55));
 
-      // 3a: 4 條徑向細長煙火光絲（先拉長後縮滅）
-      const streakT = Math.min(1, elapsed / 460);
+      // 3a: 6 條長且粗亮的徑向煙火光絲（0..560ms）
+      const streakT = Math.min(1, elapsed / 560);
       if (streakT < 1) {
         const headEase = 1 - Math.pow(1 - streakT, 4);
-        const tailEase = 1 - Math.pow(1 - Math.max(0, streakT - 0.16) / 0.84, 3);
-        const sAlpha = Math.max(0, 1 - streakT);
+        const tailEase = 1 - Math.pow(1 - Math.max(0, streakT - 0.18) / 0.82, 3);
+        const sAlpha = Math.max(0, 1 - Math.pow(streakT, 1.35));
         for (const st of slot.streaks) {
           const cos = Math.cos(st.angle);
           const sin = Math.sin(st.angle);
@@ -2010,55 +2240,65 @@ const fxEngine = (() => {
           st.el.setAttribute('y1', (cy + sin * tailDist).toFixed(1));
           st.el.setAttribute('x2', (cx + cos * headDist).toFixed(1));
           st.el.setAttribute('y2', (cy + sin * headDist).toFixed(1));
-          st.el.setAttribute('stroke-width', (2.1 * (1 - streakT * 0.55)).toFixed(2));
-          st.el.setAttribute('opacity', (sAlpha * 0.92).toFixed(2));
+          st.el.setAttribute('stroke-width', (3.8 * (1 - streakT * 0.55)).toFixed(2));
+          st.el.setAttribute('opacity', (sAlpha * 0.98).toFixed(2));
         }
       } else {
         for (const st of slot.streaks) st.el.setAttribute('opacity', '0');
       }
 
-      // 3b: 4 顆銳利四角星芒
+      // 3b: 6 顆大號銳利四角星芒
       for (const star of slot.stars) {
         const px = cx + Math.cos(star.angle) * star.dist * easeBurst;
         const py = cy + Math.sin(star.angle) * star.dist * easeBurst + t * t * star.gravity;
         const rot = star.rotStart + star.rotDelta * easeBurst;
-        const sc = star.scale * (1 - t * 0.48);
-        const twinkle = t > 0.5 ? 0.68 + 0.32 * Math.sin(t * 28 + star.phase) : 1;
+        const sc = star.scale * (1 - t * 0.42);
+        const twinkle = t > 0.48 ? 0.65 + 0.35 * Math.sin(t * 30 + star.phase) : 1;
         star.el.setAttribute(
           'transform',
           `translate(${px.toFixed(1)} ${py.toFixed(1)}) rotate(${rot.toFixed(1)}) scale(${sc.toFixed(2)})`
         );
-        star.el.setAttribute('opacity', (fadeBase * twinkle * 0.96).toFixed(2));
+        star.el.setAttribute('opacity', (fadeBase * twinkle * 0.98).toFixed(2));
       }
 
-      // 3c: 4 顆空心細菱形框
+      // 3c: 4 顆醒目空心幾何菱形框
       for (const dm of slot.diamonds) {
         const px = cx + Math.cos(dm.angle) * dm.dist * easeBurst;
         const py = cy + Math.sin(dm.angle) * dm.dist * easeBurst + t * t * dm.gravity;
         const rot = dm.rotStart + dm.rotDelta * easeBurst;
-        const sc = dm.scale * (1 - t * 0.42);
-        const twinkle = t > 0.55 ? 0.72 + 0.28 * Math.sin(t * 24 + dm.phase) : 1;
+        const sc = dm.scale * (1 - t * 0.36);
+        const twinkle = t > 0.52 ? 0.7 + 0.3 * Math.sin(t * 26 + dm.phase) : 1;
         dm.el.setAttribute(
           'transform',
           `translate(${px.toFixed(1)} ${py.toFixed(1)}) rotate(${rot.toFixed(1)}) scale(${sc.toFixed(2)})`
         );
-        dm.el.setAttribute('opacity', (fadeBase * twinkle * 0.88).toFixed(2));
+        dm.el.setAttribute('opacity', (fadeBase * twinkle * 0.94).toFixed(2));
       }
 
-      // 3d: 4 顆高光小圓點（近圈碎星）
+      // 3d: 4 顆大高光實心圓點
       for (const dt of slot.dots) {
         const px = cx + Math.cos(dt.angle) * dt.dist * easeBurst;
         const py = cy + Math.sin(dt.angle) * dt.dist * easeBurst + t * t * dt.gravity;
-        const twinkle = t > 0.45 ? 0.65 + 0.35 * Math.sin(t * 32 + dt.phase) : 1;
+        const twinkle = t > 0.45 ? 0.65 + 0.35 * Math.sin(t * 34 + dt.phase) : 1;
         dt.el.setAttribute('cx', px.toFixed(1));
         dt.el.setAttribute('cy', py.toFixed(1));
-        dt.el.setAttribute('r', Math.max(0.5, dt.baseR * (1 - t * 0.55)).toFixed(2));
-        dt.el.setAttribute('opacity', (fadeBase * twinkle * 0.94).toFixed(2));
+        dt.el.setAttribute('r', Math.max(0.8, dt.baseR * (1 - t * 0.48)).toFixed(2));
+        dt.el.setAttribute('opacity', (fadeBase * twinkle * 0.98).toFixed(2));
       }
     }
 
     if (keepRunning) {
       rafId = requestAnimationFrame(tick);
+    }
+  }
+
+  function syncCursorActiveState() {
+    if (!active) return;
+    const dialogOpen = hasAnyOpenDialog();
+    document.body.classList.toggle('fx-cursor-active', active);
+    document.body.classList.toggle('has-open-dialog', dialogOpen);
+    if (!dialogOpen && pointerVisible) {
+      dom.fxCursorSvg?.classList.add('is-visible');
     }
   }
 
@@ -2077,8 +2317,8 @@ const fxEngine = (() => {
       pointerVisible = true;
       lastSparkleX = pointerX;
       lastSparkleY = pointerY;
-      dom.fxCursorSvg?.classList.add('is-visible');
     }
+    syncCursorActiveState();
     catLastActivityTs = now;
 
     // 游標本身 1:1 零延遲立即貼合指尖真實座標
@@ -2093,8 +2333,8 @@ const fxEngine = (() => {
       }
     }
 
-    // 沿軌跡每移動約 30px 隨機輕微飄散 1 顆微型四角星塵
-    if (Math.hypot(pointerX - lastSparkleX, pointerY - lastSparkleY) >= 30) {
+    // 沿軌跡每移動約 20px 飄散 1 顆發光星芒／菱形星塵
+    if (Math.hypot(pointerX - lastSparkleX, pointerY - lastSparkleY) >= 20) {
       lastSparkleX = pointerX;
       lastSparkleY = pointerY;
       spawnTrailSparkle(pointerX, pointerY, now);
@@ -2104,8 +2344,25 @@ const fxEngine = (() => {
     ensureLoop();
   }
 
+  // 修復 Windows 瀏覽器在非連結處按滑鼠中鍵觸發系統 Autoscroll 四向游標覆蓋自訂鼠標
+  function handleMouseDown(event) {
+    if (!active || hasAnyOpenDialog()) return;
+    if (event.button === 1) {
+      const inLink = event.target instanceof Element && Boolean(event.target.closest('a[href]'));
+      if (!inLink) {
+        event.preventDefault();
+      }
+      syncCursorActiveState();
+    }
+  }
+
   function handlePointerDown(event) {
-    if (!active || event.button !== 0) return;
+    if (!active) return;
+    if (event.button === 1 && event.pointerType === 'mouse' && !hasAnyOpenDialog()) {
+      syncCursorActiveState();
+      return;
+    }
+    if (event.button !== 0) return;
     if (event.pointerType === 'mouse' && !hasAnyOpenDialog()) {
       dom.fxCursorSvg?.classList.add('is-pressing');
       const semantic = detectClickSemantic(event.target);
@@ -2117,6 +2374,12 @@ const fxEngine = (() => {
 
   function handlePointerUp() {
     dom.fxCursorSvg?.classList.remove('is-pressing');
+    syncCursorActiveState();
+  }
+
+  function handleWindowFocus() {
+    syncCursorActiveState();
+    syncDialogCursorGuard();
   }
 
   function handleMouseLeave() {
@@ -2165,10 +2428,13 @@ const fxEngine = (() => {
   function bind() {
     buildPoolsOnce();
     window.addEventListener('resize', syncViewportBox, { passive: true });
+    document.addEventListener('mousedown', handleMouseDown, { passive: false });
+    document.addEventListener('auxclick', syncCursorActiveState, { passive: true });
     document.addEventListener('pointermove', handlePointerMove, { passive: true });
     document.addEventListener('pointerdown', handlePointerDown, { passive: true });
     document.addEventListener('pointerup', handlePointerUp, { passive: true });
     document.addEventListener('mouseleave', handleMouseLeave);
+    window.addEventListener('focus', handleWindowFocus);
     window.addEventListener('blur', handleMouseLeave);
 
     document.addEventListener('visibilitychange', () => {
@@ -3171,18 +3437,79 @@ async function readApiErrorMessage(response, fallbackPrefix) {
   return `${fallbackPrefix}：${detailMsg}`;
 }
 
-async function fetchMeta() {
-  const response = await fetch('/api/meta', {
-    headers: { Accept: 'application/json' },
-  });
-  if (!response.ok) {
-    throw new Error(await readApiErrorMessage(response, '無法讀取系統中繼資料'));
+/* ==========================================================================
+   雙模資料引擎（本機 SQLite API 模式 + GitHub Pages 純瀏覽器靜態秒搜模式）
+   ========================================================================== */
+
+const DATA_ENGINE = {
+  mode: null, // 'api' | 'static'
+  manifest: null,
+  versionQuery: '',
+  // Static engine 核心快取（啟動時並行解壓 catalog.json.gz + prices_major.json.gz）
+  rawCurList: [],
+  games: [],
+  gamesById: new Map(),
+  tagNames: new Map(),
+  majorCurList: [],
+  majorCurSet: new Set(),
+  majorPricesByGame: null,
+  // 按需懶載入快取（選到非主力幣別或首次開詳情時並行載入並常駐記憶體）
+  allCurList: null,
+  allPricesByGame: null,
+  allPricesPromise: null,
+  detailsExtraByGame: null,
+  detailsExtraPromise: null,
+};
+
+function isLocalHostEnvironment() {
+  if (typeof window === 'undefined' || !window.location) return false;
+  const host = String(window.location.hostname || '').toLowerCase();
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+}
+
+function toRelativeStaticPath(relPath) {
+  const clean = String(relPath || '').trim().replace(/^\/+/, '');
+  if (!clean) return './';
+  if (/^https?:\/\//i.test(clean) || clean.startsWith('./') || clean.startsWith('../')) {
+    return clean;
   }
-  const data = await response.json();
+  return `./${clean}`;
+}
+
+function appendVersionQuery(pathStr) {
+  if (!DATA_ENGINE.versionQuery) return pathStr;
+  const sep = pathStr.includes('?') ? '&' : '?';
+  return `${pathStr}${sep}${DATA_ENGINE.versionQuery}`;
+}
+
+async function fetchGzipJson(relPath, { signal } = {}) {
+  const url = appendVersionQuery(toRelativeStaticPath(relPath));
+  const response = await fetch(url, { signal });
+  if (!response.ok) {
+    throw new Error(`無法載入靜態資料檔 ${relPath}（HTTP ${response.status}）`);
+  }
+  const buf = await response.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  // 檢查 Gzip 魔術位元組 0x1F 0x8B，原生 DecompressionStream('gzip') 零外部依賴解壓
+  if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    if (typeof DecompressionStream === 'undefined') {
+      throw new Error('此瀏覽器不支援原生 DecompressionStream("gzip")，請更新至現代瀏覽器後重試。');
+    }
+    const ds = new DecompressionStream('gzip');
+    const decompressedStream = new Blob([bytes]).stream().pipeThrough(ds);
+    const text = await new Response(decompressedStream).text();
+    return JSON.parse(text);
+  }
+  const text = new TextDecoder('utf-8').decode(bytes);
+  return JSON.parse(text);
+}
+
+function applyMetaBundleToState(data) {
   state.meta = data.meta || {};
   state.currencies = (Array.isArray(data.currencies) ? data.currencies : []).map((c) => ({
     ...c,
     currency: String(c.currency || '').toUpperCase(),
+    decimals: Number.isInteger(Number(c.decimals)) ? Number(c.decimals) : 2,
     default_selected: Boolean(c.default_selected),
     is_anomaly_fx: Boolean(c.is_anomaly_fx),
     country_codes: Array.isArray(c.country_codes) ? c.country_codes : [],
@@ -3195,12 +3522,1042 @@ async function fetchMeta() {
 
   state.currencyMap.clear();
   state.defaultSelectedSet.clear();
-
   for (const cur of state.currencies) {
     state.currencyMap.set(cur.currency, cur);
     if (cur.default_selected) {
       state.defaultSelectedSet.add(cur.currency);
     }
+  }
+}
+
+function computePriceMetrics(finalPrice, basePrice, curInfo, usdFinal) {
+  const usdRate = curInfo ? toFiniteNumber(curInfo.usd_rate) : null;
+  const finalUsd =
+    usdRate !== null && usdRate > 0 ? roundDigits(finalPrice / usdRate, 6) : null;
+  const ratio =
+    finalUsd !== null && usdFinal !== null && usdFinal > 0
+      ? roundDigits(finalUsd / usdFinal, 6)
+      : null;
+  const saveUsd =
+    finalUsd !== null && usdFinal !== null ? roundDigits(usdFinal - finalUsd, 4) : null;
+  const discountPct =
+    basePrice > 0 && finalPrice < basePrice
+      ? roundDigits((1 - finalPrice / basePrice) * 100, 1)
+      : 0;
+  return { finalUsd, ratio, saveUsd, discountPct };
+}
+
+function computeValueScore(game, ratio) {
+  if (game.steam_positive_pct === null || game.steam_positive_pct === undefined) return null;
+  const cnt = Number(game.steam_review_count) || 0;
+  if (cnt <= 0) return null;
+  let weight = 0.6;
+  if (cnt >= 1000) weight = 1.5;
+  else if (cnt >= 200) weight = 1.3;
+  else if (cnt >= 50) weight = 1.15;
+  else if (cnt >= 10) weight = 1.0;
+  const effRatio = ratio !== null && ratio !== undefined && Number.isFinite(ratio) ? ratio : 1.0;
+  const denom = Math.max(effRatio, 0.12);
+  return (weight * game.steam_positive_pct) / denom;
+}
+
+function initStaticEngineFromPayloads(catalogPayload, pricesMajorPayload, { manifest = null, pricesAllPayload = null, detailsExtraPayload = null } = {}) {
+  DATA_ENGINE.mode = 'static';
+  if (manifest) {
+    DATA_ENGINE.manifest = manifest;
+    DATA_ENGINE.versionQuery = manifest.version
+      ? `v=${encodeURIComponent(String(manifest.version))}`
+      : '';
+  }
+
+  applyMetaBundleToState({
+    meta: catalogPayload.meta || {},
+    currencies: catalogPayload.currencies || [],
+    categories: catalogPayload.categories || [],
+  });
+
+  const allCurList = Array.isArray(catalogPayload.cur_list)
+    ? catalogPayload.cur_list.map((c) => String(c).toUpperCase())
+    : [];
+  DATA_ENGINE.rawCurList = allCurList;
+
+  const tagNamesMap = new Map();
+  const rawTagNames = catalogPayload.tag_names || {};
+  for (const [k, v] of Object.entries(rawTagNames)) {
+    const tid = Number(k);
+    const tname = String(v || '').trim();
+    if (Number.isInteger(tid) && tid > 0 && tname) {
+      tagNamesMap.set(tid, tname);
+    }
+  }
+  DATA_ENGINE.tagNames = tagNamesMap;
+
+  const rawGames = Array.isArray(catalogPayload.games) ? catalogPayload.games : [];
+  const expandedGames = new Array(rawGames.length);
+  const gamesById = new Map();
+
+  // 嚴格對齊 build_static_site.py CATALOG_FIELDS (index 0..32)
+  for (let i = 0; i < rawGames.length; i += 1) {
+    const row = rawGames[i];
+    const id = String(row[0] ?? '');
+    const title = String(row[1] ?? '');
+    const titleZh = String(row[2] ?? '');
+    const publisher = String(row[3] ?? '');
+    const developer = String(row[4] ?? '');
+    const linkRel = String(row[5] ?? '');
+    const imgRel = String(row[6] ?? '');
+    const drm = String(row[7] ?? '');
+    const platforms = Array.isArray(row[8]) ? row[8].map(String) : [];
+    const isDlc = Boolean(row[9]);
+    const dataSource = String(row[10] || 'rss');
+    const onSale = Boolean(row[11]);
+    const discountEnd = String(row[12] ?? '');
+    const usdBase = row[13] === null || row[13] === undefined ? null : Number(row[13]);
+    const usdFinal = row[14] === null || row[14] === undefined ? null : Number(row[14]);
+    const usdDiscountPct = Number(row[15] || 0);
+    const twdFinal = row[16] === null || row[16] === undefined ? null : Number(row[16]);
+    const twdUsd = row[17] === null || row[17] === undefined ? null : Number(row[17]);
+    const twAvailable = Boolean(row[18]);
+    const currencyCount = Number(row[19] || 0);
+    const regionLockHint = String(row[20] || 'WORLDWIDE');
+    const steamAppId = row[21] === null || row[21] === undefined ? null : Number(row[21]);
+    const steamReviewCount = Number(row[22] || 0);
+    const steamPositivePct = row[23] === null || row[23] === undefined ? null : Number(row[23]);
+    const steamReviewScore = Number(row[24] || 0);
+    const steamReviewLabel = String(row[25] ?? '');
+    const tagIds = Array.isArray(row[26]) ? row[26].map(Number).filter((n) => Number.isInteger(n) && n > 0) : [];
+    const bestCurIdx = row[27];
+    const bestCurCode =
+      bestCurIdx !== null && bestCurIdx !== undefined && bestCurIdx >= 0 && bestCurIdx < allCurList.length
+        ? allCurList[bestCurIdx]
+        : null;
+    const bestCurInfo = bestCurCode ? state.currencyMap.get(bestCurCode) : null;
+    const bestMajorBase = row[28] === null || row[28] === undefined ? null : Number(row[28]);
+    const bestMajorLocal = row[29] === null || row[29] === undefined ? null : Number(row[29]);
+    const bestMajorUsd = row[30] === null || row[30] === undefined ? null : Number(row[30]);
+    const bestMajorRatio = row[31] === null || row[31] === undefined ? null : Number(row[31]);
+    const bestMajorSaveUsd = row[32] === null || row[32] === undefined ? null : Number(row[32]);
+
+    const tagSet = new Set(tagIds);
+    const allTagObjs = [];
+    const tagNameTexts = [];
+    for (let t = 0; t < tagIds.length; t += 1) {
+      const tid = tagIds[t];
+      const tname = tagNamesMap.get(tid);
+      if (tname) {
+        allTagObjs.push({ id: tid, name: tname });
+        tagNameTexts.push(tname);
+      }
+    }
+
+    const links = buildSteamLinksForGame(steamAppId, title);
+    const linkSlug = linkRel && !/^https?:\/\//i.test(linkRel) ? linkRel.split('/')[0] : '';
+
+    const gameObj = {
+      id,
+      title,
+      title_zh: titleZh,
+      publisher,
+      developer,
+      link: expandStaticUrl(linkRel, STATIC_LINK_PREFIX),
+      image_url: expandStaticUrl(imgRel, STATIC_IMG_PREFIX),
+      drm,
+      platforms,
+      is_dlc: isDlc,
+      parent_game_id: '',
+      data_source: dataSource,
+      on_sale: onSale,
+      discount_end: discountEnd,
+      usd_base: usdBase,
+      usd_final: usdFinal,
+      usd_discount_pct: usdDiscountPct,
+      twd_final: twdFinal,
+      twd_usd: twdUsd,
+      tw_available: twAvailable,
+      currency_count: currencyCount,
+      region_lock_hint: regionLockHint,
+      steam_appid: steamAppId,
+      steam_review_count: steamReviewCount,
+      steam_positive_pct: steamPositivePct,
+      steam_review_score: steamReviewScore,
+      steam_review_label: steamReviewLabel,
+      tag_ids: tagIds,
+      tagSet,
+      tags: allTagObjs.slice(0, 4),
+      _detailTags: allTagObjs.slice(0, 8),
+      best_major_currency: bestCurCode,
+      best_major_symbol: bestCurInfo ? bestCurInfo.symbol : null,
+      best_major_decimals: bestCurInfo ? bestCurInfo.decimals : 2,
+      best_major_base: bestMajorBase,
+      best_major_local: bestMajorLocal,
+      best_major_usd: bestMajorUsd,
+      best_major_ratio: bestMajorRatio,
+      best_major_save_usd: bestMajorSaveUsd,
+      steamdb_packages_url: links.steamdb_packages_url,
+      steam_store_url: links.steam_store_url,
+      _drmLower: drm.toLowerCase(),
+      _titleLower: title.toLowerCase(),
+      _isLockedSku: regionLockHint.toUpperCase().endsWith('_SKU'),
+      _search: normalizeSearchText(
+        `${id}\n${title}\n${titleZh}\n${publisher}\n${developer}\n${linkSlug}\n${tagNameTexts.join(' ')}`
+      ),
+    };
+
+    expandedGames[i] = gameObj;
+    gamesById.set(id, gameObj);
+  }
+
+  DATA_ENGINE.games = expandedGames;
+  DATA_ENGINE.gamesById = gamesById;
+
+  const majorCurList = Array.isArray(pricesMajorPayload?.cur_list)
+    ? pricesMajorPayload.cur_list.map((c) => String(c).toUpperCase())
+    : [];
+  DATA_ENGINE.majorCurList = majorCurList;
+  DATA_ENGINE.majorCurSet = new Set(majorCurList);
+  DATA_ENGINE.majorPricesByGame = pricesMajorPayload?.prices || {};
+
+  if (pricesAllPayload) {
+    DATA_ENGINE.allCurList = Array.isArray(pricesAllPayload.cur_list)
+      ? pricesAllPayload.cur_list.map((c) => String(c).toUpperCase())
+      : allCurList;
+    DATA_ENGINE.allPricesByGame = pricesAllPayload.prices || {};
+  } else {
+    DATA_ENGINE.allCurList = null;
+    DATA_ENGINE.allPricesByGame = null;
+    DATA_ENGINE.allPricesPromise = null;
+  }
+
+  if (detailsExtraPayload) {
+    DATA_ENGINE.detailsExtraByGame = detailsExtraPayload;
+  } else {
+    DATA_ENGINE.detailsExtraByGame = null;
+    DATA_ENGINE.detailsExtraPromise = null;
+  }
+}
+
+async function ensureStaticAllPrices() {
+  if (DATA_ENGINE.allPricesByGame && DATA_ENGINE.allCurList) {
+    return;
+  }
+  if (!DATA_ENGINE.allPricesPromise) {
+    const fileRel = DATA_ENGINE.manifest?.files?.prices_all || 'data/prices_all.json.gz';
+    DATA_ENGINE.allPricesPromise = fetchGzipJson(fileRel)
+      .then((payload) => {
+        DATA_ENGINE.allCurList = Array.isArray(payload?.cur_list)
+          ? payload.cur_list.map((c) => String(c).toUpperCase())
+          : DATA_ENGINE.rawCurList;
+        DATA_ENGINE.allPricesByGame = payload?.prices || {};
+      })
+      .catch((err) => {
+        DATA_ENGINE.allPricesPromise = null;
+        throw err;
+      });
+  }
+  await DATA_ENGINE.allPricesPromise;
+}
+
+async function ensureStaticDetailsExtra() {
+  if (DATA_ENGINE.detailsExtraByGame) {
+    return;
+  }
+  if (!DATA_ENGINE.detailsExtraPromise) {
+    const fileRel = DATA_ENGINE.manifest?.files?.details_extra || 'data/details_extra.json.gz';
+    DATA_ENGINE.detailsExtraPromise = fetchGzipJson(fileRel)
+      .then((payload) => {
+        DATA_ENGINE.detailsExtraByGame = payload || {};
+      })
+      .catch((err) => {
+        DATA_ENGINE.detailsExtraPromise = null;
+        throw err;
+      });
+  }
+  await DATA_ENGINE.detailsExtraPromise;
+}
+
+function normalizeStaticQueryOptions(raw = {}) {
+  const mode = String(raw.mode || 'multi').trim().toLowerCase() === 'single' ? 'single' : 'multi';
+  const currency = String(raw.currency || 'UAH').trim().toUpperCase() || 'UAH';
+
+  let currencies = [];
+  if (Array.isArray(raw.currencies)) {
+    const seen = new Set();
+    for (const c of raw.currencies) {
+      const code = String(c || '').trim().toUpperCase();
+      if (code && !seen.has(code)) {
+        seen.add(code);
+        currencies.push(code);
+      }
+    }
+  } else if (typeof raw.currencies === 'string' && raw.currencies.trim()) {
+    const seen = new Set();
+    for (const part of raw.currencies.split(',')) {
+      const code = part.trim().toUpperCase();
+      if (code && !seen.has(code)) {
+        seen.add(code);
+        currencies.push(code);
+      }
+    }
+  }
+
+  let tags = [];
+  if (Array.isArray(raw.tags)) {
+    const seen = new Set();
+    for (const t of raw.tags) {
+      const n = Number(t);
+      if (Number.isInteger(n) && n > 0 && !seen.has(n)) {
+        seen.add(n);
+        tags.push(n);
+      }
+    }
+  } else if (raw.tags instanceof Set) {
+    for (const t of raw.tags) {
+      const n = Number(t);
+      if (Number.isInteger(n) && n > 0) tags.push(n);
+    }
+  } else if (typeof raw.tags === 'string' && raw.tags.trim()) {
+    const seen = new Set();
+    for (const part of raw.tags.split(',')) {
+      const n = Number(part.trim());
+      if (Number.isInteger(n) && n > 0 && !seen.has(n)) {
+        seen.add(n);
+        tags.push(n);
+      }
+    }
+  }
+
+  let minRatio = toFiniteNumber(raw.min_ratio);
+  let maxRatio = toFiniteNumber(raw.max_ratio);
+  if (minRatio !== null && maxRatio !== null && minRatio > maxRatio) {
+    [minRatio, maxRatio] = [maxRatio, minRatio];
+  }
+
+  let minUsd = toFiniteNumber(raw.min_usd);
+  let maxUsd = toFiniteNumber(raw.max_usd);
+  if (minUsd !== null && maxUsd !== null && minUsd > maxUsd) {
+    [minUsd, maxUsd] = [maxUsd, minUsd];
+  }
+
+  let minPct = toFiniteNumber(raw.min_positive_pct);
+  let maxPct = toFiniteNumber(raw.max_positive_pct);
+  if (minPct !== null) minPct = Math.trunc(minPct);
+  if (maxPct !== null) maxPct = Math.trunc(maxPct);
+  if (minPct !== null && maxPct !== null && minPct > maxPct) {
+    [minPct, maxPct] = [maxPct, minPct];
+  }
+
+  let minRev = toFiniteNumber(raw.min_reviews);
+  let maxRev = toFiniteNumber(raw.max_reviews);
+  if (minRev !== null) minRev = Math.trunc(minRev);
+  if (maxRev !== null) maxRev = Math.trunc(maxRev);
+  if (minRev !== null && maxRev !== null && minRev > maxRev) {
+    [minRev, maxRev] = [maxRev, minRev];
+  }
+
+  const highRated = Boolean(raw.high_rated);
+  if (highRated) {
+    minPct = minPct !== null ? Math.max(85, minPct) : 85;
+    minRev = minRev !== null ? Math.max(100, minRev) : 100;
+  }
+
+  const ctRaw = String(raw.content_type || 'all').trim().toLowerCase();
+  const contentType = ctRaw === 'game' || ctRaw === 'dlc' ? ctRaw : 'all';
+
+  const sortRaw = String(raw.sort || 'ratio').trim().toLowerCase();
+  const sort = Object.prototype.hasOwnProperty.call(SORT_LABELS, sortRaw) ? sortRaw : 'ratio';
+  const order = String(raw.order || 'asc').trim().toLowerCase() === 'desc' ? 'desc' : 'asc';
+
+  const page = Math.max(1, Math.trunc(toFiniteNumber(raw.page) || 1));
+  const pageSize = Math.max(1, Math.min(200, Math.trunc(toFiniteNumber(raw.page_size) || 50)));
+
+  return {
+    mode,
+    currency,
+    currencies,
+    q: String(raw.q || '').trim(),
+    minRatio,
+    maxRatio,
+    minUsd,
+    maxUsd,
+    minPct,
+    maxPct,
+    minRev,
+    maxRev,
+    highRated,
+    contentType,
+    onSale: Boolean(raw.on_sale),
+    steamOnly: Boolean(raw.steam_only),
+    twOnly: Boolean(raw.tw_only),
+    excludeLockedSku: Boolean(raw.exclude_locked_sku),
+    excludeThreeCurrency: Boolean(raw.exclude_three_currency),
+    tags,
+    sort,
+    order,
+    page,
+    pageSize,
+  };
+}
+
+function isSameSetAsDefault(currenciesList) {
+  if (currenciesList.length !== state.defaultSelectedSet.size) return false;
+  for (let i = 0; i < currenciesList.length; i += 1) {
+    if (!state.defaultSelectedSet.has(currenciesList[i])) return false;
+  }
+  return true;
+}
+
+function staticQueryNeedsAllPrices(opts) {
+  if (opts.mode === 'single') {
+    return !DATA_ENGINE.majorCurSet.has(opts.currency);
+  }
+  if (opts.currencies.length === 0 || isSameSetAsDefault(opts.currencies)) {
+    return false;
+  }
+  for (let i = 0; i < opts.currencies.length; i += 1) {
+    if (!DATA_ENGINE.majorCurSet.has(opts.currencies[i])) return true;
+  }
+  return false;
+}
+
+function resolveTargetPriceForGame(game, opts, allowedCurSet, useAllPrices) {
+  // 1. 預設多區快速路徑：直接使用預計算 best_major_*
+  if (opts.mode === 'multi' && allowedCurSet === null) {
+    if (game.best_major_usd === null || !game.best_major_currency) return null;
+    return {
+      target_currency: game.best_major_currency,
+      target_symbol: game.best_major_symbol,
+      target_decimals: game.best_major_decimals,
+      target_base: game.best_major_base,
+      target_local: game.best_major_local,
+      target_usd: game.best_major_usd,
+      ratio: game.best_major_ratio,
+      save_usd: game.best_major_save_usd,
+    };
+  }
+
+  const curList = useAllPrices ? DATA_ENGINE.allCurList : DATA_ENGINE.majorCurList;
+  const priceMap = useAllPrices ? DATA_ENGINE.allPricesByGame : DATA_ENGINE.majorPricesByGame;
+  const entries = priceMap ? priceMap[game.id] : null;
+  if (!entries || entries.length === 0 || !curList) return null;
+
+  // 2. 單區檢視模式
+  if (opts.mode === 'single') {
+    const targetCode = opts.currency;
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i];
+      if (useAllPrices && !entry[3]) continue; // stock_flag === 0
+      const code = curList[entry[0]];
+      if (code !== targetCode) continue;
+      const curInfo = state.currencyMap.get(code);
+      const finalPrice = Number(entry[1]);
+      const basePrice = Number(entry[2]);
+      const metrics = computePriceMetrics(finalPrice, basePrice, curInfo, game.usd_final);
+      if (metrics.finalUsd === null) return null;
+      return {
+        target_currency: code,
+        target_symbol: curInfo ? curInfo.symbol : code,
+        target_decimals: curInfo ? curInfo.decimals : 2,
+        target_base: basePrice,
+        target_local: finalPrice,
+        target_usd: metrics.finalUsd,
+        ratio: metrics.ratio,
+        save_usd: metrics.saveUsd,
+      };
+    }
+    return null;
+  }
+
+  // 3. 多區自訂幣別白名單模式（取有庫存且折合 USD 最低之幣別）
+  let best = null;
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
+    if (useAllPrices && !entry[3]) continue;
+    const code = curList[entry[0]];
+    if (!allowedCurSet.has(code)) continue;
+    const curInfo = state.currencyMap.get(code);
+    const finalPrice = Number(entry[1]);
+    const basePrice = Number(entry[2]);
+    const metrics = computePriceMetrics(finalPrice, basePrice, curInfo, game.usd_final);
+    if (metrics.finalUsd === null) continue;
+    if (
+      best === null ||
+      metrics.finalUsd < best.target_usd ||
+      (metrics.finalUsd === best.target_usd && code < best.target_currency)
+    ) {
+      best = {
+        target_currency: code,
+        target_symbol: curInfo ? curInfo.symbol : code,
+        target_decimals: curInfo ? curInfo.decimals : 2,
+        target_base: basePrice,
+        target_local: finalPrice,
+        target_usd: metrics.finalUsd,
+        ratio: metrics.ratio,
+        save_usd: metrics.saveUsd,
+      };
+    }
+  }
+  return best;
+}
+
+function buildStaticListItem(game, targetPrice, { includeShortDesc = false } = {}) {
+  const item = {
+    id: game.id,
+    title: game.title,
+    title_zh: game.title_zh,
+    publisher: game.publisher,
+    developer: game.developer,
+    link: game.link,
+    image_url: game.image_url,
+    drm: game.drm,
+    platforms: game.platforms,
+    is_dlc: game.is_dlc,
+    parent_game_id: game.parent_game_id,
+    on_sale: game.on_sale,
+    discount_end: game.discount_end,
+    usd_base: game.usd_base,
+    usd_final: game.usd_final,
+    usd_discount_pct: game.usd_discount_pct,
+    twd_final: game.twd_final,
+    twd_usd: game.twd_usd,
+    tw_available: game.tw_available,
+    currency_count: game.currency_count,
+    region_lock_hint: game.region_lock_hint,
+    target_currency: targetPrice.target_currency,
+    target_symbol: targetPrice.target_symbol,
+    target_decimals: targetPrice.target_decimals,
+    target_base: targetPrice.target_base,
+    target_local: targetPrice.target_local,
+    target_usd: targetPrice.target_usd,
+    ratio: targetPrice.ratio,
+    save_usd: targetPrice.save_usd,
+    steam_appid: game.steam_appid,
+    steam_review_count: game.steam_review_count,
+    steam_positive_pct: game.steam_positive_pct,
+    steam_review_score: game.steam_review_score,
+    steam_review_label: game.steam_review_label,
+    tags: game.tags,
+    steamdb_packages_url: game.steamdb_packages_url,
+    steam_store_url: game.steam_store_url,
+    data_source: game.data_source,
+  };
+  if (includeShortDesc) {
+    const extra = DATA_ENGINE.detailsExtraByGame ? DATA_ENGINE.detailsExtraByGame[game.id] : null;
+    item.short_desc_zh = extra ? String(extra[0] || '') : '';
+    if (extra && extra[3]) item.parent_game_id = String(extra[3]);
+  }
+  return item;
+}
+
+function cmpNumNullsLast(a, b, dir = 1) {
+  const aNull = a === null || a === undefined || !Number.isFinite(a);
+  const bNull = b === null || b === undefined || !Number.isFinite(b);
+  if (aNull && bNull) return 0;
+  if (aNull) return 1;
+  if (bNull) return -1;
+  if (a === b) return 0;
+  return (a - b) * dir;
+}
+
+function cmpStrAscii(a, b, dir = 1) {
+  if (a === b) return 0;
+  return (a < b ? -1 : 1) * dir;
+}
+
+function sortStaticMatches(matches, sortKey, order) {
+  const dir = order === 'desc' ? -1 : 1;
+
+  if (sortKey === 'value_score') {
+    for (let i = 0; i < matches.length; i += 1) {
+      matches[i]._vscore = computeValueScore(matches[i].game, matches[i].price.ratio);
+    }
+  }
+
+  matches.sort((a, b) => {
+    const ga = a.game;
+    const gb = b.game;
+    const pa = a.price;
+    const pb = b.price;
+    let diff = 0;
+
+    switch (sortKey) {
+      case 'ratio':
+        diff = cmpNumNullsLast(pa.ratio, pb.ratio, dir);
+        if (diff !== 0) return diff;
+        diff = cmpNumNullsLast(pa.target_usd, pb.target_usd, 1);
+        if (diff !== 0) return diff;
+        return cmpStrAscii(ga.id, gb.id, 1);
+      case 'target_usd':
+        diff = cmpNumNullsLast(pa.target_usd, pb.target_usd, dir);
+        if (diff !== 0) return diff;
+        diff = cmpNumNullsLast(pa.ratio, pb.ratio, 1);
+        if (diff !== 0) return diff;
+        return cmpStrAscii(ga.id, gb.id, 1);
+      case 'save_usd':
+        diff = cmpNumNullsLast(pa.save_usd, pb.save_usd, dir);
+        if (diff !== 0) return diff;
+        diff = cmpNumNullsLast(pa.ratio, pb.ratio, 1);
+        if (diff !== 0) return diff;
+        return cmpStrAscii(ga.id, gb.id, 1);
+      case 'usd_final':
+        diff = cmpNumNullsLast(ga.usd_final, gb.usd_final, dir);
+        if (diff !== 0) return diff;
+        diff = cmpNumNullsLast(pa.ratio, pb.ratio, 1);
+        if (diff !== 0) return diff;
+        return cmpStrAscii(ga.id, gb.id, 1);
+      case 'usd_discount_pct':
+        diff = cmpNumNullsLast(ga.usd_discount_pct, gb.usd_discount_pct, dir);
+        if (diff !== 0) return diff;
+        diff = cmpNumNullsLast(pa.ratio, pb.ratio, 1);
+        if (diff !== 0) return diff;
+        return cmpStrAscii(ga.id, gb.id, 1);
+      case 'twd_final':
+        diff = cmpNumNullsLast(ga.twd_final, gb.twd_final, dir);
+        if (diff !== 0) return diff;
+        diff = cmpNumNullsLast(pa.ratio, pb.ratio, 1);
+        if (diff !== 0) return diff;
+        return cmpStrAscii(ga.id, gb.id, 1);
+      case 'title':
+        diff = cmpStrAscii(ga._titleLower, gb._titleLower, dir);
+        if (diff !== 0) return diff;
+        return cmpStrAscii(ga.id, gb.id, 1);
+      case 'review_pct':
+        diff = cmpNumNullsLast(ga.steam_positive_pct, gb.steam_positive_pct, dir);
+        if (diff !== 0) return diff;
+        diff = (gb.steam_review_count || 0) - (ga.steam_review_count || 0);
+        if (diff !== 0) return diff;
+        diff = cmpNumNullsLast(pa.ratio, pb.ratio, 1);
+        if (diff !== 0) return diff;
+        return cmpStrAscii(ga.id, gb.id, 1);
+      case 'review_count':
+        diff = ((ga.steam_review_count || 0) - (gb.steam_review_count || 0)) * dir;
+        if (diff !== 0) return diff;
+        diff = cmpNumNullsLast(ga.steam_positive_pct, gb.steam_positive_pct, -1);
+        if (diff !== 0) return diff;
+        diff = cmpNumNullsLast(pa.ratio, pb.ratio, 1);
+        if (diff !== 0) return diff;
+        return cmpStrAscii(ga.id, gb.id, 1);
+      case 'value_score':
+        diff = cmpNumNullsLast(a._vscore, b._vscore, dir);
+        if (diff !== 0) return diff;
+        diff = (gb.steam_review_count || 0) - (ga.steam_review_count || 0);
+        if (diff !== 0) return diff;
+        diff = cmpNumNullsLast(pa.ratio, pb.ratio, 1);
+        if (diff !== 0) return diff;
+        return cmpStrAscii(ga.id, gb.id, 1);
+      default:
+        return cmpStrAscii(ga.id, gb.id, 1);
+    }
+  });
+}
+
+async function collectStaticMatches(rawParams) {
+  const opts = normalizeStaticQueryOptions(rawParams);
+  const useAllPrices = staticQueryNeedsAllPrices(opts);
+  if (useAllPrices) {
+    await ensureStaticAllPrices();
+  }
+
+  const allowedCurSet =
+    opts.mode === 'multi' && opts.currencies.length > 0 && !isSameSetAsDefault(opts.currencies)
+      ? new Set(opts.currencies)
+      : null;
+
+  const qTerms = opts.q ? normalizeSearchText(opts.q).split(/\s+/).filter(Boolean) : [];
+  const qLen = qTerms.length;
+  const tagLen = opts.tags.length;
+  const games = DATA_ENGINE.games;
+  const matched = [];
+
+  for (let i = 0; i < games.length; i += 1) {
+    const g = games[i];
+
+    // 1. 遊戲層級快速布林／枚舉過濾
+    if (opts.contentType === 'game' && g.is_dlc) continue;
+    if (opts.contentType === 'dlc' && !g.is_dlc) continue;
+    if (opts.onSale && !g.on_sale) continue;
+    if (opts.steamOnly && !g._drmLower.includes('steam')) continue;
+    if (opts.twOnly && !g.tw_available) continue;
+    if (opts.excludeLockedSku && g._isLockedSku) continue;
+    if (opts.excludeThreeCurrency && g.currency_count <= 3) continue;
+
+    // 2. 美區實價雙向區間
+    if (opts.minUsd !== null) {
+      if (g.usd_final === null || g.usd_final < opts.minUsd) continue;
+    }
+    if (opts.maxUsd !== null) {
+      if (g.usd_final === null || g.usd_final > opts.maxUsd) continue;
+    }
+
+    // 3. Steam 好評率與評論數雙向區間（含高評價推薦）
+    if (opts.minPct !== null || opts.maxPct !== null) {
+      if (g.steam_positive_pct === null) continue;
+      if (opts.minPct !== null && g.steam_positive_pct < opts.minPct) continue;
+      if (opts.maxPct !== null && g.steam_positive_pct > opts.maxPct) continue;
+    }
+    if (opts.maxRev !== null) {
+      if (g.steam_appid === null || g.steam_review_count > opts.maxRev) continue;
+    }
+    if (opts.minRev !== null && g.steam_review_count < opts.minRev) continue;
+
+    // 4. Steam 類型標籤多選交集（AND）
+    if (tagLen > 0) {
+      let allTagsHit = true;
+      for (let t = 0; t < tagLen; t += 1) {
+        if (!g.tagSet.has(opts.tags[t])) {
+          allTagsHit = false;
+          break;
+        }
+      }
+      if (!allTagsHit) continue;
+    }
+
+    // 5. 多關鍵字空白分割全命中 AND 搜尋（比對預先建立之小寫合併 _search）
+    if (qLen > 0) {
+      let allTermsHit = true;
+      for (let k = 0; k < qLen; k += 1) {
+        if (!g._search.includes(qTerms[k])) {
+          allTermsHit = false;
+          break;
+        }
+      }
+      if (!allTermsHit) continue;
+    }
+
+    // 6. 目標區價格解析與佔美區比例區間篩選
+    const targetPrice = resolveTargetPriceForGame(g, opts, allowedCurSet, useAllPrices);
+    if (!targetPrice) continue;
+
+    if (opts.minRatio !== null) {
+      if (targetPrice.ratio === null || targetPrice.ratio < opts.minRatio) continue;
+    }
+    if (opts.maxRatio !== null) {
+      if (targetPrice.ratio === null || targetPrice.ratio > opts.maxRatio) continue;
+    }
+
+    matched.push({ game: g, price: targetPrice });
+  }
+
+  return { opts, matched };
+}
+
+async function staticQueryGames(rawParams) {
+  const { opts, matched } = await collectStaticMatches(rawParams);
+  const isDefaultPreSorted =
+    opts.mode === 'multi' &&
+    opts.sort === 'ratio' &&
+    opts.order === 'asc' &&
+    (opts.currencies.length === 0 || isSameSetAsDefault(opts.currencies));
+
+  if (!isDefaultPreSorted && matched.length > 1) {
+    sortStaticMatches(matched, opts.sort, opts.order);
+  }
+
+  const total = matched.length;
+  const totalPages = total > 0 ? Math.ceil(total / opts.pageSize) : 0;
+  const offset = (opts.page - 1) * opts.pageSize;
+  const slice = matched.slice(offset, offset + opts.pageSize);
+  const items = slice.map((entry) => buildStaticListItem(entry.game, entry.price));
+
+  return {
+    total,
+    page: opts.page,
+    page_size: opts.pageSize,
+    total_pages: totalPages,
+    items,
+  };
+}
+
+async function staticGetGameDetail(gameId) {
+  const gid = String(gameId || '').trim();
+  const game = DATA_ENGINE.gamesById.get(gid);
+  if (!game) {
+    throw new Error(`找不到遊戲：${gid}`);
+  }
+
+  await Promise.all([ensureStaticAllPrices(), ensureStaticDetailsExtra()]);
+
+  const extra = DATA_ENGINE.detailsExtraByGame ? DATA_ENGINE.detailsExtraByGame[gid] : null;
+  const shortDescZh = extra ? String(extra[0] || '') : '';
+  const notAvailStr = extra ? String(extra[1] || '') : '';
+  const notAvailableRegions = notAvailStr
+    ? notAvailStr.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean)
+    : [];
+  const regionStockCount = extra ? Number(extra[2] || 0) : 0;
+  const parentGameId = extra ? String(extra[3] || '') : '';
+  const steamPublisher = extra ? String(extra[4] || '') : '';
+
+  const curList = DATA_ENGINE.allCurList || DATA_ENGINE.rawCurList;
+  const rawEntries = DATA_ENGINE.allPricesByGame ? DATA_ENGINE.allPricesByGame[gid] || [] : [];
+  const prices = [];
+  let twdBase = null;
+
+  for (let i = 0; i < rawEntries.length; i += 1) {
+    const entry = rawEntries[i];
+    const code = curList[entry[0]];
+    if (!code) continue;
+    const curInfo = state.currencyMap.get(code);
+    const finalPrice = Number(entry[1]);
+    const basePrice = Number(entry[2]);
+    const stockAvail = Boolean(entry[3]);
+    const metrics = computePriceMetrics(finalPrice, basePrice, curInfo, game.usd_final);
+    if (code === 'TWD') twdBase = basePrice;
+
+    prices.push({
+      currency: code,
+      name_zh: curInfo ? curInfo.name_zh : code,
+      symbol: curInfo ? curInfo.symbol : code,
+      decimals: curInfo ? curInfo.decimals : 2,
+      country_codes: curInfo ? curInfo.country_codes : [],
+      tier: curInfo ? curInfo.tier : 'other',
+      default_selected: Boolean(curInfo?.default_selected),
+      is_anomaly_fx: Boolean(curInfo?.is_anomaly_fx),
+      base_price: basePrice,
+      final_price: finalPrice,
+      discount_pct: metrics.discountPct,
+      final_usd: metrics.finalUsd,
+      ratio_to_usd: metrics.ratio,
+      save_usd: metrics.saveUsd,
+      stock_available: stockAvail,
+    });
+  }
+
+  return {
+    id: game.id,
+    sku: '',
+    title: game.title,
+    title_zh: game.title_zh,
+    publisher: game.publisher,
+    steam_publisher: steamPublisher,
+    developer: game.developer,
+    short_desc_zh: shortDescZh,
+    link: game.link,
+    image_url: game.image_url,
+    image_small_url: '',
+    drm: game.drm,
+    platforms: game.platforms,
+    is_dlc: game.is_dlc,
+    parent_game_id: parentGameId,
+    state: '',
+    release_date: '',
+    on_sale: game.on_sale,
+    discount_start: '',
+    discount_end: game.discount_end,
+    usd_base: game.usd_base,
+    usd_final: game.usd_final,
+    usd_discount_pct: game.usd_discount_pct,
+    twd_base: twdBase,
+    twd_final: game.twd_final,
+    twd_usd: game.twd_usd,
+    tw_available: game.tw_available,
+    currency_count: game.currency_count,
+    region_lock_hint: game.region_lock_hint,
+    not_available_regions: notAvailableRegions,
+    region_stock_available: [],
+    region_stock_count: regionStockCount,
+    best_major_currency: game.best_major_currency,
+    best_major_symbol: game.best_major_symbol,
+    best_major_decimals: game.best_major_decimals,
+    best_major_base: game.best_major_base,
+    best_major_local: game.best_major_local,
+    best_major_usd: game.best_major_usd,
+    best_major_ratio: game.best_major_ratio,
+    best_major_save_usd: game.best_major_save_usd,
+    steam_appid: game.steam_appid,
+    steam_review_count: game.steam_review_count,
+    steam_positive_pct: game.steam_positive_pct,
+    steam_review_score: game.steam_review_score,
+    steam_review_label: game.steam_review_label,
+    tags: game._detailTags,
+    steamdb_packages_url: game.steamdb_packages_url,
+    steam_store_url: game.steam_store_url,
+    data_source: game.data_source,
+    prices,
+  };
+}
+
+async function staticPickLucky(rawParams) {
+  const { matched } = await collectStaticMatches(rawParams);
+  const poolSize = matched.length;
+  if (poolSize === 0) {
+    return { pool_size: 0, picked: null, reel: [] };
+  }
+
+  // Fisher-Yates 部分隨機抽樣最多 12 筆作為中獎與輪盤候選
+  const sampleCount = Math.min(12, poolSize);
+  const indices = Array.from({ length: poolSize }, (_, i) => i);
+  const chosen = [];
+  for (let i = 0; i < sampleCount; i += 1) {
+    const pickIdx = i + Math.floor(Math.random() * (poolSize - i));
+    const tmp = indices[i];
+    indices[i] = indices[pickIdx];
+    indices[pickIdx] = tmp;
+    chosen.push(matched[indices[i]]);
+  }
+
+  const picked = buildStaticListItem(chosen[0].game, chosen[0].price, { includeShortDesc: true });
+  const reel = chosen.map((entry) => ({
+    id: entry.game.id,
+    title: entry.game.title,
+    title_zh: entry.game.title_zh,
+    target_currency: entry.price.target_currency,
+    target_local: entry.price.target_local,
+    ratio: entry.price.ratio,
+  }));
+
+  return {
+    pool_size: poolSize,
+    picked,
+    reel,
+  };
+}
+
+function formatStaticCsvCell(key, value) {
+  if (value === null || value === undefined) return '';
+  if (key === 'on_sale' || key === 'tw_available') return value ? '是' : '否';
+  if (key === 'is_dlc') return value ? 'DLC' : '本體';
+  if (key === 'tags') {
+    if (Array.isArray(value)) {
+      return value
+        .map((t) => (t && typeof t === 'object' ? String(t.name || '').trim() : String(t || '').trim()))
+        .filter(Boolean)
+        .join('/');
+    }
+    return String(value);
+  }
+  if (Array.isArray(value)) {
+    return value.map((v) => String(v)).join('/');
+  }
+  return String(value);
+}
+
+function escapeCsvField(raw) {
+  const str = String(raw ?? '');
+  if (str.includes('"') || str.includes(',') || str.includes('\n') || str.includes('\r')) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function buildStaticCsvString(items) {
+  const lines = [CSV_COLUMNS.map(([, header]) => escapeCsvField(header)).join(',')];
+  for (let i = 0; i < items.length; i += 1) {
+    const row = items[i];
+    const cells = CSV_COLUMNS.map(([key]) => escapeCsvField(formatStaticCsvCell(key, row[key])));
+    lines.push(cells.join(','));
+  }
+  return `\uFEFF${lines.join('\r\n')}\r\n`;
+}
+
+function buildCurrentStaticQueryOptions({ includePagination = true, includeSort = true } = {}) {
+  const opts = {
+    mode: state.mode,
+    currency: state.singleCurrency,
+    currencies:
+      state.mode === 'multi' && !isUsingDefaultSelection() && state.selectedCurrencies.size > 0
+        ? Array.from(state.selectedCurrencies).sort()
+        : null,
+    q: state.filters.q.trim(),
+    content_type: state.filters.contentType,
+    min_ratio: state.filters.minRatioPct > 0 ? Number((state.filters.minRatioPct / 100).toFixed(2)) : null,
+    max_ratio:
+      state.filters.maxRatioPct < RATIO_SLIDER_MAX
+        ? Number((state.filters.maxRatioPct / 100).toFixed(2))
+        : null,
+    min_usd: state.filters.minUsd > 0 ? state.filters.minUsd : null,
+    max_usd: state.filters.maxUsd < USD_SLIDER_MAX ? state.filters.maxUsd : null,
+    min_positive_pct: state.filters.minPositivePct > 0 ? state.filters.minPositivePct : null,
+    max_positive_pct:
+      state.filters.maxPositivePct < POSITIVE_SLIDER_MAX ? state.filters.maxPositivePct : null,
+    min_reviews: (() => {
+      const v = REVIEW_STOPS[state.filters.minReviewsIdx];
+      return v !== null && v > 0 ? v : null;
+    })(),
+    max_reviews: REVIEW_STOPS[state.filters.maxReviewsIdx],
+    high_rated: state.filters.highRated,
+    tags: state.filters.tags.size > 0 ? Array.from(state.filters.tags).sort((a, b) => a - b) : null,
+    on_sale: state.filters.onSale,
+    steam_only: state.filters.steamOnly,
+    tw_only: state.filters.twOnly,
+    exclude_locked_sku: state.filters.excludeLockedSku,
+    exclude_three_currency: state.filters.excludeThreeCurrency,
+  };
+  if (includeSort) {
+    opts.sort = state.sort;
+    opts.order = state.order;
+  }
+  if (includePagination) {
+    opts.page = state.page;
+    opts.page_size = state.pageSize;
+  }
+  return opts;
+}
+
+function setInitialLoadingStatus(message) {
+  if (dom.metaTimestamps) dom.metaTimestamps.textContent = message;
+  if (dom.resultRangeText) dom.resultRangeText.textContent = message;
+  if (dom.priceTbody) {
+    dom.priceTbody.replaceChildren(
+      el('tr', { className: 'state-row' }, el('td', { colspan: '10', text: message }))
+    );
+  }
+}
+
+async function loadStaticModeFromManifest(manifest) {
+  DATA_ENGINE.mode = 'static';
+  DATA_ENGINE.manifest = manifest;
+  DATA_ENGINE.versionQuery = manifest?.version
+    ? `v=${encodeURIComponent(String(manifest.version))}`
+    : '';
+
+  setInitialLoadingStatus('正在載入全站 13,478 款精簡價格資料…');
+
+  const catalogFile = manifest?.files?.catalog || 'data/catalog.json.gz';
+  const pricesMajorFile = manifest?.files?.prices_major || 'data/prices_major.json.gz';
+  const [catalogPayload, pricesMajorPayload] = await Promise.all([
+    fetchGzipJson(catalogFile),
+    fetchGzipJson(pricesMajorFile),
+  ]);
+
+  initStaticEngineFromPayloads(catalogPayload, pricesMajorPayload, { manifest });
+}
+
+async function fetchMeta() {
+  let loadedMode = null;
+
+  // 1. 本機環境（localhost / 127.0.0.1）優先嘗試本機 SQLite API，失敗再無縫降級靜態模式
+  if (isLocalHostEnvironment()) {
+    try {
+      const apiResp = await fetch('/api/meta', {
+        headers: { Accept: 'application/json' },
+      });
+      if (apiResp.ok) {
+        const apiData = await apiResp.json();
+        if (apiData && Array.isArray(apiData.currencies)) {
+          DATA_ENGINE.mode = 'api';
+          applyMetaBundleToState(apiData);
+          loadedMode = 'api';
+        }
+      }
+    } catch {
+      // 本機靜態預覽（如 python -m http.server）時自動降級靜態模式
+    }
+  }
+
+  // 2. 非本機網域（如 GitHub Pages）零 404 直接走相對路徑 ./data/manifest.json 進入靜態模式
+  if (!loadedMode) {
+    const manifestResp = await fetch('./data/manifest.json', {
+      headers: { Accept: 'application/json' },
+    });
+    if (!manifestResp.ok) {
+      throw new Error(
+        isLocalHostEnvironment()
+          ? '無法連線本機 API（/api/meta），且找不到靜態資料清單（./data/manifest.json）。'
+          : `無法載入靜態資料清單 ./data/manifest.json（HTTP ${manifestResp.status}）`
+      );
+    }
+    const manifest = await manifestResp.json();
+    await loadStaticModeFromManifest(manifest);
+    loadedMode = 'static';
   }
 
   loadSavedCurrenciesFromStorage();
@@ -3259,9 +4616,15 @@ function renderMetaSummary() {
   if (m.fx_updated_at) parts.push(`匯率：${formatTimestamp(m.fx_updated_at)}`);
   if (m.steam_updated_at) parts.push(`Steam：${formatTimestamp(m.steam_updated_at)}`);
   if (catalogRegions.length > 0) parts.push(`商店補錄區：${catalogRegions.join(', ')}`);
+  if (DATA_ENGINE.mode === 'static') parts.push('純前端靜態秒搜版');
   dom.metaTimestamps.textContent = parts.length ? parts.join(' ｜ ') : '本地資料庫已連線';
 
-  if (m.rss_build_date) {
+  if (DATA_ENGINE.mode === 'static' && DATA_ENGINE.manifest?.version) {
+    const snapTime = formatTimestamp(DATA_ENGINE.manifest.version);
+    dom.footerBuildInfo.textContent = m.rss_build_date
+      ? `靜態快照：${snapTime} ｜ RSS：${formatTimestamp(m.rss_build_date)}`
+      : `靜態快照：${snapTime}`;
+  } else if (m.rss_build_date) {
     dom.footerBuildInfo.textContent = `RSS 建立時間：${formatTimestamp(m.rss_build_date)}`;
   }
 }
@@ -3286,23 +4649,39 @@ async function fetchGames({ scrollToTable = false } = {}) {
   const controller = new AbortController();
   state.gamesAbortController = controller;
 
-  dom.tableLoadingPill.hidden = false;
-  dom.priceTable.classList.add('is-loading');
+  const isStatic = DATA_ENGINE.mode === 'static';
+  const staticOpts = isStatic
+    ? buildCurrentStaticQueryOptions({ includePagination: true, includeSort: true })
+    : null;
+  const needsLazyAllPrices =
+    isStatic &&
+    !DATA_ENGINE.allPricesByGame &&
+    staticQueryNeedsAllPrices(normalizeStaticQueryOptions(staticOpts));
+
+  if (!isStatic || needsLazyAllPrices) {
+    dom.tableLoadingPill.textContent = needsLazyAllPrices ? '載入全 109 幣別價格…' : '更新中…';
+    dom.tableLoadingPill.hidden = false;
+    dom.priceTable.classList.add('is-loading');
+  }
   hideErrorBanner();
 
-  const params = buildFilterQueryParams({ includePagination: true, includeSort: true });
-  const url = `/api/games?${params.toString()}`;
-
   try {
-    const response = await fetch(url, {
-      headers: { Accept: 'application/json' },
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      throw new Error(await readApiErrorMessage(response, '查詢比價資料失敗'));
+    let data;
+    if (isStatic) {
+      data = await staticQueryGames(staticOpts);
+    } else {
+      const params = buildFilterQueryParams({ includePagination: true, includeSort: true });
+      const url = `/api/games?${params.toString()}`;
+      const response = await fetch(url, {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        throw new Error(await readApiErrorMessage(response, '查詢比價資料失敗'));
+      }
+      data = await response.json();
     }
 
-    const data = await response.json();
     if (controller.signal.aborted) return;
 
     state.lastResponse = data;
@@ -3323,9 +4702,14 @@ async function fetchGames({ scrollToTable = false } = {}) {
   } catch (err) {
     if (err.name === 'AbortError') return;
     showErrorBanner(err.message || '讀取比價清單時發生網路錯誤。');
-    renderEmptyTableState('無法取得比價資料，請確認本機伺服器已啟動並點選「重試」。');
+    renderEmptyTableState(
+      DATA_ENGINE.mode === 'static'
+        ? '無法載入靜態比價資料包，請檢查網路連線後點選「重試」。'
+        : '無法取得比價資料，請確認本機伺服器已啟動並點選「重試」。'
+    );
   } finally {
     if (state.gamesAbortController === controller) {
+      dom.tableLoadingPill.textContent = '更新中…';
       dom.tableLoadingPill.hidden = true;
       dom.priceTable.classList.remove('is-loading');
     }
@@ -4047,7 +5431,10 @@ async function openGameDetail(gameId) {
   dom.detailSteamdbLink.hidden = true;
   dom.detailSteamStoreLink.hidden = true;
   dom.detailSteamBox.hidden = true;
-  dom.detailLoading.textContent = '正在讀取跨區完整報價…';
+  dom.detailLoading.textContent =
+    DATA_ENGINE.mode === 'static' && (!DATA_ENGINE.allPricesByGame || !DATA_ENGINE.detailsExtraByGame)
+      ? '首次開啟詳情，正在載入全 109 幣別價格與簡介資料…'
+      : '正在讀取跨區完整報價…';
   dom.detailLoading.hidden = false;
   dom.detailContent.hidden = true;
   dom.detailStoreLink.hidden = true;
@@ -4058,14 +5445,19 @@ async function openGameDetail(gameId) {
   syncDialogCursorGuard();
 
   try {
-    const response = await fetch(`/api/games/${encodeURIComponent(String(gameId))}`, {
-      headers: { Accept: 'application/json' },
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      throw new Error(await readApiErrorMessage(response, '無法取得遊戲詳情'));
+    let detail;
+    if (DATA_ENGINE.mode === 'static') {
+      detail = await staticGetGameDetail(gameId);
+    } else {
+      const response = await fetch(`/api/games/${encodeURIComponent(String(gameId))}`, {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        throw new Error(await readApiErrorMessage(response, '無法取得遊戲詳情'));
+      }
+      detail = await response.json();
     }
-    const detail = await response.json();
     if (controller.signal.aborted) return;
 
     state.currentDetail = detail;
@@ -4304,11 +5696,13 @@ function renderGameDetail(detail) {
   const stockRegions = Array.isArray(detail.region_stock_available)
     ? detail.region_stock_available
     : [];
+  const stockRegionCount =
+    stockRegions.length > 0 ? stockRegions.length : toFiniteNumber(detail.region_stock_count) || 0;
 
   dom.bannedRegionsDetails.open = false;
   dom.stockRegionsDetails.open = false;
   dom.bannedRegionsCount.textContent = String(banned.length);
-  dom.stockRegionsCount.textContent = String(stockRegions.length);
+  dom.stockRegionsCount.textContent = String(stockRegionCount);
 
   dom.bannedRegionsList.replaceChildren(
     ...(banned.length > 0
@@ -4319,7 +5713,14 @@ function renderGameDetail(detail) {
   dom.stockRegionsList.replaceChildren(
     ...(stockRegions.length > 0
       ? stockRegions.map((code) => el('span', { className: 'region-code-chip', text: String(code) }))
-      : [el('span', { className: 'region-code-empty', text: '無明確庫存國代碼' })])
+      : stockRegionCount > 0
+        ? [
+            el('span', {
+              className: 'region-code-empty',
+              text: `共 ${formatInt(stockRegionCount)} 個國家／地區有庫存可購（靜態版已精簡逐國代碼清單，請由上方價格矩陣查看所有有庫存幣別）`,
+            }),
+          ]
+        : [el('span', { className: 'region-code-empty', text: '無明確庫存國代碼' })])
   );
 
   renderDetailMatrix();
@@ -4654,15 +6055,23 @@ async function triggerLuckyPick() {
   const params = buildFilterQueryParams({ includePagination: false, includeSort: false });
 
   try {
-    const response = await fetch(`/api/lucky?${params.toString()}`, {
-      headers: { Accept: 'application/json' },
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      throw new Error(await readApiErrorMessage(response, '幸運挑選請求失敗'));
+    let data;
+    if (DATA_ENGINE.mode === 'static') {
+      const staticOpts = buildCurrentStaticQueryOptions({
+        includePagination: false,
+        includeSort: false,
+      });
+      data = await staticPickLucky(staticOpts);
+    } else {
+      const response = await fetch(`/api/lucky?${params.toString()}`, {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        throw new Error(await readApiErrorMessage(response, '幸運挑選請求失敗'));
+      }
+      data = await response.json();
     }
-
-    const data = await response.json();
     if (controller.signal.aborted) return;
 
     const poolSize = Number(data?.pool_size) || 0;
@@ -4787,8 +6196,48 @@ function resetAllFilters() {
   fetchGames();
 }
 
-function triggerCsvExport() {
+async function triggerCsvExport() {
   if (state.mode === 'multi' && state.selectedCurrencies.size === 0) return;
+
+  if (DATA_ENGINE.mode === 'static') {
+    const prevDisabled = dom.exportCsvBtn.disabled;
+    dom.exportCsvBtn.disabled = true;
+    try {
+      const staticOpts = buildCurrentStaticQueryOptions({
+        includePagination: false,
+        includeSort: true,
+      });
+      const { opts, matched } = await collectStaticMatches(staticOpts);
+      const isDefaultPreSorted =
+        opts.mode === 'multi' &&
+        opts.sort === 'ratio' &&
+        opts.order === 'asc' &&
+        (opts.currencies.length === 0 || isSameSetAsDefault(opts.currencies));
+      if (!isDefaultPreSorted && matched.length > 1) {
+        sortStaticMatches(matched, opts.sort, opts.order);
+      }
+      const capped = matched
+        .slice(0, STATIC_EXPORT_MAX_ROWS)
+        .map((entry) => buildStaticListItem(entry.game, entry.price));
+      const csvText = buildStaticCsvString(capped);
+      const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8' });
+      const blobUrl = URL.createObjectURL(blob);
+      const link = el('a', {
+        href: blobUrl,
+        download: 'indiegala_prices.csv',
+      });
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
+    } catch (err) {
+      showErrorBanner(err.message || '匯出 CSV 時發生錯誤。');
+    } finally {
+      dom.exportCsvBtn.disabled = prevDisabled;
+    }
+    return;
+  }
+
   const params = buildFilterQueryParams({ includePagination: false, includeSort: true });
   const exportUrl = `/api/export.csv?${params.toString()}`;
   const link = el('a', {
@@ -4909,19 +6358,34 @@ function bindControls() {
     });
   }
 
-  // 關鍵字搜尋（280ms debounce）
-  const debouncedSearch = debounce(() => {
-    state.filters.q = dom.filterQ.value;
-    state.page = 1;
-    fetchGames();
-  }, 280);
+  // 關鍵字搜尋（本機 API 模式 120ms 防抖 / 純前端靜態模式 40ms 防抖；按 Enter 立即 0ms 查詢）
+  const debouncedSearch = createDynamicDebounce(
+    () => {
+      state.filters.q = dom.filterQ.value;
+      state.page = 1;
+      fetchGames();
+    },
+    () => (DATA_ENGINE.mode === 'static' ? 40 : 120)
+  );
 
   dom.filterQ.addEventListener('input', () => {
     dom.clearQBtn.hidden = dom.filterQ.value === '';
     debouncedSearch();
   });
 
+  dom.filterQ.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      debouncedSearch.cancel();
+      dom.clearQBtn.hidden = dom.filterQ.value === '';
+      state.filters.q = dom.filterQ.value;
+      state.page = 1;
+      fetchGames();
+    }
+  });
+
   dom.clearQBtn.addEventListener('click', () => {
+    debouncedSearch.cancel();
     dom.filterQ.value = '';
     dom.clearQBtn.hidden = true;
     state.filters.q = '';
@@ -4951,11 +6415,14 @@ function bindControls() {
     }
   });
 
-  // 4 組原生雙頭拉桿共用 180ms 節流查詢
-  const debouncedSliderFetch = debounce(() => {
-    state.page = 1;
-    fetchGames();
-  }, 180);
+  // 4 組原生雙頭拉桿節流查詢（靜態模式 40ms 秒出，API 模式 140ms）
+  const debouncedSliderFetch = createDynamicDebounce(
+    () => {
+      state.page = 1;
+      fetchGames();
+    },
+    () => (DATA_ENGINE.mode === 'static' ? 40 : 140)
+  );
 
   // 1) 佔美區比例雙頭拉桿
   dom.ratioMinRange.addEventListener('input', () => {
@@ -5145,9 +6612,31 @@ async function bootstrap() {
     await fetchMeta();
     await fetchGames();
   } catch (err) {
-    showErrorBanner(err.message || '初始化失敗，請確認本機伺服器是否正在運行。');
-    renderEmptyTableState('無法連線至後端 API，請啟動 server.py 後重新整理頁面。');
+    showErrorBanner(err.message || '初始化失敗，請確認本機伺服器或靜態資料包是否可正常讀取。');
+    renderEmptyTableState(
+      isLocalHostEnvironment()
+        ? '無法連線至後端 API，亦找不到靜態資料包（./data/manifest.json）；請啟動 server.py 或執行 build_static_site.py 後重新整理。'
+        : '無法載入靜態比價資料包，請檢查網路連線並重新整理頁面。'
+    );
   }
 }
 
-bootstrap();
+if (typeof globalThis !== 'undefined' && globalThis.__IG_TEST_MODE__) {
+  globalThis.__IG_STATIC_ENGINE__ = {
+    DATA_ENGINE,
+    CSV_COLUMNS,
+    state,
+    initStaticEngineFromPayloads,
+    staticQueryGames,
+    staticGetGameDetail,
+    staticPickLucky,
+    buildStaticCsvString,
+    normalizeSearchText,
+    computeValueScore,
+    computePriceMetrics,
+    staticQueryNeedsAllPrices,
+    normalizeStaticQueryOptions,
+  };
+} else {
+  bootstrap();
+}

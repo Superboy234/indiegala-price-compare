@@ -1768,12 +1768,17 @@ class TestFrontendModernWebCompliance(unittest.TestCase):
             "幾何背景嚴禁使用高耗能 SVG <filter> / feGaussianBlur",
         )
 
-        # 雙切面水晶幾何摺紙純 SVG 鼠標＋1:1 像素流光軌跡（不可殘留舊版虛線大圓環或畸形手套，且不可使用 preserveAspectRatio="none"）
+        # 雙切面水晶幾何摺紙純 SVG 鼠標＋1:1 像素雙層極光流光軌跡（不可殘留舊版虛線大圓環或畸形手套，且不可使用 preserveAspectRatio="none"）
         self.assertIn("fx-cursor-crystal", self.html_no_comments)
         self.assertIn("fx-cursor-tip-beacon", self.html_no_comments)
+        self.assertIn("fx-trail-glow-segments", self.html_no_comments)
         self.assertIn("fx-trail-segments", self.html_no_comments)
         self.assertNotIn("fx-cursor-ring", self.html_no_comments)
         self.assertNotIn("fx-cursor-hand", self.html_no_comments)
+        self.assertIn('href="style.css"', self.html_no_comments)
+        self.assertIn('src="app.js"', self.html_no_comments)
+        self.assertNotIn('href="/style.css"', self.html_no_comments)
+        self.assertNotIn('src="/app.js"', self.html_no_comments)
         fx_overlay_match = re.search(
             r'<div\b[^>]*\bid=["\']fx-overlay["\'][\s\S]*?</div>',
             self.html_no_comments,
@@ -1878,6 +1883,15 @@ class TestFrontendModernWebCompliance(unittest.TestCase):
             "showPopover",
             "hidePopover",
             "WORLDWIDE",
+            "DecompressionStream",
+            "./data/manifest.json",
+            "staticQueryGames",
+            "staticGetGameDetail",
+            "staticPickLucky",
+            "buildStaticCsvString",
+            "CAT_MAX_SPEED = 456",
+            "BURST_DURATION_MS = 780",
+            "handleMouseDown",
         ):
             self.assertIn(required_token, self.js, f"app.js 缺少必要邏輯標記：{required_token}")
 
@@ -1907,6 +1921,149 @@ class TestFrontendModernWebCompliance(unittest.TestCase):
             timeout=10,
         )
         self.assertEqual(proc.returncode, 0, f"node --check static/app.js 失敗：\n{proc.stderr}")
+
+
+class TestStaticSiteBuilderAndSearchPerf(unittest.TestCase):
+    """驗證 build_static_site.py 靜態打包結構、資料一致性與 db.py 搜尋加速效能。"""
+
+    def test_build_static_site_synthetic_schema_and_files(self) -> None:
+        import gzip  # noqa: PLC0415
+
+        import build_static_site as bss  # noqa: PLC0415
+        import db  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory(prefix="ig_static_build_") as td:
+            tmp_dir = Path(td)
+            tmp_db = _build_temp_db_via_fetch_data(
+                tmp_dir,
+                SYNTHETIC_RSS_XML,
+                SAMPLE_FX_DATA,
+                steam_meta=SAMPLE_STEAM_META,
+                steam_tags=SAMPLE_STEAM_TAGS,
+                catalog_snapshots=SAMPLE_CATALOG_SNAPSHOTS,
+            )
+            out_dir = tmp_dir / "dist"
+            summary = bss.build_static_site(db_path=tmp_db, out_dir=out_dir, static_dir=STATIC_DIR)
+
+            # 1. 核心前端資產、.nojekyll 與資料檔全數存在
+            for rel in (
+                "index.html",
+                "style.css",
+                "app.js",
+                ".nojekyll",
+                "data/manifest.json",
+                "data/catalog.json.gz",
+                "data/prices_major.json.gz",
+                "data/prices_all.json.gz",
+                "data/details_extra.json.gz",
+            ):
+                self.assertTrue((out_dir / rel).is_file(), f"靜態輸出缺少檔案：{rel}")
+
+            manifest = json.loads((out_dir / "data" / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["mode"], "static")
+            self.assertTrue(bool(manifest["version"]))
+            self.assertEqual(set(manifest["files"].keys()), {"catalog", "prices_major", "prices_all", "details_extra"})
+
+            catalog = json.loads(gzip.decompress((out_dir / "data" / "catalog.json.gz").read_bytes()).decode("utf-8"))
+            prices_major = json.loads(
+                gzip.decompress((out_dir / "data" / "prices_major.json.gz").read_bytes()).decode("utf-8")
+            )
+            prices_all = json.loads(
+                gzip.decompress((out_dir / "data" / "prices_all.json.gz").read_bytes()).decode("utf-8")
+            )
+            details_extra = json.loads(
+                gzip.decompress((out_dir / "data" / "details_extra.json.gz").read_bytes()).decode("utf-8")
+            )
+
+            self.assertEqual(summary["counts"]["games"], 8)
+            self.assertEqual(len(catalog["games"]), 8)
+            self.assertEqual(len(catalog["cur_list"]), 109)
+            self.assertEqual(len(prices_major["cur_list"]), 37)
+            self.assertIn("RUB", prices_major["cur_list"])
+            self.assertEqual(prices_all["cur_list"], catalog["cur_list"])
+
+            # 2. 檢查 33 欄長度與 URL 前綴壓縮 / 例外保留
+            by_id = {row[0]: row for row in catalog["games"]}
+            for row in catalog["games"]:
+                self.assertEqual(len(row), len(bss.CATALOG_FIELDS))
+
+            clive = by_id["1094720"]
+            self.assertEqual(clive[5], "clive-n-wrench/1094720")
+            self.assertEqual(clive[6], "medium/1094720.jpg")
+            self.assertEqual(catalog["cur_list"][clive[27]], "UAH")
+
+            # 非預設 CDN 圖片 URL 應完整保留
+            epic_game = by_id["99001_us"]
+            self.assertEqual(epic_game[6], "https://cdn.example.com/custom.jpg")
+
+            # DLC 標記與 details_extra 欄位對齊 DB
+            dlc_row = by_id["1067770"]
+            self.assertEqual(dlc_row[9], 1)
+            self.assertEqual(details_extra["1067770"][3], "728880")
+            self.assertIn("AR", details_extra["1024650"][1].split(","))
+
+            # 3. 驗證 prices_major 僅含有庫存之主力幣別（Port Royale 4 禁售 ARS 不得出現於 prices_major）
+            pr4_major_curs = {
+                prices_major["cur_list"][entry[0]] for entry in prices_major["prices"].get("1024650", [])
+            }
+            self.assertNotIn("ARS", pr4_major_curs)
+            self.assertIn("UAH", pr4_major_curs)
+
+            # 4. 驗證 prices_all 含無庫存條目並正確標記 stock_flag=0
+            pr4_all = {
+                prices_all["cur_list"][entry[0]]: entry for entry in prices_all["prices"].get("1024650", [])
+            }
+            self.assertIn("ARS", pr4_all)
+            self.assertEqual(pr4_all["ARS"][3], 0)
+            self.assertEqual(pr4_all["UAH"][3], 1)
+
+            conn = db.get_connection(tmp_db)
+            try:
+                db_meta = db.get_meta(conn)
+                self.assertEqual(catalog["meta"]["total_games"], db_meta["meta"]["total_games"])
+            finally:
+                conn.close()
+
+    def test_real_db_search_and_custom_currencies_perf(self) -> None:
+        """驗證 db.py filtered_games CTE 與 ASCII FTS5 覆蓋索引加速效果與查詢一致性。"""
+        self.assertTrue(REAL_DB_PATH.is_file(), f"找不到真實資料庫 {REAL_DB_PATH}")
+        import db  # noqa: PLC0415
+
+        custom_15 = [
+            "UAH", "TRY", "ARS", "BRL", "INR",
+            "JPY", "TWD", "KRW", "CNY", "HKD",
+            "MXN", "PLN", "CLP", "COP", "USD",
+        ]
+        conn = db.get_connection(REAL_DB_PATH)
+        try:
+            # 1. q='persona' + 15 自訂幣別極速路徑
+            t0 = time.perf_counter()
+            res_p = db.query_games(conn, mode="multi", currencies=custom_15, q="persona", page_size=50)
+            ms_p = (time.perf_counter() - t0) * 1000.0
+            self.assertGreater(res_p["total"], 0)
+            self.assertLess(ms_p, 120.0, f"q='persona' + 15 自訂幣別過慢：{ms_p:.2f}ms")
+            for item in res_p["items"]:
+                self.assertIn(item["target_currency"], custom_15)
+
+            # 2. q='Shiravune' 預設多區極速路徑
+            t1 = time.perf_counter()
+            res_s = db.query_games(conn, mode="multi", q="Shiravune", page_size=200)
+            ms_s = (time.perf_counter() - t1) * 1000.0
+            self.assertGreaterEqual(res_s["total"], 50)
+            self.assertLess(ms_s, 120.0, f"q='Shiravune' 搜尋過慢：{ms_s:.2f}ms")
+
+            # 3. high_rated + 15 自訂幣別 CTE 縮減候選集驗證
+            t2 = time.perf_counter()
+            res_hr = db.query_games(conn, mode="multi", currencies=custom_15, high_rated=True, page_size=50)
+            ms_hr = (time.perf_counter() - t2) * 1000.0
+            self.assertGreater(res_hr["total"], 100)
+            self.assertLess(ms_hr, 500.0, f"high_rated + 15 自訂幣別過慢：{ms_hr:.2f}ms")
+            for item in res_hr["items"]:
+                self.assertIn(item["target_currency"], custom_15)
+                self.assertGreaterEqual(int(item["steam_positive_pct"]), 85)
+                self.assertGreaterEqual(int(item["steam_review_count"]), 100)
+        finally:
+            conn.close()
 
 
 if __name__ == "__main__":

@@ -833,81 +833,11 @@ def _build_games_query(
     ):
         eff_min_usd, eff_max_usd = eff_max_usd, eff_min_usd
 
-    cte_sql = ""
-    params: list[Any] = []
-    where_clauses: list[str] = []
+    # 先收集所有純 games 層級篩選條件，供自訂多幣別模式先行以 filtered_games CTE 縮減候選集
+    game_where_clauses: list[str] = []
+    game_params: list[Any] = []
 
-    if norm_mode == "single":
-        from_sql = """
-            FROM games g
-            JOIN prices p ON p.game_id = g.id
-            JOIN currencies c ON c.currency = p.currency
-        """
-        where_clauses.append("p.currency = ?")
-        params.append(norm_currency)
-        where_clauses.append("p.stock_available = 1")
-        where_clauses.append("p.final_usd IS NOT NULL")
-
-        col_target_currency = "p.currency"
-        col_target_symbol = "c.symbol"
-        col_target_decimals = "c.decimals"
-        col_target_base = "p.base_price"
-        col_target_local = "p.final_price"
-        col_target_usd = "p.final_usd"
-        col_ratio = "p.ratio_to_usd"
-        col_save_usd = "p.save_usd"
-    elif not norm_currencies or frozenset(norm_currencies) == DEFAULT_SELECTED_CURRENCIES:
-        # mode == "multi" 且未自訂幣別（或與預設主力 36 幣別完全相同）：
-        # 直接走預計算 best_major_*（僅含 default_selected=1 且有庫存，天然排除 RUB）
-        from_sql = "FROM games g"
-        where_clauses.append("g.best_major_usd IS NOT NULL")
-
-        col_target_currency = "g.best_major_currency"
-        col_target_symbol = "g.best_major_symbol"
-        col_target_decimals = "g.best_major_decimals"
-        col_target_base = "g.best_major_base"
-        col_target_local = "g.best_major_local"
-        col_target_usd = "g.best_major_usd"
-        col_ratio = "g.best_major_ratio"
-        col_save_usd = "g.best_major_save_usd"
-    else:
-        # mode == "multi" 且有自訂幣別集合：
-        # 利用 SQLite GROUP BY + MIN(final_usd) bare-column 保證，直接命中 idx_prices_game_stock_usd
-        placeholders = ",".join("?" for _ in norm_currencies)
-        cte_sql = f"""
-            WITH best_prices AS (
-                SELECT
-                    p.game_id,
-                    p.currency,
-                    p.base_price,
-                    p.final_price,
-                    MIN(p.final_usd) AS final_usd,
-                    p.ratio_to_usd,
-                    p.save_usd
-                FROM prices p
-                WHERE p.currency IN ({placeholders})
-                  AND p.stock_available = 1
-                  AND p.final_usd IS NOT NULL
-                GROUP BY p.game_id
-            )
-        """
-        params.extend(norm_currencies)
-        from_sql = """
-            FROM best_prices rp
-            JOIN games g ON g.id = rp.game_id
-            JOIN currencies c ON c.currency = rp.currency
-        """
-
-        col_target_currency = "rp.currency"
-        col_target_symbol = "c.symbol"
-        col_target_decimals = "c.decimals"
-        col_target_base = "rp.base_price"
-        col_target_local = "rp.final_price"
-        col_target_usd = "rp.final_usd"
-        col_ratio = "rp.ratio_to_usd"
-        col_save_usd = "rp.save_usd"
-
-    # 關鍵字檢索（ASCII 走 FTS5 極速路徑；含 CJK 等非 ASCII 同步支援中文字串任意子字串命中）
+    # 關鍵字檢索（ASCII 走 FTS5 + 主鍵覆蓋索引極速路徑；含 CJK 等非 ASCII 同步支援中文字串任意子字串命中）
     q_clean = (q or "").strip()
     if q_clean:
         has_non_ascii = any(ord(ch) > 127 for ch in q_clean)
@@ -915,29 +845,32 @@ def _build_games_query(
             fts_query = _build_fts_match(q_clean)
             like_pat = f"%{q_clean}%"
             if fts_query:
-                where_clauses.append(
-                    "(g.id = ? OR g.id LIKE ? OR g.id IN "
-                    "(SELECT id FROM games_fts WHERE games_fts MATCH ?))"
+                game_where_clauses.append(
+                    "g.id IN ("
+                    "SELECT id FROM games WHERE id = ? OR id LIKE ? "
+                    "UNION "
+                    "SELECT id FROM games_fts WHERE games_fts MATCH ?"
+                    ")"
                 )
-                params.extend([q_clean, like_pat, fts_query])
+                game_params.extend([q_clean, like_pat, fts_query])
             else:
-                where_clauses.append(
+                game_where_clauses.append(
                     "(g.id LIKE ? OR g.title LIKE ? OR g.title_zh LIKE ? "
                     "OR g.publisher LIKE ? OR g.steam_publisher LIKE ? OR g.developer LIKE ?)"
                 )
-                params.extend([like_pat] * 6)
+                game_params.extend([like_pat] * 6)
         else:
             terms = [t for t in q_clean.split() if t][:6]
             for term in terms:
                 like_t = f"%{term}%"
                 term_fts = _build_fts_match(term)
                 if term_fts:
-                    where_clauses.append(
+                    game_where_clauses.append(
                         "(g.id = ? OR g.id IN (SELECT id FROM games_fts WHERE games_fts MATCH ?) "
                         "OR g.title LIKE ? OR g.title_zh LIKE ? OR g.publisher LIKE ? "
                         "OR g.steam_publisher LIKE ? OR g.developer LIKE ? OR g.tags_text LIKE ?)"
                     )
-                    params.extend(
+                    game_params.extend(
                         [
                             term,
                             term_fts,
@@ -950,48 +883,40 @@ def _build_games_query(
                         ]
                     )
                 else:
-                    where_clauses.append(
+                    game_where_clauses.append(
                         "(g.id LIKE ? OR g.title LIKE ? OR g.title_zh LIKE ? "
                         "OR g.publisher LIKE ? OR g.steam_publisher LIKE ? "
                         "OR g.developer LIKE ? OR g.tags_text LIKE ?)"
                     )
-                    params.extend([like_t] * 7)
-
-    if eff_min_ratio is not None:
-        where_clauses.append(f"{col_ratio} IS NOT NULL AND {col_ratio} >= ?")
-        params.append(eff_min_ratio)
-
-    if eff_max_ratio is not None:
-        where_clauses.append(f"{col_ratio} IS NOT NULL AND {col_ratio} <= ?")
-        params.append(eff_max_ratio)
+                    game_params.extend([like_t] * 7)
 
     if eff_min_usd is not None:
-        where_clauses.append("g.usd_final IS NOT NULL AND g.usd_final >= ?")
-        params.append(eff_min_usd)
+        game_where_clauses.append("g.usd_final IS NOT NULL AND g.usd_final >= ?")
+        game_params.append(eff_min_usd)
 
     if eff_max_usd is not None:
-        where_clauses.append("g.usd_final IS NOT NULL AND g.usd_final <= ?")
-        params.append(eff_max_usd)
+        game_where_clauses.append("g.usd_final IS NOT NULL AND g.usd_final <= ?")
+        game_params.append(eff_max_usd)
 
     if on_sale:
-        where_clauses.append("g.on_sale = 1")
+        game_where_clauses.append("g.on_sale = 1")
 
     if steam_only:
-        where_clauses.append("LOWER(g.drm) LIKE '%steam%'")
+        game_where_clauses.append("LOWER(g.drm) LIKE '%steam%'")
 
     if tw_only:
-        where_clauses.append("g.tw_available = 1")
+        game_where_clauses.append("g.tw_available = 1")
 
     if exclude_locked_sku:
-        where_clauses.append("g.region_lock_hint NOT LIKE '%_SKU'")
+        game_where_clauses.append("g.region_lock_hint NOT LIKE '%_SKU'")
 
     if exclude_three_currency:
-        where_clauses.append("g.currency_count > 3")
+        game_where_clauses.append("g.currency_count > 3")
 
     if norm_content_type == "game":
-        where_clauses.append("g.is_dlc = 0")
+        game_where_clauses.append("g.is_dlc = 0")
     elif norm_content_type == "dlc":
-        where_clauses.append("g.is_dlc = 1")
+        game_where_clauses.append("g.is_dlc = 1")
 
     # 高評價推薦與 Steam 好評率／評論數雙向區間篩選
     eff_min_pct = int(min_positive_pct) if min_positive_pct is not None else None
@@ -1013,29 +938,151 @@ def _build_games_query(
         eff_min_reviews = max(100, eff_min_reviews) if eff_min_reviews is not None else 100
 
     if eff_min_pct is not None or eff_max_pct is not None:
-        where_clauses.append("g.steam_positive_pct IS NOT NULL")
+        game_where_clauses.append("g.steam_positive_pct IS NOT NULL")
         if eff_min_pct is not None:
-            where_clauses.append("g.steam_positive_pct >= ?")
-            params.append(eff_min_pct)
+            game_where_clauses.append("g.steam_positive_pct >= ?")
+            game_params.append(eff_min_pct)
         if eff_max_pct is not None:
-            where_clauses.append("g.steam_positive_pct <= ?")
-            params.append(eff_max_pct)
+            game_where_clauses.append("g.steam_positive_pct <= ?")
+            game_params.append(eff_max_pct)
 
     if eff_max_reviews is not None:
-        where_clauses.append("g.steam_appid IS NOT NULL")
-        where_clauses.append("g.steam_review_count <= ?")
-        params.append(eff_max_reviews)
+        game_where_clauses.append("g.steam_appid IS NOT NULL")
+        game_where_clauses.append("g.steam_review_count <= ?")
+        game_params.append(eff_max_reviews)
 
     if eff_min_reviews is not None:
-        where_clauses.append("g.steam_review_count >= ?")
-        params.append(eff_min_reviews)
+        game_where_clauses.append("g.steam_review_count >= ?")
+        game_params.append(eff_min_reviews)
 
     # 標籤多選（AND 語意：每個選中 tag 皆符合）
     for tid in norm_tags:
-        where_clauses.append(
+        game_where_clauses.append(
             "EXISTS (SELECT 1 FROM game_tags gt WHERE gt.game_id = g.id AND gt.tag_id = ?)"
         )
-        params.append(tid)
+        game_params.append(tid)
+
+    cte_sql = ""
+    params: list[Any] = []
+    where_clauses: list[str] = []
+
+    if norm_mode == "single":
+        from_sql = """
+            FROM games g
+            JOIN prices p ON p.game_id = g.id
+            JOIN currencies c ON c.currency = p.currency
+        """
+        where_clauses.append("p.currency = ?")
+        params.append(norm_currency)
+        where_clauses.append("p.stock_available = 1")
+        where_clauses.append("p.final_usd IS NOT NULL")
+        where_clauses.extend(game_where_clauses)
+        params.extend(game_params)
+
+        col_target_currency = "p.currency"
+        col_target_symbol = "c.symbol"
+        col_target_decimals = "c.decimals"
+        col_target_base = "p.base_price"
+        col_target_local = "p.final_price"
+        col_target_usd = "p.final_usd"
+        col_ratio = "p.ratio_to_usd"
+        col_save_usd = "p.save_usd"
+    elif not norm_currencies or frozenset(norm_currencies) == DEFAULT_SELECTED_CURRENCIES:
+        # mode == "multi" 且未自訂幣別（或與預設主力 36 幣別完全相同）：
+        # 直接走預計算 best_major_*（僅含 default_selected=1 且有庫存，天然排除 RUB）
+        from_sql = "FROM games g"
+        where_clauses.append("g.best_major_usd IS NOT NULL")
+        where_clauses.extend(game_where_clauses)
+        params.extend(game_params)
+
+        col_target_currency = "g.best_major_currency"
+        col_target_symbol = "g.best_major_symbol"
+        col_target_decimals = "g.best_major_decimals"
+        col_target_base = "g.best_major_base"
+        col_target_local = "g.best_major_local"
+        col_target_usd = "g.best_major_usd"
+        col_ratio = "g.best_major_ratio"
+        col_save_usd = "g.best_major_save_usd"
+    else:
+        # mode == "multi" 且有自訂幣別集合：
+        # 存在遊戲層級篩選時先以 filtered_games CTE 縮減候選 game_id，
+        # 再限定 p.game_id IN (SELECT id FROM filtered_games)，避免對 70 萬筆 prices 全表 GROUP BY。
+        placeholders = ",".join("?" for _ in norm_currencies)
+        if game_where_clauses:
+            fg_where_sql = " AND ".join(game_where_clauses)
+            cte_sql = f"""
+                WITH filtered_games AS (
+                    SELECT g.id
+                    FROM games g
+                    WHERE {fg_where_sql}
+                ),
+                best_prices AS (
+                    SELECT
+                        p.game_id,
+                        p.currency,
+                        p.base_price,
+                        p.final_price,
+                        MIN(p.final_usd) AS final_usd,
+                        p.ratio_to_usd,
+                        p.save_usd
+                    FROM prices p
+                    WHERE p.game_id IN (SELECT id FROM filtered_games)
+                      AND p.currency IN ({placeholders})
+                      AND p.stock_available = 1
+                      AND p.final_usd IS NOT NULL
+                    GROUP BY p.game_id
+                )
+            """
+            params.extend(game_params)
+            params.extend(norm_currencies)
+        else:
+            # 無遊戲層級條件時：幣別數較多（>= 6）改走 game_id 順序索引避免 TEMP B-TREE GROUP BY
+            game_scope_clause = (
+                "p.game_id IN (SELECT id FROM games)\n                      AND "
+                if len(norm_currencies) >= 6
+                else ""
+            )
+            cte_sql = f"""
+                WITH best_prices AS (
+                    SELECT
+                        p.game_id,
+                        p.currency,
+                        p.base_price,
+                        p.final_price,
+                        MIN(p.final_usd) AS final_usd,
+                        p.ratio_to_usd,
+                        p.save_usd
+                    FROM prices p
+                    WHERE {game_scope_clause}p.currency IN ({placeholders})
+                      AND p.stock_available = 1
+                      AND p.final_usd IS NOT NULL
+                    GROUP BY p.game_id
+                )
+            """
+            params.extend(norm_currencies)
+
+        from_sql = """
+            FROM best_prices rp
+            JOIN games g ON g.id = rp.game_id
+            JOIN currencies c ON c.currency = rp.currency
+        """
+
+        col_target_currency = "rp.currency"
+        col_target_symbol = "c.symbol"
+        col_target_decimals = "c.decimals"
+        col_target_base = "rp.base_price"
+        col_target_local = "rp.final_price"
+        col_target_usd = "rp.final_usd"
+        col_ratio = "rp.ratio_to_usd"
+        col_save_usd = "rp.save_usd"
+
+    if eff_min_ratio is not None:
+        where_clauses.append(f"{col_ratio} IS NOT NULL AND {col_ratio} >= ?")
+        params.append(eff_min_ratio)
+
+    if eff_max_ratio is not None:
+        where_clauses.append(f"{col_ratio} IS NOT NULL AND {col_ratio} <= ?")
+        params.append(eff_max_ratio)
 
     where_sql = "WHERE " + " AND ".join(where_clauses) if where_clauses else ""
 

@@ -2366,6 +2366,11 @@ body:has(dialog[open]) .fx-cat-svg * {
   border-radius: var(--radius-pill);
 }
 
+.input-with-clear input[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
 .input-leading-icon {
   position: absolute;
   left: 11px;

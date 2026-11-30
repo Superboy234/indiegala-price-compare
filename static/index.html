@@ -453,9 +453,10 @@
     </symbol>
   </svg>
 
-  <!-- 全站互動視覺特效覆蓋層（像素對齊純 SVG 流光絲帶、3 層次點擊粒子池、小雪風白貓夥伴、雙切面水晶摺紙鼠標） -->
+  <!-- 全站互動視覺特效覆蓋層（像素對齊純 SVG 雙層極光流光絲帶、3 層次點擊粒子池、小雪風白貓夥伴、雙切面水晶摺紙鼠標） -->
   <div id="fx-overlay" class="fx-overlay" aria-hidden="true">
     <svg id="fx-trail-svg" class="fx-layer-svg">
+      <g id="fx-trail-glow-segments"></g>
       <g id="fx-trail-segments"></g>
       <g id="fx-trail-sparkles"></g>
     </svg>
@@ -736,7 +737,7 @@
           <label for="filter-q" class="sr-only">搜尋遊戲名稱、繁中譯名、發行商、開發商、標籤或 ID</label>
           <div class="input-with-clear input-with-leading">
             <svg class="input-leading-icon" width="15" height="15" aria-hidden="true" focusable="false"><use href="#ig-icon-search"/></svg>
-            <input type="search" id="filter-q" class="input" placeholder="搜尋遊戲名、繁中譯名、發行商（如 Shiravune / SEGA）、標籤或 ID（按 / 聚焦）…" autocomplete="off">
+            <input type="search" id="filter-q" class="input" placeholder="搜尋遊戲名、繁中譯名、發行商（如 Shiravune / SEGA）、標籤或 ID（Enter 立即查，按 / 聚焦）…" autocomplete="off">
             <button type="button" class="clear-input-btn" id="clear-q-btn" aria-label="清除搜尋關鍵字" data-tooltip="清除搜尋關鍵字" hidden>
               <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-close"/></svg>
             </button>

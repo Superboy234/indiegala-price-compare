@@ -1,5 +1,6 @@
 # Runtime data, caches, and databases
 data/
+dist/
 *.db
 *.db-shm
 *.db-wal
