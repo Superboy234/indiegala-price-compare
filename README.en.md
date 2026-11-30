@@ -3,6 +3,7 @@
 # IndieGala Regional Price Comparator
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-0ea5e9?style=flat-square&logo=githubpages&logoColor=white)](https://superboy234.github.io/indiegala-price-compare/)
+[![Release](https://img.shields.io/github/v/release/Superboy234/indiegala-price-compare?style=flat-square&label=Release)](https://github.com/Superboy234/indiegala-price-compare/releases/latest)
 [![Deploy GitHub Pages](https://github.com/Superboy234/indiegala-price-compare/actions/workflows/deploy-pages.yml/badge.svg)](https://github.com/Superboy234/indiegala-price-compare/actions/workflows/deploy-pages.yml)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B%20Stdlib%20Only-3776ab?style=flat-square&logo=python&logoColor=white)](#requirements)
 [![Currencies: 109](https://img.shields.io/badge/Currencies-109%20Regions-10b981?style=flat-square)](#key-features)
