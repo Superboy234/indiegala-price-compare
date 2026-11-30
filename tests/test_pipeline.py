@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import Any
 import unittest
 from urllib.parse import urlencode
 from urllib.request import urlopen
@@ -1175,6 +1176,7 @@ class TestServerE2E(unittest.TestCase):
     """啟動真實 server.py 程序進行端到端 v2.0 HTTP API、CSV 與資安驗證。"""
 
     proc: subprocess.Popen | None = None
+    _log_file: Any = None
     port: int = 0
     base_url: str = ""
 
@@ -1184,6 +1186,8 @@ class TestServerE2E(unittest.TestCase):
             raise AssertionError(f"找不到真實資料庫 {REAL_DB_PATH}")
         cls.port = _find_free_port()
         cls.base_url = f"http://127.0.0.1:{cls.port}"
+        # 導向暫存檔而非 PIPE，避免 Windows 4KB pipe buffer 在多請求下塞滿導致子行程死鎖
+        cls._log_file = tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace")
         cls.proc = subprocess.Popen(
             [
                 sys.executable,
@@ -1195,8 +1199,8 @@ class TestServerE2E(unittest.TestCase):
                 "--no-open",
             ],
             cwd=str(PROJECT_ROOT),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stdout=cls._log_file,
+            stderr=subprocess.STDOUT,
             text=True,
         )
 
@@ -1204,9 +1208,11 @@ class TestServerE2E(unittest.TestCase):
         last_err: Exception | None = None
         while time.time() < deadline:
             if cls.proc.poll() is not None:
-                out, err = cls.proc.communicate(timeout=2)
+                cls._log_file.seek(0)
+                logs = cls._log_file.read()
+                cls._stop_server()
                 raise AssertionError(
-                    f"server.py 提早退出 (rc={cls.proc.returncode})\nSTDOUT:\n{out}\nSTDERR:\n{err}"
+                    f"server.py 提早退出 (rc={cls.proc.returncode if cls.proc else '?'})\nLOGS:\n{logs}"
                 )
             try:
                 with urlopen(f"{cls.base_url}/api/meta", timeout=1.5) as resp:
@@ -1220,20 +1226,18 @@ class TestServerE2E(unittest.TestCase):
 
     @classmethod
     def _stop_server(cls) -> None:
-        if cls.proc is None:
-            return
-        if cls.proc.poll() is None:
-            cls.proc.terminate()
-            try:
-                cls.proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                cls.proc.kill()
-                cls.proc.wait(timeout=5)
-        if cls.proc.stdout:
-            cls.proc.stdout.close()
-        if cls.proc.stderr:
-            cls.proc.stderr.close()
-        cls.proc = None
+        if cls.proc is not None:
+            if cls.proc.poll() is None:
+                cls.proc.terminate()
+                try:
+                    cls.proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    cls.proc.kill()
+                    cls.proc.wait(timeout=5)
+            cls.proc = None
+        if cls._log_file is not None:
+            cls._log_file.close()
+            cls._log_file = None
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -1461,14 +1465,51 @@ class TestServerE2E(unittest.TestCase):
             "/api/games?min_reviews=-1",
             "/api/games?max_reviews=-5",
             "/api/games?content_type=invalid",
+            "/api/games?nsfw_mode=invalid",
+            "/api/games?price_trend=invalid",
             "/api/games?tags=abc",
             "/api/games?tags=0",
             "/api/lucky?tags=-5",
             "/api/lucky?content_type=bad",
+            "/api/lucky?nsfw_mode=bad",
+            "/api/lucky?price_trend=bad",
         ):
             st_bad, _, err_body = self._get_json(bad_url)
             self.assertEqual(st_bad, 400, f"{bad_url} 應回 400，實際 {st_bad}")
             self.assertIn("error", err_body)
+
+    def test_api_nsfw_mode_price_trend_sort_and_detail_history(self) -> None:
+        """驗證 server.py 新增之 nsfw_mode、price_trend、price_drop_pct 排序與詳情 price_history。"""
+        st_all, _, res_all = self._get_json("/api/games?nsfw_mode=all&page_size=1")
+        st_sfw, _, res_sfw = self._get_json("/api/games?nsfw_mode=sfw&page_size=20")
+        st_nsfw, _, res_nsfw = self._get_json("/api/games?nsfw_mode=nsfw&page_size=20")
+        self.assertEqual((st_all, st_sfw, st_nsfw), (200, 200, 200))
+        self.assertGreater(res_sfw["total"], 10000)
+        self.assertGreater(res_nsfw["total"], 100)
+        self.assertEqual(res_sfw["total"] + res_nsfw["total"], res_all["total"])
+        self.assertTrue(all(not item["is_nsfw"] for item in res_sfw["items"]))
+        self.assertTrue(all(item["is_nsfw"] for item in res_nsfw["items"]))
+
+        for trend in ("all", "any_drop", "new_low", "dropped", "at_low"):
+            st_t, _, res_t = self._get_json(f"/api/games?price_trend={trend}&page_size=10")
+            self.assertEqual(st_t, 200, f"price_trend={trend} 應回 200")
+            self.assertIsInstance(res_t["items"], list)
+
+        st_sort, _, res_sort = self._get_json("/api/games?sort=price_drop_pct&order=desc&page_size=20")
+        self.assertEqual(st_sort, 200)
+        drops = [float(item["price_drop_pct"]) for item in res_sort["items"]]
+        self.assertEqual(drops, sorted(drops, reverse=True))
+
+        st_d, _, detail = self._get_json("/api/games/1094720")
+        self.assertEqual(st_d, 200)
+        self.assertIn("is_nsfw", detail)
+        self.assertIn("hist_low_usd", detail)
+        self.assertIn("hist_status", detail)
+        self.assertIsInstance(detail.get("price_history"), dict)
+        ph = detail["price_history"]
+        self.assertGreaterEqual(int(ph["tracked_days"]), 1)
+        self.assertIsInstance(ph["points"], list)
+        self.assertGreaterEqual(len(ph["points"]), 1)
 
     def test_api_export_csv_bom_and_v2_columns(self) -> None:
         status, headers, raw = self._get_raw(
@@ -1493,12 +1534,18 @@ class TestServerE2E(unittest.TestCase):
             "Steam評價",
             "類型標籤",
             "內容類型",
+            "分級(SFW/NSFW)",
+            "歷史最低(USD)",
+            "史低幣別",
+            "史低日期",
+            "價格動態",
+            "今日降幅(%)",
             "SteamDB Packages連結",
             "資料來源",
         }
         self.assertTrue(
             required_v2_cols.issubset(fieldnames),
-            f"CSV 缺少 v2.0/v2.1 欄位：{required_v2_cols - fieldnames}",
+            f"CSV 缺少必要欄位：{required_v2_cols - fieldnames}",
         )
 
         rows = list(reader)
@@ -1507,6 +1554,9 @@ class TestServerE2E(unittest.TestCase):
         self.assertTrue({"1094720", "1101790", "1082710"}.issubset(ids))
         clive_row = next(r for r in rows if r["商品ID"] == "1094720")
         self.assertEqual(clive_row["內容類型"], "本體")
+        self.assertEqual(clive_row["分級(SFW/NSFW)"], "SFW")
+        self.assertTrue(bool(clive_row["歷史最低(USD)"]))
+        self.assertTrue(bool(clive_row["史低日期"]))
 
         # 驗證商店補錄商品匯出之資料來源欄位為 catalog 且內容類型為本體
         st_p, _, raw_p = self._get_raw("/api/export.csv?q=Persona")
@@ -1531,12 +1581,17 @@ class TestServerE2E(unittest.TestCase):
             ("/", "text/html"),
             ("/style.css", "text/css"),
             ("/app.js", "javascript"),
+            ("/favicon.svg", "image/svg+xml"),
             ("/static/style.css", "text/css"),
+            ("/static/favicon.svg", "image/svg+xml"),
         ):
             status, headers, body = self._get_raw(path)
             self.assertEqual(status, 200, f"靜態資源 {path} 應回 200")
             self.assertIn(expected_mime, headers.get("content-type", "").lower())
             self.assertGreater(len(body), 0)
+            if path.endswith("favicon.svg"):
+                self.assertIn(b"<svg", body)
+                self.assertIn(b'viewBox="0 0 64 64"', body)
 
         traversal_payloads = [
             "/../../server.py",
@@ -1721,15 +1776,41 @@ class TestFrontendModernWebCompliance(unittest.TestCase):
             self.assertIn("aria-label=", tag)
             self.assertIn("aria-valuetext=", tag)
 
-        # 內容類型分段器、進階篩選收折與 Active Filter Chips、全局 Apple 26 Liquid Glass Tooltip
+        # <title>、<link rel="icon">、深淺 theme-color 與 favicon.svg 品牌檢核
+        self.assertIn("<title>IndieGala 比價</title>", self.html_no_comments)
+        self.assertRegex(
+            self.html_no_comments,
+            r'<link\b[^>]*rel=["\']icon["\'][^>]*type=["\']image/svg\+xml["\'][^>]*href=["\']favicon\.svg["\']',
+        )
+        self.assertIn('media="(prefers-color-scheme: light)"', self.html_no_comments)
+        self.assertIn('media="(prefers-color-scheme: dark)"', self.html_no_comments)
+
+        favicon_path = STATIC_DIR / "favicon.svg"
+        self.assertTrue(favicon_path.is_file(), "缺少自訂品牌 static/favicon.svg")
+        favicon_svg = favicon_path.read_text(encoding="utf-8")
+        self.assertIn('viewBox="0 0 64 64"', favicon_svg)
+        self.assertIn("<defs>", favicon_svg)
+        self.assertNotIn("var(--", favicon_svg, "favicon.svg 應完全自含色彩，不可依賴 CSS 變數")
+        self.assertNotRegex(favicon_svg, r"<(?:filter|feGaussianBlur)\b")
+
+        # 內容類型分段器、SFW/NSFW 分段器、歷史動態分段器、進階篩選收折與全局 Liquid Glass Tooltip
         self.assertIn('data-content-type="game"', self.html_no_comments)
         self.assertIn('data-content-type="dlc"', self.html_no_comments)
+        self.assertIn('id="nsfw-mode-group"', self.html_no_comments)
+        self.assertIn('data-nsfw-mode="sfw"', self.html_no_comments)
+        self.assertIn('data-nsfw-mode="nsfw"', self.html_no_comments)
+        self.assertIn('id="price-trend-group"', self.html_no_comments)
+        self.assertIn('data-price-trend="any_drop"', self.html_no_comments)
+        self.assertIn('data-price-trend="new_low"', self.html_no_comments)
+        self.assertIn('data-price-trend="at_low"', self.html_no_comments)
+        self.assertIn('id="detail-history-section"', self.html_no_comments)
         self.assertRegex(
             self.html_no_comments,
             r'<div\b[^>]*\bid=["\']glass-tooltip["\'][^>]*role=["\']tooltip["\'][^>]*popover=["\']manual["\']',
             "缺少全局 Liquid Glass Tooltip <div id=\"glass-tooltip\" role=\"tooltip\" popover=\"manual\">",
         )
         self.assertIn("data-tooltip=", self.html_no_comments)
+        self.assertIn("data-tip=", self.html_no_comments)
         self.assertEqual(
             re.findall(r"<[a-z][^>]*\stitle=[\"']", self.html_no_comments, re.IGNORECASE),
             [],
@@ -1903,6 +1984,13 @@ class TestFrontendModernWebCompliance(unittest.TestCase):
             "data_source",
             "catalog_only_games",
             "data-tooltip",
+            "data-tip",
+            "nsfw_mode",
+            "price_trend",
+            "price_drop_pct",
+            "price_history.json.gz",
+            "expandCompactHistoryEntry",
+            "buildPriceHistoryChartSpec",
             "aria-describedby",
             "showPopover",
             "hidePopover",
@@ -1977,24 +2065,29 @@ class TestStaticSiteBuilderAndSearchPerf(unittest.TestCase):
             out_dir = tmp_dir / "dist"
             summary = bss.build_static_site(db_path=tmp_db, out_dir=out_dir, static_dir=STATIC_DIR)
 
-            # 1. 核心前端資產、.nojekyll 與資料檔全數存在
+            # 1. 核心前端資產（含 favicon.svg）、.nojekyll 與資料檔全數存在
             for rel in (
                 "index.html",
                 "style.css",
                 "app.js",
+                "favicon.svg",
                 ".nojekyll",
                 "data/manifest.json",
                 "data/catalog.json.gz",
                 "data/prices_major.json.gz",
                 "data/prices_all.json.gz",
                 "data/details_extra.json.gz",
+                "data/price_history.json.gz",
             ):
                 self.assertTrue((out_dir / rel).is_file(), f"靜態輸出缺少檔案：{rel}")
 
             manifest = json.loads((out_dir / "data" / "manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["mode"], "static")
             self.assertTrue(bool(manifest["version"]))
-            self.assertEqual(set(manifest["files"].keys()), {"catalog", "prices_major", "prices_all", "details_extra"})
+            self.assertEqual(
+                set(manifest["files"].keys()),
+                {"catalog", "prices_major", "prices_all", "details_extra", "price_history"},
+            )
 
             catalog = json.loads(gzip.decompress((out_dir / "data" / "catalog.json.gz").read_bytes()).decode("utf-8"))
             prices_major = json.loads(
@@ -2006,15 +2099,23 @@ class TestStaticSiteBuilderAndSearchPerf(unittest.TestCase):
             details_extra = json.loads(
                 gzip.decompress((out_dir / "data" / "details_extra.json.gz").read_bytes()).decode("utf-8")
             )
+            price_history_gz = json.loads(
+                gzip.decompress((out_dir / "data" / "price_history.json.gz").read_bytes()).decode("utf-8")
+            )
+            self.assertEqual(price_history_gz["v"], 1)
+            self.assertEqual(len(price_history_gz["days"]), 1)
+            self.assertIn("1094720", price_history_gz["games"])
+            self.assertEqual(len(price_history_gz["games"]["1094720"]), 6)
 
             self.assertEqual(summary["counts"]["games"], 8)
             self.assertEqual(len(catalog["games"]), 8)
+            self.assertEqual(len(bss.CATALOG_FIELDS), 40)
             self.assertEqual(len(catalog["cur_list"]), 109)
             self.assertEqual(len(prices_major["cur_list"]), 37)
             self.assertIn("RUB", prices_major["cur_list"])
             self.assertEqual(prices_all["cur_list"], catalog["cur_list"])
 
-            # 2. 檢查 33 欄長度與 URL 前綴壓縮 / 例外保留
+            # 2. 檢查 40 欄長度與 URL 前綴壓縮 / 例外保留 / 歷史與 NSFW 欄位
             by_id = {row[0]: row for row in catalog["games"]}
             for row in catalog["games"]:
                 self.assertEqual(len(row), len(bss.CATALOG_FIELDS))
@@ -2185,6 +2286,373 @@ class TestStaticSiteBuilderAndSearchPerf(unittest.TestCase):
                 self.assertGreaterEqual(int(item["steam_review_count"]), 100)
         finally:
             conn.close()
+
+
+class TestPriceHistoryAndNsfwDualMode(unittest.TestCase):
+    """驗證多日歷史價格引擎、SFW/NSFW 分級規則與 Node VM 前後端雙模一致性。"""
+
+    def test_multi_day_history_engine_idempotency_and_http_seed(self) -> None:
+        """Day 1 基準 → Day 2 降價/破史低 → Day 3 再破新史低/下架保留 → Day 4 回漲/降價＋同日冪等＋HTTP .json.gz seed 含 404。"""
+        import gzip  # noqa: PLC0415
+        import threading  # noqa: PLC0415
+        from http.server import BaseHTTPRequestHandler, HTTPServer  # noqa: PLC0415
+
+        import price_history as ph  # noqa: PLC0415
+
+        # Day 1: 基準建立
+        day1_rows = [
+            {"id": "g_drop", "best_major_usd": 10.0, "best_major_currency": "UAH", "usd_final": 20.0, "on_sale": False},
+            {"id": "g_flat", "best_major_usd": 5.0, "best_major_currency": "TRY", "usd_final": 15.0, "on_sale": True},
+            {"id": "g_delist", "best_major_usd": 8.0, "best_major_currency": "BRL", "usd_final": 12.0, "on_sale": False},
+        ]
+        h1, s1 = ph.update_history(None, "2026-11-30", day1_rows)
+        self.assertEqual(h1["days"], ["2026-11-30"])
+        self.assertEqual(s1["g_drop"]["hist_status"], "baseline")
+        self.assertIsNone(s1["g_drop"]["prev_best_usd"])
+
+        # Day 1 同日重跑完全冪等
+        h1_dup, s1_dup = ph.update_history(h1, "2026-11-30", day1_rows)
+        self.assertEqual(h1_dup["days"], ["2026-11-30"])
+        self.assertEqual(s1_dup["g_drop"]["hist_status"], "baseline")
+        self.assertEqual(len(h1_dup["games"]["g_drop"]["pts"]), 1)
+
+        # Day 2: g_drop 降價破新史低（10 -> 7）；g_flat 維持特價平史低（5 -> 5，事件壓縮不新增 pts）
+        day2_rows = [
+            {"id": "g_drop", "best_major_usd": 7.0, "best_major_currency": "UAH", "usd_final": 14.0, "on_sale": True},
+            {"id": "g_flat", "best_major_usd": 5.0, "best_major_currency": "TRY", "usd_final": 15.0, "on_sale": True},
+            {"id": "g_delist", "best_major_usd": 8.0, "best_major_currency": "BRL", "usd_final": 12.0, "on_sale": False},
+        ]
+        h2, s2 = ph.update_history(h1_dup, "2026-12-01", day2_rows)
+        self.assertEqual(h2["days"], ["2026-11-30", "2026-12-01"])
+        self.assertEqual(s2["g_drop"]["hist_status"], "new_low")
+        self.assertAlmostEqual(s2["g_drop"]["price_drop_usd"], 3.0, places=3)
+        self.assertAlmostEqual(s2["g_drop"]["price_drop_pct"], 30.0, places=1)
+        self.assertEqual(s2["g_flat"]["hist_status"], "at_low")
+        self.assertEqual(len(h2["games"]["g_flat"]["pts"]), 1, "未變動價格應事件壓縮不寫新點")
+
+        # Day 2 同日重跑冪等：不遺失 new_low 與 prev_usd=10.0
+        h2_dup, s2_dup = ph.update_history(h2, "2026-12-01", day2_rows)
+        self.assertEqual(s2_dup["g_drop"]["hist_status"], "new_low")
+        self.assertAlmostEqual(s2_dup["g_drop"]["prev_best_usd"], 10.0, places=3)
+        self.assertAlmostEqual(s2_dup["g_drop"]["price_drop_pct"], 30.0, places=1)
+
+        # Day 3: g_drop 再破新史低（7 -> 4.5）；g_delist 暫時下架仍須保留歷史
+        day3_rows = [
+            {"id": "g_drop", "best_major_usd": 4.5, "best_major_currency": "ARS", "usd_final": 12.0, "on_sale": True},
+            {"id": "g_flat", "best_major_usd": 9.0, "best_major_currency": "TRY", "usd_final": 15.0, "on_sale": False},
+        ]
+        h3, s3 = ph.update_history(h2_dup, "2026-12-02", day3_rows)
+        self.assertEqual(s3["g_drop"]["hist_status"], "new_low")
+        self.assertEqual(s3["g_drop"]["hist_low_cur"], "ARS")
+        self.assertEqual(s3["g_drop"]["hist_low_date"], "2026-12-02")
+        self.assertEqual(s3["g_flat"]["hist_status"], "normal")
+        self.assertIn("g_delist", h3["games"], "暫時下架商品歷史紀錄必須保留")
+
+        # Day 4: g_drop 回漲（4.5 -> 8.0 => normal）；g_flat 從 9.0 降回 6.0（未破 5.0 史低 => dropped）
+        day4_rows = [
+            {"id": "g_drop", "best_major_usd": 8.0, "best_major_currency": "UAH", "usd_final": 20.0, "on_sale": False},
+            {"id": "g_flat", "best_major_usd": 6.0, "best_major_currency": "TRY", "usd_final": 15.0, "on_sale": True},
+        ]
+        h4, s4 = ph.update_history(h3, "2026-12-03", day4_rows)
+        self.assertEqual(s4["g_drop"]["hist_status"], "normal")
+        self.assertAlmostEqual(s4["g_drop"]["hist_low_usd"], 4.5, places=3)
+        self.assertEqual(s4["g_flat"]["hist_status"], "dropped")
+        self.assertAlmostEqual(s4["g_flat"]["price_drop_pct"], 33.3, places=1)
+        self.assertAlmostEqual(s4["g_flat"]["hist_low_usd"], 5.0, places=3)
+
+        # HTTP .json.gz seed 無損還原 + 404 安全回 False
+        with tempfile.TemporaryDirectory(prefix="ig_hist_seed_") as td:
+            tmp_dir = Path(td)
+            gz_path = tmp_dir / "price_history.json.gz"
+            ph.export_history_gz(h4, gz_path)
+            gz_bytes = gz_path.read_bytes()
+            self.assertEqual(gz_bytes[:2], b"\x1f\x8b")
+            compact_obj = json.loads(gzip.decompress(gz_bytes).decode("utf-8"))
+            self.assertEqual(compact_obj["days"], h4["days"])
+
+            class _SeedHandler(BaseHTTPRequestHandler):
+                def log_message(self, format: str, *args) -> None:  # noqa: A002
+                    return
+
+                def do_GET(self) -> None:  # noqa: N802
+                    if self.path == "/data/price_history.json.gz":
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/gzip")
+                        self.send_header("Content-Length", str(len(gz_bytes)))
+                        self.end_headers()
+                        self.wfile.write(gz_bytes)
+                    else:
+                        self.send_response(404)
+                        self.end_headers()
+
+            srv = HTTPServer(("127.0.0.1", 0), _SeedHandler)
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                seeded_path = tmp_dir / "seeded.json"
+                ok_hit = ph.seed_history_from_url(
+                    f"http://127.0.0.1:{port}/data/price_history.json.gz", seeded_path
+                )
+                self.assertTrue(ok_hit)
+                restored = ph.load_history(seeded_path)
+                self.assertEqual(restored["days"], h4["days"])
+                self.assertAlmostEqual(restored["games"]["g_drop"]["lo_usd"], 4.5, places=3)
+                self.assertEqual(restored["games"]["g_drop"]["lo_cur"], "ARS")
+                self.assertIn("g_delist", restored["games"])
+
+                ok_404 = ph.seed_history_from_url(
+                    f"http://127.0.0.1:{port}/missing.json.gz", tmp_dir / "nope.json"
+                )
+                self.assertFalse(ok_404)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+    def test_compute_is_nsfw_rules_and_real_db_aaa_zero_false_positive(self) -> None:
+        """驗證 compute_is_nsfw 多訊號規則與 3A 主流作品零誤殺。"""
+        import db  # noqa: PLC0415
+
+        # 命中規則 1: _adult 標記
+        self.assertTrue(db.compute_is_nsfw(game_id="12345_adult"))
+        self.assertTrue(db.compute_is_nsfw(sku="sample_ADULT_sku"))
+        self.assertTrue(db.compute_is_nsfw(link="https://www.indiegala.com/store/game/foo/1_adult"))
+        self.assertTrue(db.compute_is_nsfw(image_url="store-img_game/games/medium/1_adult.jpg"))
+
+        # 命中規則 2: Steam content_descriptorids 3 / 4
+        self.assertTrue(db.compute_is_nsfw(content_descriptorids=[3]))
+        self.assertTrue(db.compute_is_nsfw(content_descriptorids=[1, 4]))
+        self.assertFalse(db.compute_is_nsfw(content_descriptorids=[1, 2, 5]))
+
+        # 命中規則 3: 強成人標籤或 6650+12095 組合；單獨 6650/12095 不誤殺
+        self.assertTrue(db.compute_is_nsfw(tagids=[9130, 3799]))
+        self.assertTrue(db.compute_is_nsfw(tagids=[24904]))
+        self.assertTrue(db.compute_is_nsfw(tagids=[5611]))
+        self.assertTrue(db.compute_is_nsfw(tagids=[6650, 12095, 21]))
+        self.assertFalse(db.compute_is_nsfw(tagids=[6650, 19, 21]))
+        self.assertFalse(db.compute_is_nsfw(tagids=[12095, 19, 122]))
+
+        # 實庫驗證 SFW/NSFW 互斥總數與 3A 代表零誤殺
+        if REAL_DB_PATH.is_file():
+            conn = db.get_connection(REAL_DB_PATH)
+            try:
+                meta = db.get_meta(conn)["meta"]
+                self.assertEqual(
+                    int(meta["sfw_games_count"]) + int(meta["nsfw_games_count"]),
+                    int(meta["total_games"]),
+                )
+                self.assertGreater(int(meta["nsfw_games_count"]), 100)
+                for title_kw in ("Devil May Cry 5", "Resident Evil Village", "NieR:Automata"):
+                    rows = conn.execute(
+                        "SELECT id, title, is_nsfw FROM games WHERE title LIKE ? LIMIT 5",
+                        (f"%{title_kw}%",),
+                    ).fetchall()
+                    for r in rows:
+                        self.assertEqual(
+                            int(r["is_nsfw"]),
+                            0,
+                            f"3A 主流作品不應被誤判為 NSFW：{r['id']} ({r['title']})",
+                        )
+            finally:
+                conn.close()
+
+    def test_static_node_vm_dual_mode_history_and_nsfw(self) -> None:
+        """透過 Node 實測 static/app.js 靜態引擎與 db.py / server.py 雙模完全一致（40 欄、歷史展開與走勢圖、NSFW 篩選、CSV）。"""
+        import gzip  # noqa: PLC0415
+
+        import build_static_site as bss  # noqa: PLC0415
+        import db  # noqa: PLC0415
+        import fetch_data  # noqa: PLC0415
+        import server  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory(prefix="ig_dual_vm_") as td:
+            tmp_dir = Path(td)
+            raw_dir = tmp_dir / "raw_rss"
+            raw_dir.mkdir(parents=True, exist_ok=True)
+            xml_path = raw_dir / "page_01.xml"
+            db_path = tmp_dir / "dual.db"
+            hist_path = tmp_dir / "price_history.json"
+
+            # 擴充合成 Steam 元資料：讓 2399220 帶 content_descriptorids=[3] 成 NSFW，其餘 SFW
+            steam_meta = json.loads(json.dumps(SAMPLE_STEAM_META))
+            steam_meta["2399220"]["content_descriptorids"] = [3]
+
+            # Day 1 (2026-11-30)：建基準
+            xml_path.write_text(SYNTHETIC_RSS_XML, encoding="utf-8")
+            fetch_data.build_database(
+                [xml_path],
+                SAMPLE_FX_DATA,
+                db_path=db_path,
+                steam_meta=steam_meta,
+                steam_tags=SAMPLE_STEAM_TAGS,
+                catalog_snapshots=SAMPLE_CATALOG_SNAPSHOTS,
+                history_path=hist_path,
+                snapshot_date="2026-11-30",
+            )
+
+            # Day 2 (2026-12-01)：讓 1094720 (UAH 76.97 -> 50.00) 破新史低，其餘不變（2399220 特價平史低）
+            xml_day2 = SYNTHETIC_RSS_XML.replace("<final>76.97</final>", "<final>50.00</final>")
+            xml_path.write_text(xml_day2, encoding="utf-8")
+            fetch_data.build_database(
+                [xml_path],
+                SAMPLE_FX_DATA,
+                db_path=db_path,
+                steam_meta=steam_meta,
+                steam_tags=SAMPLE_STEAM_TAGS,
+                catalog_snapshots=SAMPLE_CATALOG_SNAPSHOTS,
+                history_path=hist_path,
+                snapshot_date="2026-12-01",
+            )
+
+            # Day 3 (2026-12-02)：維持原價，測試事件壓縮後前端水平延伸至 days[-1]
+            fetch_data.build_database(
+                [xml_path],
+                SAMPLE_FX_DATA,
+                db_path=db_path,
+                steam_meta=steam_meta,
+                steam_tags=SAMPLE_STEAM_TAGS,
+                catalog_snapshots=SAMPLE_CATALOG_SNAPSHOTS,
+                history_path=hist_path,
+                snapshot_date="2026-12-02",
+            )
+
+            # 打包靜態 dist/
+            dist_dir = tmp_dir / "dist"
+            bss.build_static_site(db_path=db_path, out_dir=dist_dir, static_dir=STATIC_DIR)
+            self.assertTrue((dist_dir / "favicon.svg").is_file())
+            self.assertTrue((dist_dir / "data" / "price_history.json.gz").is_file())
+
+            # Python 後端黃金參考答案
+            conn = db.get_connection(db_path)
+            try:
+                py_cases = {
+                    "nsfw_sfw": db.query_games(conn, mode="multi", nsfw_mode="sfw", page_size=50),
+                    "nsfw_only": db.query_games(conn, mode="multi", nsfw_mode="nsfw", page_size=50),
+                    "trend_new_low": db.query_games(conn, mode="multi", price_trend="new_low", page_size=50),
+                    "trend_at_low": db.query_games(conn, mode="multi", price_trend="at_low", page_size=50),
+                    "sort_drop": db.query_games(
+                        conn, mode="multi", sort="price_drop_pct", order="desc", page_size=50
+                    ),
+                }
+                py_detail_1094720 = db.get_game_detail(conn, "1094720")
+                py_csv_headers = [h for _, h in server.CSV_COLUMNS]
+            finally:
+                conn.close()
+
+            self.assertEqual([i["id"] for i in py_cases["nsfw_only"]["items"]], ["2399220"])
+            self.assertEqual([i["id"] for i in py_cases["trend_new_low"]["items"]], [])
+            self.assertIn("1094720", [i["id"] for i in py_cases["trend_at_low"]["items"]])
+
+            # 以 Node 載入 static/app.js 實測靜態資料包與 SVG 走勢圖規格
+            node_script = r"""
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { pathToFileURL } from 'node:url';
+
+globalThis.__IG_TEST_MODE__ = true;
+globalThis.window = {
+  location: { origin: 'https://example.com', hostname: 'example.com' },
+  localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+  matchMedia: () => ({ matches: false }),
+};
+globalThis.document = {
+  getElementById: () => null,
+  querySelectorAll: () => [],
+  documentElement: { dataset: {} },
+};
+
+const appUrl = pathToFileURL(process.argv[2]).href;
+const distDir = process.argv[3];
+await import(appUrl);
+const eng = globalThis.__IG_STATIC_ENGINE__;
+
+const readGz = (rel) => JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(distDir, rel))).toString('utf8'));
+const manifest = JSON.parse(fs.readFileSync(path.join(distDir, 'data/manifest.json'), 'utf8'));
+const catalog = readGz('data/catalog.json.gz');
+const pricesMajor = readGz('data/prices_major.json.gz');
+const pricesAll = readGz('data/prices_all.json.gz');
+const detailsExtra = readGz('data/details_extra.json.gz');
+const priceHistory = readGz('data/price_history.json.gz');
+
+eng.initStaticEngineFromPayloads(catalog, pricesMajor, {
+  manifest,
+  pricesAllPayload: pricesAll,
+  detailsExtraPayload: detailsExtra,
+  priceHistoryPayload: priceHistory,
+});
+
+const out = {
+  nsfw_sfw: await eng.staticQueryGames({ mode: 'multi', nsfw_mode: 'sfw', page_size: 50 }),
+  nsfw_only: await eng.staticQueryGames({ mode: 'multi', nsfw_mode: 'nsfw', page_size: 50 }),
+  trend_new_low: await eng.staticQueryGames({ mode: 'multi', price_trend: 'new_low', page_size: 50 }),
+  trend_at_low: await eng.staticQueryGames({ mode: 'multi', price_trend: 'at_low', page_size: 50 }),
+  sort_drop: await eng.staticQueryGames({ mode: 'multi', sort: 'price_drop_pct', order: 'desc', page_size: 50 }),
+  detail_1094720: await eng.staticGetGameDetail('1094720'),
+  csv_headers: eng.CSV_COLUMNS.map(([, h]) => h),
+};
+
+out.chart_multi = eng.buildPriceHistoryChartSpec(out.detail_1094720.price_history);
+out.chart_single = eng.buildPriceHistoryChartSpec({
+  tracked_days: 1,
+  latest_day: '2026-11-30',
+  lo_usd: 1.71,
+  lo_cur: 'UAH',
+  lo_date: '2026-11-30',
+  us_lo: 6.09,
+  prev_usd: null,
+  points: [{ date: '2026-11-30', best_usd: 1.71, best_cur: 'UAH', usd_final: 6.09 }],
+});
+out.csv_sample = eng.buildStaticCsvString(out.nsfw_only.items);
+
+process.stdout.write(JSON.stringify(out));
+"""
+            runner = tmp_dir / "verify_static.mjs"
+            runner.write_text(node_script, encoding="utf-8")
+            proc = subprocess.run(
+                ["node", str(runner), str(STATIC_DIR / "app.js"), str(dist_dir)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=15,
+            )
+            self.assertEqual(proc.returncode, 0, f"Node VM 靜態引擎驗證失敗：\n{proc.stderr}")
+            js_out = json.loads(proc.stdout)
+
+            # 雙模查詢與排序 100% 一致
+            for key, py_res in py_cases.items():
+                js_res = js_out[key]
+                self.assertEqual(js_res["total"], py_res["total"], f"{key} total 雙模不一致")
+                self.assertEqual(
+                    [i["id"] for i in js_res["items"]],
+                    [i["id"] for i in py_res["items"]],
+                    f"{key} items 排序雙模不一致",
+                )
+
+            # 詳情歷史展開與水平延伸至 days[-1] (2026-12-02)
+            js_ph = js_out["detail_1094720"]["price_history"]
+            self.assertEqual(js_ph["tracked_days"], py_detail_1094720["price_history"]["tracked_days"])
+            self.assertEqual(js_ph["latest_day"], "2026-12-02")
+            self.assertAlmostEqual(js_ph["lo_usd"], py_detail_1094720["price_history"]["lo_usd"], places=3)
+
+            chart_multi = js_out["chart_multi"]
+            self.assertFalse(chart_multi["isSingleDay"])
+            self.assertTrue(chart_multi["extended"], "事件壓縮最後一點應水平延伸至最新追蹤日")
+            self.assertEqual(chart_multi["samples"][-1]["date"], "2026-12-02")
+            self.assertTrue(chart_multi["bestPath"].startswith("M "))
+            self.assertIn("H ", chart_multi["bestPath"])
+            self.assertTrue(chart_multi["areaPath"].endswith(" Z"))
+            self.assertTrue(chart_multi["usPath"].startswith("M "))
+            self.assertIsNotNone(chart_multi["lowLineY"])
+
+            chart_single = js_out["chart_single"]
+            self.assertTrue(chart_single["isSingleDay"])
+            self.assertEqual(len(chart_single["samples"]), 1)
+            self.assertIsNotNone(chart_single["lowLineY"])
+
+            # CSV 標頭與分級欄位與 server.py 100% 一致
+            self.assertEqual(js_out["csv_headers"], py_csv_headers)
+            self.assertIn("NSFW", js_out["csv_sample"])
 
 
 if __name__ == "__main__":

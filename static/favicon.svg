@@ -1,16 +1,72 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" width="36" height="36">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="IndieGala 比價">
   <defs>
-    <linearGradient id="ig-logo-grad" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#2563eb"/>
-      <stop offset="55%" stop-color="#0ea5e9"/>
+    <clipPath id="ig-fav-clip">
+      <rect x="2" y="2" width="60" height="60" rx="15"/>
+    </clipPath>
+    <linearGradient id="ig-fav-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1533"/>
+      <stop offset="52%" stop-color="#152b63"/>
+      <stop offset="100%" stop-color="#0c3d59"/>
+    </linearGradient>
+    <radialGradient id="ig-fav-aurora-top" cx="0.24" cy="0.12" r="0.72">
+      <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.38"/>
+      <stop offset="55%" stop-color="#818cf8" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#0b1533" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="ig-fav-emerald-glow" cx="0.82" cy="0.86" r="0.52">
+      <stop offset="0%" stop-color="#34d399" stop-opacity="0.46"/>
+      <stop offset="58%" stop-color="#10b981" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ig-fav-glass" x1="0.12" y1="0" x2="0.65" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.34"/>
+      <stop offset="55%" stop-color="#e0f2fe" stop-opacity="0.1"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="ig-fav-rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#93c5fd" stop-opacity="0.92"/>
+      <stop offset="48%" stop-color="#818cf8" stop-opacity="0.78"/>
+      <stop offset="100%" stop-color="#34d399" stop-opacity="0.95"/>
+    </linearGradient>
+    <linearGradient id="ig-fav-metal" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="58%" stop-color="#f1f7ff"/>
+      <stop offset="100%" stop-color="#bae6fd"/>
+    </linearGradient>
+    <linearGradient id="ig-fav-trend" x1="0" y1="0" x2="1" y2="0.4">
+      <stop offset="0%" stop-color="#6ee7b7"/>
+      <stop offset="55%" stop-color="#34d399"/>
       <stop offset="100%" stop-color="#10b981"/>
     </linearGradient>
   </defs>
-  <rect x="2" y="2" width="32" height="32" rx="9" fill="url(#ig-logo-grad)"/>
-  <circle cx="18" cy="18" r="10.5" fill="none" stroke="#ffffff" stroke-opacity="0.34" stroke-width="1.4"/>
-  <ellipse cx="18" cy="18" rx="5.2" ry="10.5" fill="none" stroke="#ffffff" stroke-opacity="0.4" stroke-width="1.2"/>
-  <path d="M8.5 18h19" stroke="#ffffff" stroke-opacity="0.36" stroke-width="1.2"/>
-  <path d="M11 22.5l4.8-5.2 3.6 3.1 5.8-7.4" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M21.2 13h4v4" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="11" cy="22.5" r="2" fill="#ffffff"/>
+
+  <!-- 深空藍靛圓角寶石方盾 -->
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#ig-fav-bg)"/>
+
+  <!-- 內部極光與斜切液態玻璃高光面 -->
+  <g clip-path="url(#ig-fav-clip)">
+    <rect x="2" y="2" width="60" height="60" fill="url(#ig-fav-aurora-top)"/>
+    <rect x="2" y="2" width="60" height="60" fill="url(#ig-fav-emerald-glow)"/>
+    <path d="M2 2 H62 V22 C46 28 22 25 2 33 Z" fill="url(#ig-fav-glass)"/>
+    <path d="M8 4.2 H56" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1.2" stroke-linecap="round"/>
+  </g>
+
+  <!-- 極光藍紫 → 翡翠微光內框線 -->
+  <rect x="3.4" y="3.4" width="57.2" height="57.2" rx="13.6" fill="none" stroke="url(#ig-fav-rim)" stroke-width="2.1"/>
+
+  <!-- 立體雙色 IG 幾何字標（微浮雕底影 + 純白微金屬漸層） -->
+  <g fill="#060d20" opacity="0.52" transform="translate(0 1.7)">
+    <rect x="12.5" y="13.5" width="7.2" height="25.1" rx="2.6"/>
+    <path d="M48.5 20.4 C46.8 15.8 42.5 13.5 37.2 13.5 C29.6 13.5 24.5 18.7 24.5 26 C24.5 33.4 29.6 38.6 37.4 38.6 C44.6 38.6 49.5 34.1 49.5 26.8 V24.2 H36.6 V29.5 H42.8 C42.1 31.9 40.0 33.1 37.4 33.1 C33.5 33.1 31.1 30.2 31.1 26 C31.1 21.8 33.5 19.0 37.3 19.0 C39.9 19.0 41.7 20.1 42.6 21.9 Z"/>
+  </g>
+  <g fill="url(#ig-fav-metal)">
+    <rect x="12.5" y="13.5" width="7.2" height="25.1" rx="2.6"/>
+    <path d="M48.5 20.4 C46.8 15.8 42.5 13.5 37.2 13.5 C29.6 13.5 24.5 18.7 24.5 26 C24.5 33.4 29.6 38.6 37.4 38.6 C44.6 38.6 49.5 34.1 49.5 26.8 V24.2 H36.6 V29.5 H42.8 C42.1 31.9 40.0 33.1 37.4 33.1 C33.5 33.1 31.1 30.2 31.1 26 C31.1 21.8 33.5 19.0 37.3 19.0 C39.9 19.0 41.7 20.1 42.6 21.9 Z"/>
+  </g>
+
+  <!-- 下方醒目翡翠綠低價趨勢向下折線箭頭與破低光點 -->
+  <path d="M13.5 46.8 H25.2 L31.2 50.8 L39.0 45.4 L49.0 52.6" fill="none" stroke="url(#ig-fav-trend)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M43.0 53.3 L50.4 53.6 L49.5 46.2" fill="none" stroke="#34d399" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="50.4" cy="53.4" r="4.6" fill="#34d399" opacity="0.34"/>
+  <circle cx="50.4" cy="53.4" r="2.1" fill="#ecfdf5"/>
 </svg>

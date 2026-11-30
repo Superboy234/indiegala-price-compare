@@ -60,6 +60,15 @@ jobs:
             steam-meta-${{ steps.cache-meta.outputs.week }}-
             steam-meta-
 
+      - name: Seed price history from existing GitHub Pages
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p data
+          python price_history.py \
+            --seed-url "https://superboy234.github.io/indiegala-price-compare/data/price_history.json.gz" \
+            --out data/price_history.json
+
       - name: Fetch IndieGala prices & build SQLite database
         shell: bash
         env:
@@ -103,6 +112,7 @@ jobs:
           test -f dist/data/prices_major.json.gz
           test -f dist/data/prices_all.json.gz
           test -f dist/data/details_extra.json.gz
+          test -f dist/data/price_history.json.gz
           ls -lh dist/ dist/data/
 
       - name: Setup Pages

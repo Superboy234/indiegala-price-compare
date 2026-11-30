@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#eef3fb" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#080d1a" media="(prefers-color-scheme: dark)">
-  <title>IndieGala 跨區比價儀表板 — 109 幣別低價區、Steam 評價與 SteamDB 鎖區查詢 | Regional Price Comparator</title>
+  <meta name="theme-color" content="#f5f7fb" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#090d16" media="(prefers-color-scheme: dark)">
+  <title>IndieGala 比價</title>
   <meta name="description" content="免費開源 IndieGala 全站跨區比價與低價區查詢工具：支援 109 種幣別即時匯率換算、自動排除禁售與無庫存假低價、整合 Steam 繁中譯名與好評率分類篩選、本體與 DLC 區分及 SteamDB Packages 鎖區直連，每日自動更新。Free IndieGala regional price comparator across 109 currencies with Steam reviews &amp; SteamDB region-lock lookup.">
   <meta name="keywords" content="IndieGala, 跨區比價, 低價區, IndieGala 比價, PC 遊戲特價, Steam Key, Steam 評價, SteamDB, 鎖區查詢, 匯率換算, regional pricing, game deals, Steam keys, price comparator">
   <meta name="robots" content="index, follow, max-image-preview:large">
@@ -331,9 +331,42 @@
   <!-- 全站統一純 SVG 圖示精靈庫（零外部圖片 / 零 CDN / 零 emoji 替代美術） -->
   <svg class="svg-sprite" aria-hidden="true" focusable="false">
     <defs>
-      <linearGradient id="ig-logo-grad" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#2563eb"/>
-        <stop offset="55%" stop-color="#0ea5e9"/>
+      <clipPath id="ig-gem-clip">
+        <rect x="2" y="2" width="60" height="60" rx="15"/>
+      </clipPath>
+      <linearGradient id="ig-gem-bg" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#0b1533"/>
+        <stop offset="52%" stop-color="#152b63"/>
+        <stop offset="100%" stop-color="#0c3d59"/>
+      </linearGradient>
+      <radialGradient id="ig-gem-aurora-top" cx="0.24" cy="0.12" r="0.72">
+        <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.38"/>
+        <stop offset="55%" stop-color="#818cf8" stop-opacity="0.14"/>
+        <stop offset="100%" stop-color="#0b1533" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="ig-gem-emerald-glow" cx="0.82" cy="0.86" r="0.52">
+        <stop offset="0%" stop-color="#34d399" stop-opacity="0.46"/>
+        <stop offset="58%" stop-color="#10b981" stop-opacity="0.14"/>
+        <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="ig-gem-glass" x1="0.12" y1="0" x2="0.65" y2="1">
+        <stop offset="0%" stop-color="#ffffff" stop-opacity="0.34"/>
+        <stop offset="55%" stop-color="#e0f2fe" stop-opacity="0.1"/>
+        <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+      </linearGradient>
+      <linearGradient id="ig-gem-rim" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#93c5fd" stop-opacity="0.92"/>
+        <stop offset="48%" stop-color="#818cf8" stop-opacity="0.78"/>
+        <stop offset="100%" stop-color="#34d399" stop-opacity="0.95"/>
+      </linearGradient>
+      <linearGradient id="ig-gem-metal" x1="0.15" y1="0" x2="0.85" y2="1">
+        <stop offset="0%" stop-color="#ffffff"/>
+        <stop offset="58%" stop-color="#f1f7ff"/>
+        <stop offset="100%" stop-color="#bae6fd"/>
+      </linearGradient>
+      <linearGradient id="ig-gem-trend" x1="0" y1="0" x2="1" y2="0.4">
+        <stop offset="0%" stop-color="#6ee7b7"/>
+        <stop offset="55%" stop-color="#34d399"/>
         <stop offset="100%" stop-color="#10b981"/>
       </linearGradient>
       <linearGradient id="ig-gold-grad" x1="0" y1="0" x2="1" y2="1">
@@ -342,15 +375,51 @@
       </linearGradient>
     </defs>
 
-    <!-- 品牌 Logo：跨區價格盾牌與地球經緯 -->
-    <symbol id="ig-icon-logo" viewBox="0 0 36 36">
-      <rect x="2" y="2" width="32" height="32" rx="9" fill="url(#ig-logo-grad)"/>
-      <circle cx="18" cy="18" r="10.5" fill="none" stroke="#ffffff" stroke-opacity="0.32" stroke-width="1.4"/>
-      <ellipse cx="18" cy="18" rx="5.2" ry="10.5" fill="none" stroke="#ffffff" stroke-opacity="0.38" stroke-width="1.2"/>
-      <path d="M8.5 18h19" stroke="#ffffff" stroke-opacity="0.34" stroke-width="1.2"/>
-      <path d="M11 22.5l4.8-5.2 3.6 3.1 5.8-7.4" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-      <path d="M21.2 13h4v4" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-      <circle cx="11" cy="22.5" r="2" fill="#ffffff"/>
+    <!-- 品牌 Logo：Apple 26 液態玻璃 IG 字母寶石標章（與 favicon.svg 一致） -->
+    <symbol id="ig-icon-logo" viewBox="0 0 64 64">
+      <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#ig-gem-bg)"/>
+      <g clip-path="url(#ig-gem-clip)">
+        <rect x="2" y="2" width="60" height="60" fill="url(#ig-gem-aurora-top)"/>
+        <rect x="2" y="2" width="60" height="60" fill="url(#ig-gem-emerald-glow)"/>
+        <path d="M2 2 H62 V22 C46 28 22 25 2 33 Z" fill="url(#ig-gem-glass)"/>
+        <path d="M8 4.2 H56" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1.2" stroke-linecap="round"/>
+      </g>
+      <rect x="3.4" y="3.4" width="57.2" height="57.2" rx="13.6" fill="none" stroke="url(#ig-gem-rim)" stroke-width="2.1"/>
+      <g fill="#060d20" opacity="0.52" transform="translate(0 1.7)">
+        <rect x="12.5" y="13.5" width="7.2" height="25.1" rx="2.6"/>
+        <path d="M48.5 20.4 C46.8 15.8 42.5 13.5 37.2 13.5 C29.6 13.5 24.5 18.7 24.5 26 C24.5 33.4 29.6 38.6 37.4 38.6 C44.6 38.6 49.5 34.1 49.5 26.8 V24.2 H36.6 V29.5 H42.8 C42.1 31.9 40.0 33.1 37.4 33.1 C33.5 33.1 31.1 30.2 31.1 26 C31.1 21.8 33.5 19.0 37.3 19.0 C39.9 19.0 41.7 20.1 42.6 21.9 Z"/>
+      </g>
+      <g fill="url(#ig-gem-metal)">
+        <rect x="12.5" y="13.5" width="7.2" height="25.1" rx="2.6"/>
+        <path d="M48.5 20.4 C46.8 15.8 42.5 13.5 37.2 13.5 C29.6 13.5 24.5 18.7 24.5 26 C24.5 33.4 29.6 38.6 37.4 38.6 C44.6 38.6 49.5 34.1 49.5 26.8 V24.2 H36.6 V29.5 H42.8 C42.1 31.9 40.0 33.1 37.4 33.1 C33.5 33.1 31.1 30.2 31.1 26 C31.1 21.8 33.5 19.0 37.3 19.0 C39.9 19.0 41.7 20.1 42.6 21.9 Z"/>
+      </g>
+      <path d="M13.5 46.8 H25.2 L31.2 50.8 L39.0 45.4 L49.0 52.6" fill="none" stroke="url(#ig-gem-trend)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M43.0 53.3 L50.4 53.6 L49.5 46.2" fill="none" stroke="#34d399" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="50.4" cy="53.4" r="4.6" fill="#34d399" opacity="0.34"/>
+      <circle cx="50.4" cy="53.4" r="2.1" fill="#ecfdf5"/>
+    </symbol>
+
+    <!-- 歷史價格與趨勢純 SVG 圖示 -->
+    <symbol id="ig-icon-trend-down" viewBox="0 0 24 24">
+      <path d="M3.5 7.5l6.2 6.2 4.1-4.1 6.7 6.9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M15.5 16.5h5v-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+
+    <symbol id="ig-icon-diamond" viewBox="0 0 24 24">
+      <path d="M12 2.8L19.8 12 12 21.2 4.2 12 12 2.8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M12 7.2L15.6 12 12 16.8 8.4 12 12 7.2z" fill="currentColor" fill-opacity="0.35"/>
+    </symbol>
+
+    <symbol id="ig-icon-chart-line" viewBox="0 0 24 24">
+      <path d="M4 19.5h16M4 4.5v15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+      <path d="M6.5 15l4-4.5 3.6 2.8 5.4-6.3" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="19.5" cy="7" r="1.8" fill="currentColor"/>
+    </symbol>
+
+    <symbol id="ig-icon-history" viewBox="0 0 24 24">
+      <path d="M4.2 12a7.8 7.8 0 1 0 2.3-5.5L4 9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M4 4.8V9h4.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M12 7.8V12l3 1.9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
     </symbol>
 
     <!-- 通用 UI 圖示 -->
@@ -723,12 +792,14 @@
     <div class="container topbar-inner">
       <div class="brand">
         <div class="brand-mark" aria-hidden="true">
-          <svg width="36" height="36" aria-hidden="true" focusable="false"><use href="#ig-icon-logo"/></svg>
+          <svg width="40" height="40" aria-hidden="true" focusable="false"><use href="#ig-icon-logo"/></svg>
         </div>
         <div class="brand-text">
           <div class="brand-title-row">
-            <h1 class="brand-title">IndieGala 跨區比價儀表板</h1>
-            <span class="version-pill">v2.1</span>
+            <h1 class="brand-title">
+              <span class="brand-wordmark">IndieGala</span>
+              <span class="brand-sub-pill">跨區低價雷達</span>
+            </h1>
           </div>
           <p class="brand-meta" id="meta-timestamps">載入資料更新時間中…</p>
         </div>
@@ -807,9 +878,40 @@
       </article>
     </section>
 
+    <!-- 歷史價格追蹤狀態摘要條（顯示追蹤天數與當日破新史低／降價快篩入口） -->
+    <section class="panel history-summary-bar" id="history-summary-bar" aria-label="歷史價格追蹤摘要">
+      <div class="history-summary-lead">
+        <span class="history-summary-icon" aria-hidden="true">
+          <svg width="15" height="15" focusable="false"><use href="#ig-icon-history"/></svg>
+        </span>
+        <span class="history-summary-text" id="history-tracked-summary">正在讀取歷史價格追蹤紀錄…</span>
+      </div>
+      <div class="history-summary-pills" id="history-summary-pills">
+        <span class="history-baseline-pill" id="history-baseline-pill" hidden data-tip="已記錄今日全站基準價，後續每日自動對比降價與破新史低">
+          <svg width="12" height="12" aria-hidden="true" focusable="false"><use href="#ig-icon-sparkles"/></svg>
+          <span>已建立首日基準</span>
+        </span>
+        <button type="button" class="history-stat-pill history-stat-new-low" id="history-new-low-chip" hidden data-tip="點擊一鍵篩選今日破新史低遊戲">
+          <svg width="12" height="12" aria-hidden="true" focusable="false"><use href="#ig-icon-flame"/></svg>
+          <span>今日破新史低</span>
+          <strong class="num" id="history-new-low-count">0</strong>
+        </button>
+        <button type="button" class="history-stat-pill history-stat-dropped" id="history-dropped-chip" hidden data-tip="點擊一鍵篩選今日降價（含破新史低）遊戲">
+          <svg width="12" height="12" aria-hidden="true" focusable="false"><use href="#ig-icon-trend-down"/></svg>
+          <span>今日降價</span>
+          <strong class="num" id="history-dropped-count">0</strong>
+        </button>
+        <button type="button" class="history-stat-pill history-stat-at-low" id="history-at-low-chip" hidden data-tip="點擊一鍵篩選目前平史低遊戲">
+          <svg width="12" height="12" aria-hidden="true" focusable="false"><use href="#ig-icon-diamond"/></svg>
+          <span>平史低</span>
+          <strong class="num" id="history-at-low-count">0</strong>
+        </button>
+      </div>
+    </section>
+
     <!-- 極簡兩層控制與篩選面板（第一層永遠整齊俐落；第二層進階篩選預設收折） -->
     <section class="panel control-hub" aria-label="比價模式與條件篩選">
-      <!-- 第一層 A：搜尋框 + 模式分段器（單區時緊鄰幣別下拉）+ 內容類型分段器（全部/僅本體/僅DLC） -->
+      <!-- 第一層 A：搜尋框 + 模式分段器 + 內容類型分段器 + SFW/NSFW 分級三態切換 -->
       <div class="hub-row hub-row-top">
         <div class="hub-search-wrap">
           <label for="filter-q" class="sr-only">搜尋遊戲名稱、繁中譯名、發行商、開發商、標籤或 ID</label>
@@ -845,9 +947,15 @@
           <button type="button" class="seg-btn" data-content-type="game" aria-pressed="false" data-tooltip="僅顯示遊戲本體，排除季票與 DLC 擴充內容">僅本體</button>
           <button type="button" class="seg-btn" data-content-type="dlc" aria-pressed="false" data-tooltip="僅顯示 DLC 擴充內容、季票與原聲帶">僅 DLC</button>
         </div>
+
+        <div class="segmented hub-nsfw-mode" id="nsfw-mode-group" role="group" aria-label="SFW 與 NSFW 內容分級篩選">
+          <button type="button" class="seg-btn is-active" data-nsfw-mode="all" aria-pressed="true" data-tip="顯示全部商品（包含全年齡 SFW 與成人向 NSFW 內容）">全部</button>
+          <button type="button" class="seg-btn" data-nsfw-mode="sfw" aria-pressed="false" data-tip="僅顯示全年齡一般遊戲（SFW），隱藏成人向內容">SFW</button>
+          <button type="button" class="seg-btn seg-btn-nsfw" data-nsfw-mode="nsfw" aria-pressed="false" data-tip="僅顯示成人向內容（NSFW / 18+）">NSFW</button>
+        </div>
       </div>
 
-      <!-- 第一層 B：4 顆最常用快捷膠囊開關 + 右側 3 顆主動作按鈕（進階篩選[N] / 幸運挑選 / 匯出 CSV） -->
+      <!-- 第一層 B：常用快捷膠囊開關 + 價格動態分段器 + 右側主動作按鈕 -->
       <div class="hub-row hub-row-quick">
         <div class="hub-quick-switches" role="group" aria-label="常用快速過濾條件">
           <button type="button" class="quick-pill quick-pill-emerald" id="filter-high-rated-btn" aria-pressed="false" data-tooltip="一鍵篩選 Steam 好評率 ≥ 85% 且評論數 ≥ 100 的高評價佳作">
@@ -877,6 +985,22 @@
             <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-flame"/></svg>
             <span>神價推薦序</span>
           </button>
+
+          <div class="segmented segmented-trend" id="price-trend-group" role="group" aria-label="歷史價格動態篩選">
+            <button type="button" class="seg-btn is-active" data-price-trend="all" aria-pressed="true" data-tip="不限歷史價格動態，顯示全部商品">全部價格</button>
+            <button type="button" class="seg-btn seg-btn-dropped" data-price-trend="any_drop" aria-pressed="false" data-tip="僅顯示較前次追蹤日降價的商品（含破新史低與今日降價）">
+              <svg width="12" height="12" aria-hidden="true" focusable="false"><use href="#ig-icon-trend-down"/></svg>
+              <span>今日降價</span>
+            </button>
+            <button type="button" class="seg-btn seg-btn-new-low" data-price-trend="new_low" aria-pressed="false" data-tip="僅顯示跌破歷史最低價的新史低商品">
+              <svg width="12" height="12" aria-hidden="true" focusable="false"><use href="#ig-icon-flame"/></svg>
+              <span>破新史低</span>
+            </button>
+            <button type="button" class="seg-btn seg-btn-at-low" data-price-trend="at_low" aria-pressed="false" data-tip="僅顯示處於歷史最低價（平史低或破新史低）的商品">
+              <svg width="12" height="12" aria-hidden="true" focusable="false"><use href="#ig-icon-diamond"/></svg>
+              <span>平史低</span>
+            </button>
+          </div>
         </div>
 
         <div class="hub-primary-actions">
@@ -1213,6 +1337,7 @@
           <select id="quick-sort-select" class="select select-sm" aria-label="快速切換排序依據">
             <option value="ratio:asc">佔美區 %（低→高）</option>
             <option value="value_score:desc">神價綜合推薦（高→低）</option>
+            <option value="price_drop_pct:desc">今日降幅（高→低）</option>
             <option value="review_pct:desc">Steam 好評率（高→低）</option>
             <option value="review_count:desc">Steam 評論數（高→低）</option>
             <option value="save_usd:desc">省下金額（高→低）</option>
@@ -1366,7 +1491,7 @@
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <span>IndieGala 本地跨區比價系統 v2.1 · 匯率與 Steam 評價僅供參考，結帳與鎖區請以 SteamDB Packages 及實際結帳頁為準</span>
+      <span>IndieGala 跨區低價雷達 · 匯率、歷史價格與 Steam 評價僅供參考，結帳與鎖區請以 SteamDB Packages 及實際結帳頁為準</span>
       <span id="footer-build-info" class="num"></span>
     </div>
   </footer>
@@ -1378,7 +1503,10 @@
         <div class="dialog-title-wrap">
           <div class="dialog-thumb-wrap" id="detail-thumb-wrap"></div>
           <div class="dialog-heading-text">
-            <h2 id="detail-title" class="dialog-title">載入遊戲詳情…</h2>
+            <div class="dialog-title-line">
+              <h2 id="detail-title" class="dialog-title">載入遊戲詳情…</h2>
+              <span class="title-nsfw-slot" id="detail-nsfw-slot"></span>
+            </div>
             <p class="dialog-subtitle" id="detail-subtitle"></p>
             <div class="badge-row" id="detail-badges"></div>
             <div class="detail-top-links" id="detail-top-links">
@@ -1434,6 +1562,55 @@
               <strong class="detail-kpi-value num" id="detail-currency-coverage">—</strong>
               <span class="detail-kpi-sub" id="detail-best-summary">—</span>
             </div>
+          </section>
+
+          <!-- 歷史價格摘要與純 SVG 互動雙線階梯走勢圖 -->
+          <section class="detail-history-section" id="detail-history-section" aria-labelledby="detail-history-heading">
+            <div class="detail-history-header">
+              <div class="detail-history-title-row">
+                <svg width="16" height="16" class="detail-history-icon" aria-hidden="true" focusable="false"><use href="#ig-icon-chart-line"/></svg>
+                <h3 id="detail-history-heading" class="detail-history-title">歷史價格走勢</h3>
+                <span class="detail-history-status-slot" id="detail-history-status-slot"></span>
+              </div>
+              <div class="history-chart-legend" aria-label="走勢圖圖例">
+                <span class="legend-item legend-item-best">
+                  <span class="legend-swatch legend-swatch-best" aria-hidden="true"></span>
+                  <span>主力最低 USD</span>
+                </span>
+                <span class="legend-item legend-item-us">
+                  <span class="legend-swatch legend-swatch-us" aria-hidden="true"></span>
+                  <span>美區 USD</span>
+                </span>
+                <span class="legend-item legend-item-low">
+                  <span class="legend-swatch legend-swatch-low" aria-hidden="true"></span>
+                  <span>歷史最低</span>
+                </span>
+              </div>
+            </div>
+
+            <div class="detail-history-summary" id="detail-history-summary">
+              <div class="hist-stat-tile hist-stat-tile-low">
+                <span class="hist-stat-label">歷史最低價</span>
+                <strong class="hist-stat-value num" id="detail-hist-low-val">—</strong>
+                <span class="hist-stat-sub num" id="detail-hist-low-sub">—</span>
+              </div>
+              <div class="hist-stat-tile">
+                <span class="hist-stat-label">美區史低</span>
+                <strong class="hist-stat-value num" id="detail-hist-us-low-val">—</strong>
+                <span class="hist-stat-sub" id="detail-hist-us-low-sub">以追蹤期間美區實價計</span>
+              </div>
+              <div class="hist-stat-tile">
+                <span class="hist-stat-label">已追蹤天數</span>
+                <strong class="hist-stat-value num" id="detail-hist-days-val">—</strong>
+                <span class="hist-stat-sub num" id="detail-hist-days-sub">—</span>
+              </div>
+            </div>
+
+            <div class="history-chart-card" id="detail-history-chart-wrap">
+              <div class="history-chart-stage" id="detail-history-chart"></div>
+              <div class="history-chart-readout" id="detail-history-readout" hidden aria-live="polite"></div>
+            </div>
+            <p class="history-chart-note" id="detail-history-note" hidden></p>
           </section>
 
           <section class="matrix-section" aria-labelledby="matrix-heading">
@@ -1556,7 +1733,10 @@
           <div class="lucky-hero">
             <div class="lucky-thumb-wrap" id="lucky-thumb-wrap"></div>
             <div class="lucky-hero-info">
-              <h3 class="lucky-game-title" id="lucky-game-title">—</h3>
+              <div class="lucky-title-line">
+                <h3 class="lucky-game-title" id="lucky-game-title">—</h3>
+                <span class="title-nsfw-slot" id="lucky-nsfw-slot"></span>
+              </div>
               <p class="lucky-game-orig" id="lucky-game-orig" hidden></p>
               <p class="lucky-game-pub" id="lucky-game-pub"></p>
               <div class="badge-row" id="lucky-badges"></div>

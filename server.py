@@ -32,6 +32,10 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 from db import (  # noqa: E402
+    ALLOWED_CONTENT_TYPES,
+    ALLOWED_NSFW_MODES,
+    ALLOWED_PRICE_TRENDS,
+    ALLOWED_SORTS,
     DEFAULT_DB_PATH,
     get_connection,
     get_game_detail,
@@ -42,24 +46,17 @@ from db import (  # noqa: E402
 )
 
 ALLOWED_MODES = frozenset({"multi", "single"})
-ALLOWED_CONTENT_TYPES = frozenset({"all", "game", "dlc"})
-ALLOWED_SORTS = frozenset(
-    {
-        "ratio",
-        "target_usd",
-        "save_usd",
-        "usd_final",
-        "usd_discount_pct",
-        "twd_final",
-        "title",
-        "review_pct",
-        "review_count",
-        "value_score",
-    }
-)
 ALLOWED_ORDERS = frozenset({"asc", "desc"})
 TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 FALSE_VALUES = frozenset({"0", "false", "no", "off", ""})
+
+HIST_STATUS_CSV_LABELS: dict[str, str] = {
+    "new_low": "破新史低",
+    "dropped": "今日降價",
+    "at_low": "平史低",
+    "normal": "持平/回漲",
+    "baseline": "首日基準",
+}
 
 STATIC_MIME_TYPES: dict[str, str] = {
     ".html": "text/html; charset=utf-8",
@@ -96,6 +93,7 @@ CSV_COLUMNS: tuple[tuple[str, str], ...] = (
     ("steam_review_label", "Steam評價"),
     ("tags", "類型標籤"),
     ("is_dlc", "內容類型"),
+    ("is_nsfw", "分級(SFW/NSFW)"),
     ("drm", "DRM"),
     ("platforms", "平台"),
     ("on_sale", "特價中"),
@@ -109,6 +107,11 @@ CSV_COLUMNS: tuple[tuple[str, str], ...] = (
     ("target_usd", "目標折合(USD)"),
     ("ratio", "佔美區比例"),
     ("save_usd", "省下金額(USD)"),
+    ("hist_low_usd", "歷史最低(USD)"),
+    ("hist_low_cur", "史低幣別"),
+    ("hist_low_date", "史低日期"),
+    ("hist_status", "價格動態"),
+    ("price_drop_pct", "今日降幅(%)"),
     ("twd_final", "台區實價(TWD)"),
     ("twd_usd", "台區折合(USD)"),
     ("tw_available", "台灣可售"),
@@ -298,6 +301,18 @@ def parse_common_filters(params: dict[str, list[str]]) -> dict[str, Any]:
             f"參數 content_type 必須為 all、game 或 dlc：{content_type!r}"
         )
 
+    nsfw_mode = _first_param(params, "nsfw_mode", "all").strip().lower() or "all"
+    if nsfw_mode not in ALLOWED_NSFW_MODES:
+        raise BadRequestError(
+            f"參數 nsfw_mode 必須為 all、sfw 或 nsfw：{nsfw_mode!r}"
+        )
+
+    price_trend = _first_param(params, "price_trend", "all").strip().lower() or "all"
+    if price_trend not in ALLOWED_PRICE_TRENDS:
+        raise BadRequestError(
+            f"參數 price_trend 必須為 all、any_drop、new_low、dropped 或 at_low：{price_trend!r}"
+        )
+
     high_rated = _parse_bool(params, "high_rated")
     tags = _parse_tags(params)
 
@@ -320,6 +335,8 @@ def parse_common_filters(params: dict[str, list[str]]) -> dict[str, Any]:
         "min_reviews": min_reviews,
         "max_reviews": max_reviews,
         "content_type": content_type,
+        "nsfw_mode": nsfw_mode,
+        "price_trend": price_trend,
         "high_rated": high_rated,
         "tags": tags,
     }
@@ -354,6 +371,14 @@ def _format_csv_cell(key: str, value: Any) -> Any:
             low = value.strip().lower()
             return "DLC" if low not in {"", "0", "false", "none"} else "本體"
         return "DLC" if bool(value) else "本體"
+    if key == "is_nsfw":
+        if isinstance(value, str):
+            low = value.strip().lower()
+            return "NSFW" if low not in {"", "0", "false", "none", "sfw"} else "SFW"
+        return "NSFW" if bool(value) else "SFW"
+    if key == "hist_status":
+        code = str(value or "").strip().lower()
+        return HIST_STATUS_CSV_LABELS.get(code, code)
     if key == "tags":
         if isinstance(value, str):
             return value

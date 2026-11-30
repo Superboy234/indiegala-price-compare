@@ -25,7 +25,14 @@ from catalog_sync import (
     sync_catalog_region,
 )
 from currency_map import CURRENCY_MAP, get_currency_info, is_currency_available
-from db import DEFAULT_DB_PATH, get_connection, init_schema
+from db import DEFAULT_DB_PATH, compute_is_nsfw, get_connection, init_schema
+from price_history import (
+    DEFAULT_HISTORY_PATH,
+    load_history,
+    save_history,
+    seed_history_from_url,
+    update_history,
+)
 from steam_enrich import (
     STEAM_META_CACHE_PATH,
     STEAM_TAGS_CACHE_PATH,
@@ -730,11 +737,15 @@ def populate_database(
     steam_tags: dict[str, str] | None = None,
     steam_updated_at: str = "",
     catalog_regions: list[str] | None = None,
+    history_data: dict[str, Any] | None = None,
+    snapshot_date: str | None = None,
+    out_history_holder: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """將已解析的遊戲清單、匯率與 Steam 元資料寫入指定的 SQLite 連線（支援 :memory: 與測試）。"""
+    """將已解析的遊戲清單、匯率、Steam 元資料與歷史價格寫入指定的 SQLite 連線（支援 :memory: 與測試）。"""
     init_schema(conn)
 
     # 清空舊資料確保全量重建乾淨
+    conn.execute("DELETE FROM game_price_history;")
     conn.execute("DELETE FROM game_tags;")
     conn.execute("DELETE FROM prices;")
     conn.execute("DELETE FROM games_fts;")
@@ -808,7 +819,8 @@ def populate_database(
         currency_rows,
     )
 
-    game_rows: list[tuple[Any, ...]] = []
+    pending_game_rows: list[tuple[str, tuple[Any, ...], int]] = []
+    history_input_rows: list[dict[str, Any]] = []
     price_rows: list[tuple[Any, ...]] = []
     game_tag_rows: list[tuple[str, int, str]] = []
     fts_rows: list[tuple[str, str, str, str, str, str, str, str]] = []
@@ -820,6 +832,7 @@ def populate_database(
     publisher_fixed_games = 0
     catalog_only_games = 0
     dlc_games_count = 0
+    nsfw_games_count = 0
 
     for item in dedup_games.values():
         gid = item["id"]
@@ -936,6 +949,7 @@ def populate_database(
         steam_review_score = 0
         steam_review_label = ""
         tag_objects: list[dict[str, Any]] = []
+        steam_content_descriptorids: list[Any] = []
 
         cand_appid = extract_candidate_appid(gid, item["drm"])
         srec = steam_meta_map.get(str(cand_appid)) if cand_appid is not None else None
@@ -943,6 +957,7 @@ def populate_database(
             item["title"], item["publisher"], srec
         ):
             steam_appid = int(srec.get("appid") or cand_appid)
+            steam_content_descriptorids = list(srec.get("content_descriptorids") or [])
             raw_app_type = srec.get("app_type")
             if raw_app_type is not None:
                 try:
@@ -1011,55 +1026,84 @@ def populate_database(
         if is_dlc_flag == 1:
             dlc_games_count += 1
 
-        game_rows.append(
+        is_nsfw_flag = (
+            1
+            if compute_is_nsfw(
+                game_id=gid,
+                sku=item["sku"],
+                link=item["link"],
+                image_url=item["image_url"],
+                tagids=[t["id"] for t in tag_objects],
+                content_descriptorids=steam_content_descriptorids,
+            )
+            else 0
+        )
+        if is_nsfw_flag == 1:
+            nsfw_games_count += 1
+
+        history_input_rows.append(
+            {
+                "id": gid,
+                "best_major_usd": best["final_usd"] if best else None,
+                "best_major_currency": best["currency"] if best else None,
+                "usd_final": usd_final,
+                "on_sale": bool(item["on_sale"]),
+            }
+        )
+
+        pending_game_rows.append(
             (
                 gid,
-                item["sku"],
-                item["title"],
-                effective_publisher,
-                item["link"],
-                item["image_url"],
-                item["image_small_url"],
-                item["drm"],
-                json.dumps(item["platforms"], ensure_ascii=False),
-                is_dlc_flag,
-                parent_game_id,
-                item["state"],
-                item["release_date"],
-                item["on_sale"],
-                item["discount_start"],
-                item["discount_end"],
-                item["usd_base"],
-                usd_final,
-                item["usd_discount_pct"],
-                twd_base,
-                twd_final,
-                twd_usd,
-                tw_available,
-                currency_count,
-                item["region_lock_hint"],
-                json.dumps(sorted(banned_regions), ensure_ascii=False),
-                json.dumps(sorted(stock_regions), ensure_ascii=False),
-                best["currency"] if best else None,
-                best["symbol"] if best else None,
-                best["decimals"] if best else None,
-                best["base_price"] if best else None,
-                best["final_price"] if best else None,
-                best["final_usd"] if best else None,
-                best["ratio_to_usd"] if best else None,
-                best["save_usd"] if best else None,
-                steam_appid,
-                title_zh,
-                developer,
-                steam_publisher,
-                short_desc_zh,
-                steam_review_count,
-                steam_positive_pct,
-                steam_review_score,
-                steam_review_label,
-                tags_json,
-                tags_text,
-                data_source,
+                (
+                    gid,
+                    item["sku"],
+                    item["title"],
+                    effective_publisher,
+                    item["link"],
+                    item["image_url"],
+                    item["image_small_url"],
+                    item["drm"],
+                    json.dumps(item["platforms"], ensure_ascii=False),
+                    is_dlc_flag,
+                    parent_game_id,
+                    item["state"],
+                    item["release_date"],
+                    item["on_sale"],
+                    item["discount_start"],
+                    item["discount_end"],
+                    item["usd_base"],
+                    usd_final,
+                    item["usd_discount_pct"],
+                    twd_base,
+                    twd_final,
+                    twd_usd,
+                    tw_available,
+                    currency_count,
+                    item["region_lock_hint"],
+                    json.dumps(sorted(banned_regions), ensure_ascii=False),
+                    json.dumps(sorted(stock_regions), ensure_ascii=False),
+                    best["currency"] if best else None,
+                    best["symbol"] if best else None,
+                    best["decimals"] if best else None,
+                    best["base_price"] if best else None,
+                    best["final_price"] if best else None,
+                    best["final_usd"] if best else None,
+                    best["ratio_to_usd"] if best else None,
+                    best["save_usd"] if best else None,
+                    steam_appid,
+                    title_zh,
+                    developer,
+                    steam_publisher,
+                    short_desc_zh,
+                    steam_review_count,
+                    steam_positive_pct,
+                    steam_review_score,
+                    steam_review_label,
+                    tags_json,
+                    tags_text,
+                    data_source,
+                ),
+                is_nsfw_flag,
             )
         )
 
@@ -1076,6 +1120,56 @@ def populate_database(
             )
         )
 
+    now_iso = fetched_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    eff_snapshot_date = (snapshot_date or "").strip() or now_iso[:10]
+    updated_history, hist_summaries = update_history(
+        history_data,
+        eff_snapshot_date,
+        history_input_rows,
+        updated_at=now_iso,
+    )
+    if out_history_holder is not None:
+        out_history_holder["history"] = updated_history
+
+    game_rows: list[tuple[Any, ...]] = []
+    history_db_rows: list[tuple[str, str]] = []
+    new_low_games = 0
+    dropped_games = 0
+    at_low_games = 0
+
+    for gid, base_tuple, is_nsfw_flag in pending_game_rows:
+        hsum = hist_summaries.get(gid)
+        if hsum is not None:
+            h_status = str(hsum["hist_status"])
+            if h_status == "new_low":
+                new_low_games += 1
+            elif h_status == "dropped":
+                dropped_games += 1
+            elif h_status == "at_low":
+                at_low_games += 1
+            game_rows.append(
+                base_tuple
+                + (
+                    hsum["hist_low_usd"],
+                    hsum["hist_low_cur"],
+                    hsum["hist_low_date"],
+                    hsum["prev_best_usd"],
+                    hsum["price_drop_usd"],
+                    hsum["price_drop_pct"],
+                    h_status,
+                    is_nsfw_flag,
+                )
+            )
+            pts = hsum.get("pts")
+            if pts:
+                history_db_rows.append(
+                    (gid, json.dumps(pts, ensure_ascii=False, separators=(",", ":")))
+                )
+        else:
+            game_rows.append(
+                base_tuple + (None, "", "", None, 0.0, 0.0, "baseline", is_nsfw_flag)
+            )
+
     conn.executemany(
         """
         INSERT INTO games (
@@ -1091,7 +1185,10 @@ def populate_database(
             best_major_ratio, best_major_save_usd,
             steam_appid, title_zh, developer, steam_publisher, short_desc_zh,
             steam_review_count, steam_positive_pct, steam_review_score,
-            steam_review_label, tags_json, tags_text, data_source
+            steam_review_label, tags_json, tags_text, data_source,
+            hist_low_usd, hist_low_cur, hist_low_date,
+            prev_best_usd, price_drop_usd, price_drop_pct, hist_status,
+            is_nsfw
         ) VALUES (
             ?, ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?,
@@ -1105,11 +1202,20 @@ def populate_database(
             ?, ?,
             ?, ?, ?, ?, ?,
             ?, ?, ?,
-            ?, ?, ?, ?
+            ?, ?, ?, ?,
+            ?, ?, ?,
+            ?, ?, ?, ?,
+            ?
         )
         """,
         game_rows,
     )
+
+    if history_db_rows:
+        conn.executemany(
+            "INSERT INTO game_price_history (game_id, pts_json) VALUES (?, ?)",
+            history_db_rows,
+        )
 
     conn.executemany(
         """
@@ -1136,10 +1242,14 @@ def populate_database(
         fts_rows,
     )
 
-    now_iso = fetched_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     twd_rate = currency_meta_lookup.get("TWD", {}).get("usd_rate")
     norm_catalog_regions = list(catalog_regions or [])
     base_games_count = len(game_rows) - dlc_games_count
+    sfw_games_count = len(game_rows) - nsfw_games_count
+    history_days = updated_history["days"]
+    history_tracked_days = len(history_days)
+    history_since = history_days[0] if history_days else ""
+    history_latest = history_days[-1] if history_days else ""
 
     meta_pairs = [
         ("fetched_at", now_iso),
@@ -1148,6 +1258,8 @@ def populate_database(
         ("total_games", str(len(game_rows))),
         ("base_games_count", str(base_games_count)),
         ("dlc_games_count", str(dlc_games_count)),
+        ("sfw_games_count", str(sfw_games_count)),
+        ("nsfw_games_count", str(nsfw_games_count)),
         ("multi_currency_games", str(multi_currency_games)),
         ("on_sale_games", str(on_sale_games)),
         ("total_prices", str(len(price_rows))),
@@ -1157,6 +1269,13 @@ def populate_database(
         ("steam_updated_at", steam_updated_at),
         ("catalog_only_games", str(catalog_only_games)),
         ("catalog_regions", json.dumps(norm_catalog_regions, ensure_ascii=False)),
+        ("history_days_json", json.dumps(history_days, ensure_ascii=False, separators=(",", ":"))),
+        ("history_tracked_days", str(history_tracked_days)),
+        ("history_since", history_since),
+        ("history_latest", history_latest),
+        ("new_low_games", str(new_low_games)),
+        ("dropped_games", str(dropped_games)),
+        ("at_low_games", str(at_low_games)),
     ]
     conn.executemany("INSERT INTO meta (key, value) VALUES (?, ?)", meta_pairs)
     conn.execute("ANALYZE;")
@@ -1169,6 +1288,8 @@ def populate_database(
         "total_games": len(game_rows),
         "base_games_count": base_games_count,
         "dlc_games_count": dlc_games_count,
+        "sfw_games_count": sfw_games_count,
+        "nsfw_games_count": nsfw_games_count,
         "multi_currency_games": multi_currency_games,
         "on_sale_games": on_sale_games,
         "total_prices": len(price_rows),
@@ -1181,6 +1302,12 @@ def populate_database(
         "steam_updated_at": steam_updated_at,
         "catalog_only_games": catalog_only_games,
         "catalog_regions": norm_catalog_regions,
+        "history_tracked_days": history_tracked_days,
+        "history_since": history_since,
+        "history_latest": history_latest,
+        "new_low_games": new_low_games,
+        "dropped_games": dropped_games,
+        "at_low_games": at_low_games,
     }
 
 
@@ -1196,8 +1323,10 @@ def build_database(
     parsed_items: list[dict[str, Any]] | None = None,
     catalog_snapshots: list[dict[str, Any]] | None = None,
     catalog_regions: list[str] | None = None,
+    history_path: Path | None = None,
+    snapshot_date: str | None = None,
 ) -> dict[str, Any]:
-    """解析全部 XML 頁面並以原子替換方式建立 SQLite 資料庫。"""
+    """解析全部 XML 頁面並以原子替換方式建立 SQLite 資料庫與同步歷史價格檔。"""
     t0 = time.perf_counter()
     detected_build_date = rss_build_date
     eff_catalog_regions: list[str] = list(catalog_regions or [])
@@ -1227,6 +1356,15 @@ def build_database(
     t1 = time.perf_counter()
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
+    # 預設將歷史檔與目標資料庫隔離於同目錄，確保暫存測試建庫絕不汙染正式 data/price_history.json
+    eff_history_path = (
+        Path(history_path)
+        if history_path is not None
+        else db_path.resolve().parent / "price_history.json"
+    )
+    existing_history = load_history(eff_history_path)
+    hist_holder: dict[str, Any] = {}
+
     tmp_db_path = db_path.with_name(db_path.name + ".tmp")
 
     for p in (tmp_db_path, Path(f"{tmp_db_path}-wal"), Path(f"{tmp_db_path}-shm")):
@@ -1244,6 +1382,9 @@ def build_database(
             steam_tags=steam_tags,
             steam_updated_at=steam_updated_at,
             catalog_regions=eff_catalog_regions,
+            history_data=existing_history,
+            snapshot_date=snapshot_date,
+            out_history_holder=hist_holder,
         )
         # 在替換檔案前將 WAL 刷回主檔並關閉連線，確保單檔乾淨替換
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
@@ -1278,6 +1419,9 @@ def build_database(
                 steam_tags=steam_tags,
                 steam_updated_at=steam_updated_at,
                 catalog_regions=eff_catalog_regions,
+                history_data=existing_history,
+                snapshot_date=snapshot_date,
+                out_history_holder=hist_holder,
             )
         finally:
             live_conn.close()
@@ -1286,12 +1430,17 @@ def build_database(
         final_conn = get_connection(db_path)
         final_conn.close()
 
+    if "history" in hist_holder:
+        save_history(hist_holder["history"], eff_history_path)
+
     print(
         f"SQLite 建庫完成：{db_path}（{stats['total_games']} 款遊戲"
-        f"（含 {stats['catalog_only_games']} 款商店補錄）、"
+        f"（含 {stats['catalog_only_games']} 款商店補錄、SFW {stats['sfw_games_count']} / NSFW {stats['nsfw_games_count']}）、"
         f"{stats['multi_currency_games']} 款多幣別、{stats['on_sale_games']} 款特價中、"
         f"{stats['steam_enriched_games']} 款已補齊 Steam、{stats['high_rated_games']} 款高評價、"
         f"{stats['publisher_fixed_games']} 款修復數字發行商、"
+        f"歷史追蹤 {stats['history_tracked_days']} 天"
+        f"（破新史低 {stats['new_low_games']} / 降價 {stats['dropped_games']} / 平史低 {stats['at_low_games']}）、"
         f"{stats['total_prices']} 筆價格、{stats['total_currencies']} 種幣別，"
         f"寫入耗時 {time.perf_counter() - t1:.1f}s）"
     )
@@ -1367,9 +1516,42 @@ def main(argv: list[str] | None = None) -> int:
         default=DEFAULT_DB_PATH,
         help=f"輸出 SQLite 路徑（預設：{DEFAULT_DB_PATH}）",
     )
+    parser.add_argument(
+        "--history-path",
+        type=Path,
+        default=None,
+        help=f"歷史價格 JSON 路徑（預設與 --db 同目錄之 price_history.json，如 {DEFAULT_HISTORY_PATH}）",
+    )
+    parser.add_argument(
+        "--seed-history-url",
+        type=str,
+        default=None,
+        help="若本機尚無 price_history.json，嘗試從指定 URL（如 GitHub Pages price_history.json.gz）下載延續",
+    )
+    parser.add_argument(
+        "--snapshot-date",
+        type=str,
+        default=None,
+        help="指定歷史快照 UTC 日期 YYYY-MM-DD（預設取今日 UTC 日期）",
+    )
     args = parser.parse_args(argv)
 
     t_start = time.perf_counter()
+    eff_history_path = (
+        Path(args.history_path)
+        if args.history_path is not None
+        else Path(args.db).resolve().parent / "price_history.json"
+    )
+    if args.seed_history_url and (
+        not eff_history_path.is_file() or eff_history_path.stat().st_size == 0
+    ):
+        seeded = seed_history_from_url(args.seed_history_url, eff_history_path)
+        if seeded:
+            print(f"已從 {args.seed_history_url} 成功延續歷史價格至 {eff_history_path}。")
+        else:
+            print(
+                f"遠端尚無既有歷史價格檔或略過下載（{args.seed_history_url}），本次將建立全新 Day 1 基準。"
+            )
     rss_offline = args.rebuild_only or args.steam_only or args.catalog_region
     steam_offline = args.skip_steam or (
         args.rebuild_only and not args.steam_only and not args.catalog_region
@@ -1452,6 +1634,8 @@ def main(argv: list[str] | None = None) -> int:
         steam_updated_at=steam_updated_at,
         parsed_items=all_items,
         catalog_regions=catalog_regions,
+        history_path=eff_history_path,
+        snapshot_date=args.snapshot_date,
     )
     print(f"全部完成，總耗時 {time.perf_counter() - t_start:.1f}s。")
     if args.pages is None and header["total_games"]:

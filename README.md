@@ -41,6 +41,8 @@
 
 - **全球 109 幣別精準跨區比價與匯率換算**：整合 `open.er-api.com` 即時美元匯率並交叉比對 `regionStockAvailable` 與 `notAvailableRegions`，自動過濾無庫存、禁售區與過期假折扣；內建 37 種主力 VPN 幣別分類，於 109 種幣別中預設排除 `RUB` 與 10 種異常／廢止匯率幣別，亦可自由勾選自訂 VPN 地區清單或切換 USD / TWD 基準顯示。
 - **商店全目錄補齊與 VPN 多區疊加**：針對官方多幣別 RSS 未收錄的數千款商品（含 SEGA / ATLUS《女神異聞錄 Persona》全系列、Capcom、Bandai 與多數成人分類作品），透過 `--catalog-region` 掃描全站商店目錄並支援切換 VPN 多次疊加多區價格快照，補齊後的商品同享 Steam 評價、繁中譯名與 SteamDB 連結，並於介面標註「商店補錄」徽章。
+- **歷史價格走勢與新史低／今日降價追蹤**：由獨立模組 `price_history.py` 以**事件驅動壓縮**維護 `data/price_history.json` 與 `game_price_history` 表（僅在主力最低價、史低幣別或美區實價實際變動時追加點位，未變動日由前端水平延伸至最新追蹤日），同日多次重跑完全冪等不覆蓋前日收盤價或丟失降價標記；自動判定 `new_low`（破新史低）、`dropped`（今日降價 ≥ $0.01 且 ≥ 1%）、`at_low`（特價且平史低）、`normal` 與 `baseline` 狀態，支援 `price_trend` 篩選、`price_drop_pct` 降幅排序與詳情彈窗純 SVG 互動雙線階梯走勢圖；GitHub Actions 每日建置前自動從既有 GitHub Pages 延續 `price_history.json.gz`，累積永久跨日歷史曲線。
+- **SFW / NSFW 成人內容篩選開關**：提供「全部 / SFW（隱藏成人）/ NSFW（成人內容）」三段篩選、`18+` 標記與 CSV 分級欄位，採用三層精準訊號判定 `is_nsfw`——(1) IndieGala 商品 ID / SKU / 連結 / 圖片含 `_adult`、(2) Steam 官方內容分級描述子 `content_descriptorids` 含 `3`（Adult Only Sexual Content）或 `4`（Frequent Nudity or Sexual Content）、(3) Steam 強成人標籤 `9130`（Hentai）／`24904`（NSFW）／`5611`（Mature）或同時命中 `6650`（裸露）＋`12095`（色情內容）——精準涵蓋成人向作品而不誤殺一般主流 3A 大作。
 - **Steam 評價、類型分類與本體 / DLC 篩選**：批次同步 Valve 官方免 Key 商店元資料，提供繁體中文譯名、Steam 好評率、評論數與評價等級，結合 RSS `<isDLC>` 與 Steam `app_type` 雙源精準區分遊戲本體與 DLC（提供「全部 / 僅本體 / 僅 DLC」快速切換與 `DLC` 徽章）；內建「**高評價推薦**」（好評率 ≥ 85% 且評論數 ≥ 100）一鍵切換、`value_score`（高評價 × 低價綜合推薦分）排序，以及附專屬 SVG 圖示的熱門類型分類膠囊多選篩選。
 - **修復發行商數字 ID 與 FTS5 全文檢索**：自動以 Steam 官方發行商取代 IndieGala RSS 中的純數字發行商 ID，並將英文原名、繁中譯名、發行商、開發商、商品 ID 與中文標籤全部納入 SQLite FTS5 全文檢索，直接搜尋 `Shiravune`、`Persona`、`拔作島` 或繁中譯名即可秒速命中。
 - **直達 SteamDB Packages 鎖區頁**：於清單列與詳情彈窗提供一鍵直達 `https://steamdb.info/app/<appid>/subs/`（非 Steam 或無效 AppID 自動回退至 SteamDB Packages 安全搜尋頁），快速核對 Steam CD Key 啟用區域與鎖區限制。
@@ -79,15 +81,16 @@ flowchart LR
 ```text
 indiegala-price-compare/
 ├── currency_map.py      # 109 種幣別中文名、對應國碼、主力區/異常匯率/預設勾選設定（RUB 預設關閉）
-├── db.py                # SQLite 資料庫結構（WAL、複合索引、FTS5 全文檢索、類型關聯表）與查詢介面
+├── price_history.py     # 事件驅動壓縮歷史價格與史低追蹤引擎（冪等更新、雲端延續與 .json.gz 匯出）
+├── db.py                # SQLite 資料庫結構（WAL、複合索引、FTS5、歷史走勢、SFW/NSFW 判定）與查詢介面
 ├── catalog_sync.py      # 全站商店目錄（/games/ajax/all）地區快照掃描與 VPN 多區疊加工具
-├── steam_enrich.py      # Valve 官方免 Key API 批次增量抓取與快取 Steam 繁中元資料與標籤清單
-├── fetch_data.py        # 匯率 API + IndieGala RSS + 商店全目錄 + Steam 元資料整合建庫腳本
-├── build_static_site.py # GitHub Pages 靜態站點打包器（輸出 Gzip 資料包、canonical、robots.txt 與 sitemap.xml 至 dist/）
+├── steam_enrich.py      # Valve 官方免 Key API 批次增量抓取與快取 Steam 繁中元資料、內容分級與標籤清單
+├── fetch_data.py        # 匯率 API + IndieGala RSS + 商店全目錄 + Steam 元資料 + 歷史價格整合建庫腳本
+├── build_static_site.py # GitHub Pages 靜態站點打包器（輸出緊湊 Gzip 資料包、canonical、robots.txt 與 sitemap.xml 至 dist/）
 ├── server.py            # 本機多執行緒 HTTP 伺服器（REST API + /api/lucky + 靜態前端 + CSV 匯出）
 ├── start.bat            # Windows 一鍵啟動腳本（缺庫自動引導建庫）
 ├── .github/workflows/
-│   └── deploy-pages.yml # GitHub Actions 每日自動抓取、建置與部署 GitHub Pages 工作流程
+│   └── deploy-pages.yml # GitHub Actions 每日自動延續歷史、抓取、建置與部署 GitHub Pages 工作流程
 ├── LICENSE              # MIT License
 ├── README.md            # 繁體中文說明文件
 ├── README.en.md         # English Documentation
@@ -100,6 +103,7 @@ indiegala-price-compare/
 ├── dist/                # 執行 build_static_site.py 後產生的靜態部署目錄（不納入版控）
 ├── data/                # 執行 fetch_data.py 後自動產生（不納入版控）
 │   ├── indiegala.db     # 本機 SQLite 資料庫
+│   ├── price_history.json # 事件驅動壓縮歷史價格與史低累積紀錄檔
 │   ├── fx_rates.json    # 最新 USD 匯率快取（來源：open.er-api.com）
 │   ├── steam_tags.json  # Steam 官方繁中類型標籤對照表快取
 │   ├── steam_meta.json  # Steam 商品繁中譯名、發行商/開發商、評價與標籤增量快取
@@ -151,6 +155,9 @@ python fetch_data.py
 | `--workers N` | 下載 RSS 的併發執行緒數（預設禮貌值 2） |
 | `--steam-workers N` | 抓取 Steam API 的併發執行緒數（預設 4） |
 | `--db PATH` | 指定輸出 SQLite 資料庫路徑（預設 `data/indiegala.db`） |
+| `--history-path PATH` | 指定歷史價格 JSON 路徑（預設與 `--db` 同目錄之 `price_history.json`） |
+| `--seed-history-url URL` | 若本機尚無 `price_history.json`，先從指定 URL（例如 GitHub Pages `price_history.json.gz`）下載解壓延續；404 或失敗時安全建立 Day 1 基準 |
+| `--snapshot-date YYYY-MM-DD` | 指定本次寫入歷史價格之 UTC 快照日期（預設取當下 UTC 日期） |
 
 亦支援單獨執行 `python steam_enrich.py` 增量更新 Steam 標籤與商品元資料快取，或執行 `python catalog_sync.py` 獨立保存目前出口地區的商店目錄快照。
 
@@ -213,7 +220,7 @@ python fetch_data.py
 ### 線上訪問與每日自動更新
 
 - 正式網址：[**https://superboy234.github.io/indiegala-price-compare/**](https://superboy234.github.io/indiegala-price-compare/)
-- **每日自動更新**：`.github/workflows/deploy-pages.yml` 每日於 **UTC 04:00（台北時間中午 12:00）** 自動執行，透過 `actions/cache@v4` 跨次快取 `data/steam_meta.json` 與 `data/steam_tags.json` 僅對新 AppID 增量補抓；亦支援於 GitHub Actions 介面以 `workflow_dispatch` 手動觸發（可勾選 `refresh_steam` 強制全量刷新 Steam 元資料）。
+- **每日自動更新與永久歷史延續**：`.github/workflows/deploy-pages.yml` 每日於 **UTC 04:00（台北時間中午 12:00）** 自動執行，建庫前會先透過 `price_history.py --seed-url` 安全下載既有 GitHub Pages 上的 `data/price_history.json.gz` 解壓還原為 `data/price_history.json`（首次尚無此檔時自動建立 Day 1 基準不中斷），並透過 `actions/cache@v4` 跨次快取 `data/steam_meta.json` 與 `data/steam_tags.json` 僅對新 AppID 增量補抓；亦支援於 GitHub Actions 介面以 `workflow_dispatch` 手動觸發（可勾選 `refresh_steam` 強制全量刷新 Steam 元資料）。
 - **雲端限流防禦**：自動建置時優先抓取最新匯率、全站 109 幣別 RSS 與商店全目錄；若雲端 IP 掃描商店目錄遇限流失敗，將自動以 `--skip-catalog --use-cache` 沿用剛下載之最新 RSS 建庫，確保每日 109 幣別價格更新不中斷。
 
 ### 本機打包靜態站點
@@ -233,11 +240,12 @@ python build_static_site.py --db data/indiegala.db --out dist
 | `dist/index.html` | 含自動注入 `<link rel="canonical">`、Open Graph、Twitter Card 與 JSON-LD (`WebApplication`) 的靜態入口頁 |
 | `dist/robots.txt` | 搜尋引擎爬蟲索引規則與 Sitemap 位址宣告 |
 | `dist/sitemap.xml` | 含每次建置當日 UTC 日期（`<lastmod>`）的標準 XML Sitemap |
-| `dist/data/manifest.json` | 靜態模式標記、建置版本時間戳與各資料包路徑（未壓縮） |
-| `dist/data/catalog.json.gz` | 全站中繼統計、109 幣別設定、分類與全部商品緊湊陣列（首屏必載） |
+| `dist/data/manifest.json` | 靜態模式標記、建置版本時間戳、統計摘要 `meta`（含 SFW/NSFW 與歷史追蹤天數／新史低／降價數）與各資料包路徑（未壓縮） |
+| `dist/data/catalog.json.gz` | 全站中繼統計、109 幣別設定、分類與全部商品 40 欄緊湊陣列（含史低摘要、降價動態與 `is_nsfw` 標記，首屏必載） |
 | `dist/data/prices_major.json.gz` | 37 種主力幣別（含 `RUB`）有庫存價格索引（供多區自訂與單區檢視秒查） |
 | `dist/data/prices_all.json.gz` | 全站 109 幣別全部價格與庫存旗標（展開全部幣別或詳情彈窗按需載入） |
 | `dist/data/details_extra.json.gz` | Steam 繁中簡介、禁售國代碼、庫存國數量、DLC 母遊戲 ID 與 Steam 發行商（詳情彈窗按需載入） |
+| `dist/data/price_history.json.gz` | 全站事件驅動壓縮之跨日歷史價格走勢包（供詳情走勢圖按需懶載入與 GitHub Actions 每日雲端延續） |
 
 ---
 
@@ -246,10 +254,10 @@ python build_static_site.py --db data/indiegala.db --out dist
 所有 API 均回傳 UTF-8 編碼並附帶 `Cache-Control: no-store`；無效的型別、負數、越界或非白名單排序參數均回傳 `400 Bad Request`。
 
 ### `GET /api/meta`
-回傳資料庫統計資訊（商品總數、本體遊戲數 `base_games_count`、DLC 數 `dlc_games_count`、獨立區價商品數、特價中數量、已補齊 Steam 元資料數 `steam_enriched_games`、高評價遊戲數 `high_rated_games`、商店目錄補錄數 `catalog_only_games`、已掃描商店地區清單 `catalog_regions`、更新時間、TWD 匯率）、全部 109 種幣別設定清單，以及熱門類型分類清單 `categories`（`[{tag_id, name, count, icon}]`）。
+回傳資料庫統計資訊（商品總數、本體遊戲數 `base_games_count`、DLC 數 `dlc_games_count`、SFW 數 `sfw_games_count`、NSFW 數 `nsfw_games_count`、獨立區價商品數、特價中數量、已補齊 Steam 元資料數 `steam_enriched_games`、高評價遊戲數 `high_rated_games`、商店目錄補錄數 `catalog_only_games`、已掃描商店地區清單 `catalog_regions`、歷史價格統計 `history_tracked_days` / `history_since` / `history_latest` / `new_low_games` / `dropped_games` / `at_low_games`、更新時間、TWD 匯率）、全部 109 種幣別設定清單，以及熱門類型分類清單 `categories`（`[{tag_id, name, count, icon}]`）。
 
 ### `GET /api/games`
-查詢與排序跨區比價清單。每筆結果皆包含跨區價格資料、資料來源標記 `data_source`（`'rss'` \| `'catalog'`）、內容類型標記 `is_dlc`（布林）與 `parent_game_id`（字串），以及 `steam_appid`、`title_zh`、`developer`、`steam_review_count`、`steam_positive_pct`、`steam_review_score`、`steam_review_label`、`tags`、`steamdb_packages_url` 與 `steam_store_url`。
+查詢與排序跨區比價清單。每筆結果皆包含跨區價格資料、資料來源標記 `data_source`（`'rss'` \| `'catalog'`）、內容類型標記 `is_dlc`（布林）與 `parent_game_id`（字串）、成人分級標記 `is_nsfw`（布林）、歷史價格摘要（`hist_low_usd`、`hist_low_cur`、`hist_low_date`、`prev_best_usd`、`price_drop_usd`、`price_drop_pct`、`hist_status`），以及 `steam_appid`、`title_zh`、`developer`、`steam_review_count`、`steam_positive_pct`、`steam_review_score`、`steam_review_label`、`tags`、`steamdb_packages_url` 與 `steam_store_url`。
 
 支援查詢參數：
 
@@ -260,6 +268,8 @@ python build_static_site.py --db data/indiegala.db --out dist
 | `currencies` | 逗號分隔字串（可選） | `mode=multi` 時的自訂幣別清單（例如 `UAH,TRY,ARS`）；留空則使用預計算主力區（不含 RUB） |
 | `q` | 字串（可選） | 全文搜尋（英文原名、繁中譯名、發行商、開發商、商品 ID / SKU、類型標籤） |
 | `content_type` | `all` \| `game` \| `dlc`（預設 `all`） | 篩選內容類型：`all`（全部）、`game`（僅遊戲本體）、`dlc`（僅 DLC／擴充內容）；其餘值回 `400` |
+| `nsfw_mode` | `all` \| `sfw` \| `nsfw`（預設 `all`） | 篩選分級：`all`（全部）、`sfw`（隱藏成人內容）、`nsfw`（僅顯示成人內容）；其餘值回 `400` |
+| `price_trend` | `all` \| `any_drop` \| `new_low` \| `dropped` \| `at_low`（預設 `all`） | 篩選歷史價格動態：`any_drop`（破新史低或今日降價）、`new_low`（破新史低）、`dropped`（今日降價）、`at_low`（破新史低或平史低）；其餘值回 `400` |
 | `min_ratio` / `max_ratio` | float ≥ 0（可選） | 目標價佔美區價格比例下限 / 上限（例如 `min_ratio=0.25&max_ratio=0.35`；若 `min_ratio > max_ratio` 會自動交換正規化） |
 | `min_usd` / `max_usd` | float ≥ 0（可選） | 美區實價下限 / 上限（USD；若 `min_usd > max_usd` 會自動交換正規化） |
 | `on_sale` | `1` / `true` | 僅顯示特價中商品（已排除過期假折扣） |
@@ -271,21 +281,21 @@ python build_static_site.py --db data/indiegala.db --out dist
 | `min_reviews` / `max_reviews` | int ≥ 0（可選） | Steam 評論數下限 / 上限（若下限 > 上限會自動交換正規化，非整數或負數回 `400`） |
 | `high_rated` | `1` / `true` | 高評價推薦（要求 Steam 好評率 ≥ 85% 且評論數 ≥ 100；若同時指定更高門檻取較嚴格者） |
 | `tags` | 逗號分隔正整數（可選） | 依 Steam `tag_id` 篩選遊戲類型（例如 `tags=3799,122`，多選採交集） |
-| `sort` | 預設 `ratio` | 排序欄位：`ratio`、`target_usd`、`save_usd`、`usd_final`、`usd_discount_pct`、`twd_final`、`title`、`review_pct`、`review_count`、`value_score` |
+| `sort` | 預設 `ratio` | 排序欄位：`ratio`、`target_usd`、`save_usd`、`usd_final`、`usd_discount_pct`、`twd_final`、`title`、`review_pct`、`review_count`、`value_score`、`price_drop_pct` |
 | `order` | `asc` \| `desc`（預設 `asc`） | 遞增或遞減排序 |
 | `page` | int ≥ 1（預設 `1`） | 頁碼 |
 | `page_size` | int 1..200（預設 `50`） | 每頁筆數 |
 
 ### `GET /api/games/<game_id>`
-回傳單一遊戲完整資料、內容類型標記（`is_dlc`、`parent_game_id`）、資料來源標記（`data_source`）、Steam 繁中簡介（`short_desc_zh`）、完整類型標籤、SteamDB Packages 與 Steam 商店連結、禁售國清單（`not_available_regions`）、有庫存國清單（`region_stock_available`）以及全部幣別價格矩陣（依有庫存優先、折合 USD 由低到高排列）。找不到時回傳 `404`。
+回傳單一遊戲完整資料、內容類型標記（`is_dlc`、`parent_game_id`）、成人分級（`is_nsfw`）、資料來源標記（`data_source`）、歷史價格摘要與完整走勢物件 `price_history`（含 `tracked_days`、`latest_day`、`lo_usd`、`lo_cur`、`lo_date`、`us_lo`、`prev_usd` 與 `points: [{date, best_usd, best_cur, usd_final}]`）、Steam 繁中簡介（`short_desc_zh`）、完整類型標籤、SteamDB Packages 與 Steam 商店連結、禁售國清單（`not_available_regions`）、有庫存國清單（`region_stock_available`）以及全部幣別價格矩陣（依有庫存優先、折合 USD 由低到高排列）。找不到時回傳 `404`。
 
 ### `GET /api/lucky`
-依照與 `/api/games` 相同的篩選參數從符合條件的遊戲池中隨機抽選一款幸運遊戲：
+依照與 `/api/games` 相同的篩選參數（含 `content_type`、`nsfw_mode`、`price_trend`、`min_ratio`、`max_ratio`、`min_usd`、`max_usd`、`on_sale`、`steam_only`、`tw_only`、`exclude_locked_sku`、`exclude_three_currency`、`min_positive_pct`、`max_positive_pct`、`min_reviews`、`max_reviews`、`high_rated`、`tags`）從符合條件的遊戲池中隨機抽選一款幸運遊戲：
 - 有命中時回傳 `200 OK` JSON：`{"pool_size": N, "picked": {...}, "reel": [...]}`（`reel` 最多包含 12 筆候選供前端輪盤滾動動畫使用）。
 - 篩選池為空時同樣回傳 `200 OK` JSON：`{"pool_size": 0, "picked": null, "reel": []}`，便於前端顯示友善空池提示。
 
 ### `GET /api/export.csv`
-套用與 `/api/games` 相同的篩選與排序條件匯出完整匹配結果（上限 20,000 筆），回傳含 UTF-8 BOM 的 `indiegala_prices.csv`，可直接以 Excel 開啟不亂碼。匯出欄位包含既有比價欄位及繁中譯名、開發商、內容類型（`DLC` / `本體`）、Steam 好評率、Steam 評論數、Steam 評價、類型標籤、資料來源（`data_source`）與 SteamDB Packages 連結。
+套用與 `/api/games` 相同的篩選與排序條件匯出完整匹配結果（上限 20,000 筆），回傳含 UTF-8 BOM 的 `indiegala_prices.csv`，可直接以 Excel 開啟不亂碼。匯出欄位包含既有比價欄位及繁中譯名、開發商、內容類型（`DLC` / `本體`）、分級（`SFW` / `NSFW`）、歷史最低(USD)、史低幣別、史低日期、價格動態、今日降幅(%)、Steam 好評率、Steam 評論數、Steam 評價、類型標籤、資料來源（`data_source`）與 SteamDB Packages 連結。
 
 ---
 

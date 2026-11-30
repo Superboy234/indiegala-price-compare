@@ -24,6 +24,11 @@ from pathlib import Path
 from typing import Any
 
 from db import DEFAULT_DB_PATH, get_connection, get_meta
+from price_history import (
+    HISTORY_SCHEMA_VERSION,
+    build_history_export_payload,
+    load_history,
+)
 
 BASE_DIR: Path = Path(__file__).resolve().parent
 DEFAULT_STATIC_DIR: Path = BASE_DIR / "static"
@@ -48,8 +53,8 @@ OPTIONAL_STATIC_ASSET_FILES: tuple[str, ...] = (
 LINK_PREFIX: str = "https://www.indiegala.com/store/game/"
 IMG_PREFIX: str = "https://www.indiegalacdn.com/store-img_game/games/"
 
-# catalog.json.gz -> games[i] 陣列欄位精確索引表（共 33 欄，index 0..32）
-# 前端解包時請嚴格對齊以下順序：
+# catalog.json.gz -> games[i] 陣列欄位精確索引表（共 40 欄，index 0..39）
+# 前端解包時請嚴格對齊以下順序（0..32 完全保留既有定義）：
 CATALOG_FIELDS: tuple[str, ...] = (
     "id",                   # 0:  str              商品主鍵 ID（如 "1000410"、"1113000_m"）
     "title",                # 1:  str              英文原標題
@@ -84,6 +89,23 @@ CATALOG_FIELDS: tuple[str, ...] = (
     "best_major_usd",       # 30: float|None       預計算主力區最低價折合 USD
     "best_major_ratio",     # 31: float|None       預計算主力區最低價佔美區價格比例
     "best_major_save_usd",  # 32: float|None       預計算主力區最低價較美區省下 USD
+    "hist_low_usd",         # 33: int|float|None   歷史最低折合 USD（無則 None）
+    "hist_low_cur_idx",     # 34: int|None         歷史最低幣別於 catalog.cur_list 之索引（無則 None）
+    "hist_low_date",        # 35: str              歷史最低日期（"YYYY-MM-DD"，無則 ""）
+    "price_drop_usd",       # 36: int|float        較前次追蹤日降價 USD（無降價為 0）
+    "price_drop_pct",       # 37: int|float        較前次追蹤日降幅百分比（0..100）
+    "hist_status",          # 38: str              歷史動態（"new_low"|"dropped"|"at_low"|"normal"|"baseline"）
+    "is_nsfw",              # 39: int              是否為成人內容 NSFW（0 | 1）
+)
+
+# price_history.json.gz -> games[game_id] 六元組欄位索引（詳情走勢圖按需懶載入與雲端延續用）
+PRICE_HISTORY_ENTRY_FIELDS: tuple[str, ...] = (
+    "lo_usd",    # 0: int|float|None  歷史最低折合 USD
+    "lo_cur",    # 1: str             歷史最低幣別代碼（如 "UAH"）
+    "lo_date",   # 2: str             歷史最低日期（"YYYY-MM-DD"）
+    "us_lo",     # 3: int|float|None  美區歷史最低 USD
+    "prev_usd",  # 4: int|float|None  前次追蹤日最低 USD（首日基準為 None）
+    "pts",       # 5: list[list]      事件壓縮點 [[day_idx, best_usd, best_cur, usd_final], ...]
 )
 
 # prices_major.json.gz -> prices[game_id][i] 三元組欄位索引（cur_idx 對應該檔自身的 cur_list，共 37 個 tier=='major' 幣別）
@@ -163,12 +185,31 @@ def _write_json_plain(path: Path, payload: Any) -> int:
     return len(raw)
 
 
-def _export_payloads(conn: sqlite3.Connection) -> dict[str, Any]:
-    """自 SQLite 資料庫組裝四份靜態資料包 payload。"""
+def _export_payloads(
+    conn: sqlite3.Connection,
+    *,
+    history_json_path: Path | None = None,
+) -> dict[str, Any]:
+    """自 SQLite 資料庫組裝五份靜態資料包 payload。"""
     meta_bundle = get_meta(conn)
     meta_dict = meta_bundle["meta"]
     currencies_list = meta_bundle["currencies"]
     categories_list = meta_bundle["categories"]
+
+    # 讀取歷史追蹤日期軸（meta.history_days_json）與各遊戲走勢點（game_price_history）
+    days_row = conn.execute(
+        "SELECT value FROM meta WHERE key = 'history_days_json'"
+    ).fetchone()
+    history_days: list[str] = [
+        str(d).strip()
+        for d in _parse_json_list(days_row["value"] if days_row else None)
+        if str(d).strip()
+    ]
+    pts_by_game: dict[str, list[list[Any]]] = {}
+    for hrow in conn.execute("SELECT game_id, pts_json FROM game_price_history"):
+        pts_parsed = _parse_json_list(hrow["pts_json"])
+        if pts_parsed:
+            pts_by_game[str(hrow["game_id"])] = pts_parsed
 
     # 全站幣別字母排序表（供 catalog.json.gz 與 prices_all.json.gz 共用）
     all_cur_list: list[str] = sorted(c["currency"] for c in currencies_list)
@@ -227,6 +268,14 @@ def _export_payloads(conn: sqlite3.Connection) -> dict[str, Any]:
             best_major_usd,
             best_major_ratio,
             best_major_save_usd,
+            hist_low_usd,
+            hist_low_cur,
+            hist_low_date,
+            prev_best_usd,
+            price_drop_usd,
+            price_drop_pct,
+            hist_status,
+            is_nsfw,
             short_desc_zh,
             not_available_regions,
             region_stock_available,
@@ -242,6 +291,8 @@ def _export_payloads(conn: sqlite3.Connection) -> dict[str, Any]:
 
     catalog_games: list[list[Any]] = []
     details_extra: dict[str, list[Any]] = {}
+    history_games_obj: dict[str, dict[str, Any]] = {}
+    latest_day = history_days[-1] if history_days else None
 
     for row in game_rows:
         gid = str(row["id"])
@@ -270,6 +321,9 @@ def _export_payloads(conn: sqlite3.Connection) -> dict[str, Any]:
 
         best_cur = row["best_major_currency"]
         best_cur_idx = all_cur_idx.get(best_cur) if best_cur else None
+
+        hist_cur = str(row["hist_low_cur"] or "").strip().upper()
+        hist_cur_idx = all_cur_idx.get(hist_cur) if hist_cur else None
 
         steam_appid = int(row["steam_appid"]) if row["steam_appid"] is not None else None
         steam_pos_pct = (
@@ -312,9 +366,35 @@ def _export_payloads(conn: sqlite3.Connection) -> dict[str, Any]:
             _compact_num(row["best_major_usd"], ndigits=6),       # 30 best_major_usd
             _compact_num(row["best_major_ratio"], ndigits=6),     # 31 best_major_ratio
             _compact_num(row["best_major_save_usd"], ndigits=4),  # 32 best_major_save_usd
+            _compact_num(row["hist_low_usd"], ndigits=4),         # 33 hist_low_usd
+            hist_cur_idx,                                         # 34 hist_low_cur_idx
+            str(row["hist_low_date"] or ""),                      # 35 hist_low_date
+            _compact_num(row["price_drop_usd"] or 0.0, ndigits=4),  # 36 price_drop_usd
+            _compact_num(row["price_drop_pct"] or 0.0, ndigits=1),  # 37 price_drop_pct
+            str(row["hist_status"] or "baseline"),                # 38 hist_status
+            1 if int(row["is_nsfw"] or 0) else 0,                 # 39 is_nsfw
         ]
         assert len(record) == len(CATALOG_FIELDS)
         catalog_games.append(record)
+
+        pts = pts_by_game.get(gid)
+        if pts or row["hist_low_usd"] is not None:
+            us_vals = [
+                float(pt[3])
+                for pt in (pts or [])
+                if isinstance(pt, (list, tuple)) and len(pt) > 3 and pt[3] is not None
+            ]
+            history_games_obj[gid] = {
+                "lo_usd": row["hist_low_usd"],
+                "lo_cur": hist_cur or "USD",
+                "lo_date": str(row["hist_low_date"] or ""),
+                "us_lo": min(us_vals) if us_vals else None,
+                "prev_usd": row["prev_best_usd"],
+                "prev_day": None,
+                "last_usd": pts[-1][1] if pts else row["hist_low_usd"],
+                "last_day": latest_day,
+                "pts": pts or [],
+            }
 
         not_avail_list = [
             str(code).strip().upper()
@@ -330,6 +410,23 @@ def _export_payloads(conn: sqlite3.Connection) -> dict[str, Any]:
             str(row["parent_game_id"] or ""),                     # 3 parent_game_id
             str(row["steam_publisher"] or ""),                    # 4 steam_publisher
         ]
+
+    # 若同目錄存在與 DB 同日期軸的 price_history.json，併入暫時下架商品歷史以利雲端永久延續
+    if history_json_path is not None and history_json_path.is_file() and history_days:
+        disk_hist = load_history(history_json_path)
+        if disk_hist.get("days") == history_days:
+            for gid, entry in disk_hist.get("games", {}).items():
+                if gid not in history_games_obj:
+                    history_games_obj[gid] = entry
+
+    price_history_payload = build_history_export_payload(
+        {
+            "v": HISTORY_SCHEMA_VERSION,
+            "updated_at": str(meta_dict.get("fetched_at") or ""),
+            "days": history_days,
+            "games": history_games_obj,
+        }
+    )
 
     # 一次串流掃描全部價格表，同步建置 prices_major（tier='major' 且 stock_available=1）與 prices_all（全 109 幣別）
     prices_major_map: dict[str, list[list[Any]]] = {}
@@ -415,6 +512,8 @@ def _export_payloads(conn: sqlite3.Connection) -> dict[str, Any]:
         "prices_major": prices_major_payload,
         "prices_all": prices_all_payload,
         "details_extra": details_extra,
+        "price_history": price_history_payload,
+        "meta": meta_dict,
         "counts": {
             "games": len(catalog_games),
             "currencies_all": len(all_cur_list),
@@ -423,6 +522,8 @@ def _export_payloads(conn: sqlite3.Connection) -> dict[str, Any]:
             "prices_major_rows": major_rows_count,
             "prices_all_rows": all_rows_count,
             "details_extra_games": len(details_extra),
+            "price_history_games": len(price_history_payload["games"]),
+            "price_history_days": len(history_days),
         },
     }
 
@@ -501,7 +602,7 @@ def build_static_site(
     version_ts = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
     lastmod_date = now_utc.strftime("%Y-%m-%d")
 
-    # 1. 複製靜態前端與 SEO 資產、注入 canonical，並建立 .nojekyll / robots.txt / sitemap.xml
+    # 1. 複製靜態前端與 SEO 資產（含可選 static/*.svg，例如 favicon.svg）、注入 canonical，並建立 .nojekyll / robots.txt / sitemap.xml
     copied_assets: dict[str, int] = {}
     for asset in STATIC_ASSET_FILES:
         src = static_path / asset
@@ -525,6 +626,13 @@ def build_static_site(
             shutil.copy2(src, dst)
             copied_assets[opt_asset] = dst.stat().st_size
 
+    for svg_src in sorted(static_path.glob("*.svg")):
+        if not svg_src.is_file():
+            continue
+        svg_dst = out_path / svg_src.name
+        shutil.copy2(svg_src, svg_dst)
+        copied_assets[svg_src.name] = svg_dst.stat().st_size
+
     nojekyll_path = out_path / ".nojekyll"
     _atomic_write_bytes(nojekyll_path, b"")
 
@@ -537,9 +645,10 @@ def build_static_site(
     copied_assets["sitemap.xml"] = len(sitemap_bytes)
 
     # 2. 讀取資料庫並匯出緊湊 Gzip JSON 資料包
+    sibling_history = db_file.resolve().parent / "price_history.json"
     conn = get_connection(db_file)
     try:
-        exported = _export_payloads(conn)
+        exported = _export_payloads(conn, history_json_path=sibling_history)
     finally:
         conn.close()
 
@@ -549,20 +658,36 @@ def build_static_site(
         ("prices_major", "prices_major.json.gz"),
         ("prices_all", "prices_all.json.gz"),
         ("details_extra", "details_extra.json.gz"),
+        ("price_history", "price_history.json.gz"),
     )
     for key, filename in gz_targets:
         raw_sz, gz_sz = _write_json_gz(data_out / filename, exported[key])
         file_stats[f"data/{filename}"] = {"raw_bytes": raw_sz, "gz_bytes": gz_sz}
 
-    # 3. 寫入 manifest.json（未壓縮）
+    # 3. 寫入 manifest.json（未壓縮，含 files.price_history 與 meta 統計摘要）
+    meta_dict = exported["meta"]
     manifest_payload = {
         "mode": "static",
         "version": version_ts,
+        "meta": {
+            "total_games": meta_dict["total_games"],
+            "base_games_count": meta_dict["base_games_count"],
+            "dlc_games_count": meta_dict["dlc_games_count"],
+            "sfw_games_count": meta_dict["sfw_games_count"],
+            "nsfw_games_count": meta_dict["nsfw_games_count"],
+            "history_tracked_days": meta_dict["history_tracked_days"],
+            "history_since": meta_dict["history_since"],
+            "history_latest": meta_dict["history_latest"],
+            "new_low_games": meta_dict["new_low_games"],
+            "dropped_games": meta_dict["dropped_games"],
+            "at_low_games": meta_dict["at_low_games"],
+        },
         "files": {
             "catalog": "data/catalog.json.gz",
             "prices_major": "data/prices_major.json.gz",
             "prices_all": "data/prices_all.json.gz",
             "details_extra": "data/details_extra.json.gz",
+            "price_history": "data/price_history.json.gz",
         },
     }
     manifest_sz = _write_json_plain(data_out / "manifest.json", manifest_payload)
@@ -635,7 +760,8 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"資料統計：{counts['games']} 款遊戲、{counts['currencies_major']}/{counts['currencies_all']} 幣別、"
         f"{counts['tag_names']} 個標籤、主力有庫存價 {counts['prices_major_rows']} 筆、"
-        f"全站價格 {counts['prices_all_rows']} 筆"
+        f"全站價格 {counts['prices_all_rows']} 筆、"
+        f"歷史追蹤 {counts['price_history_days']} 天 / {counts['price_history_games']} 款"
     )
     total_gz = 0
     for rel_name, st in summary["files"].items():

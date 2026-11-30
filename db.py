@@ -20,6 +20,13 @@ EXPORT_MAX_ROWS: int = 20000
 _ALLOWED_MODES: frozenset[str] = frozenset({"multi", "single"})
 _ALLOWED_ORDERS: frozenset[str] = frozenset({"asc", "desc"})
 ALLOWED_CONTENT_TYPES: frozenset[str] = frozenset({"all", "game", "dlc"})
+ALLOWED_NSFW_MODES: frozenset[str] = frozenset({"all", "sfw", "nsfw"})
+ALLOWED_PRICE_TRENDS: frozenset[str] = frozenset(
+    {"all", "any_drop", "new_low", "dropped", "at_low"}
+)
+NSFW_CONTENT_DESCRIPTOR_IDS: frozenset[int] = frozenset({3, 4})
+NSFW_STRONG_TAG_IDS: frozenset[int] = frozenset({9130, 24904, 5611})
+NSFW_COMBO_TAG_IDS: frozenset[int] = frozenset({6650, 12095})
 ALLOWED_SORTS: frozenset[str] = frozenset(
     {
         "ratio",
@@ -32,6 +39,7 @@ ALLOWED_SORTS: frozenset[str] = frozenset(
         "review_pct",
         "review_count",
         "value_score",
+        "price_drop_pct",
     }
 )
 _ALLOWED_SORTS: frozenset[str] = ALLOWED_SORTS
@@ -232,7 +240,21 @@ CREATE TABLE IF NOT EXISTS games (
     steam_review_label TEXT NOT NULL DEFAULT '',
     tags_json TEXT NOT NULL DEFAULT '[]',
     tags_text TEXT NOT NULL DEFAULT '',
-    data_source TEXT NOT NULL DEFAULT 'rss'
+    data_source TEXT NOT NULL DEFAULT 'rss',
+    hist_low_usd REAL,
+    hist_low_cur TEXT NOT NULL DEFAULT '',
+    hist_low_date TEXT NOT NULL DEFAULT '',
+    prev_best_usd REAL,
+    price_drop_usd REAL NOT NULL DEFAULT 0,
+    price_drop_pct REAL NOT NULL DEFAULT 0,
+    hist_status TEXT NOT NULL DEFAULT 'baseline',
+    is_nsfw INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS game_price_history (
+    game_id TEXT PRIMARY KEY,
+    pts_json TEXT NOT NULL,
+    FOREIGN KEY (game_id) REFERENCES games(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS prices (
@@ -272,6 +294,10 @@ CREATE INDEX IF NOT EXISTS idx_games_is_dlc
     ON games(is_dlc);
 CREATE INDEX IF NOT EXISTS idx_games_steam_appid
     ON games(steam_appid);
+CREATE INDEX IF NOT EXISTS idx_games_hist_status
+    ON games(hist_status, price_drop_pct);
+CREATE INDEX IF NOT EXISTS idx_games_is_nsfw
+    ON games(is_nsfw);
 CREATE INDEX IF NOT EXISTS idx_game_tags_tag
     ON game_tags(tag_id, game_id);
 CREATE INDEX IF NOT EXISTS idx_prices_cur_stock_ratio
@@ -308,7 +334,62 @@ _V2_GAMES_COLUMNS: tuple[tuple[str, str], ...] = (
     ("tags_json", "TEXT NOT NULL DEFAULT '[]'"),
     ("tags_text", "TEXT NOT NULL DEFAULT ''"),
     ("data_source", "TEXT NOT NULL DEFAULT 'rss'"),
+    ("hist_low_usd", "REAL"),
+    ("hist_low_cur", "TEXT NOT NULL DEFAULT ''"),
+    ("hist_low_date", "TEXT NOT NULL DEFAULT ''"),
+    ("prev_best_usd", "REAL"),
+    ("price_drop_usd", "REAL NOT NULL DEFAULT 0"),
+    ("price_drop_pct", "REAL NOT NULL DEFAULT 0"),
+    ("hist_status", "TEXT NOT NULL DEFAULT 'baseline'"),
+    ("is_nsfw", "INTEGER NOT NULL DEFAULT 0"),
 )
+
+
+def compute_is_nsfw(
+    *,
+    game_id: str = "",
+    sku: str = "",
+    link: str = "",
+    image_url: str = "",
+    tagids: Iterable[int | str] | None = None,
+    content_descriptorids: Iterable[int | str] | None = None,
+) -> bool:
+    """判定商品是否屬成人內容（NSFW），避免誤殺一般主流 3A 遊戲。
+
+    滿足以下任一條件即回傳 True：
+    1. IndieGala 成人標記：game_id、sku、link 或 image_url（不分大小寫）包含 '_adult'。
+    2. Steam 官方內容分級：content_descriptorids 包含 3（Adult Only Sexual Content）
+       或 4（Frequent Nudity or Sexual Content）。
+    3. Steam 強成人標籤：tagids 包含 9130（Hentai）、24904（NSFW）或 5611（Mature），
+       或同時包含 6650（裸露）與 12095（色情內容）。
+    """
+    for field in (game_id, sku, link, image_url):
+        if field and "_adult" in str(field).lower():
+            return True
+
+    if content_descriptorids:
+        for raw_did in content_descriptorids:
+            try:
+                did = int(raw_did)
+            except (TypeError, ValueError):
+                continue
+            if did in NSFW_CONTENT_DESCRIPTOR_IDS:
+                return True
+
+    if tagids:
+        tag_set: set[int] = set()
+        for raw_tid in tagids:
+            try:
+                tid = int(raw_tid)
+            except (TypeError, ValueError):
+                continue
+            if tid in NSFW_STRONG_TAG_IDS:
+                return True
+            tag_set.add(tid)
+        if NSFW_COMBO_TAG_IDS.issubset(tag_set):
+            return True
+
+    return False
 
 
 def get_tag_icon(tag_id: int) -> str:
@@ -584,6 +665,65 @@ def get_meta(conn: sqlite3.Connection) -> dict[str, Any]:
             conn.execute("SELECT COUNT(*) FROM games WHERE is_dlc = 0").fetchone()[0]
         )
 
+    history_days = [
+        str(d).strip()
+        for d in _parse_json_list(raw_meta.get("history_days_json"))
+        if str(d).strip()
+    ]
+    if "history_tracked_days" in raw_meta:
+        history_tracked_days = _to_int(raw_meta.get("history_tracked_days"), len(history_days))
+    else:
+        history_tracked_days = len(history_days)
+    history_since = (
+        str(raw_meta.get("history_since") or "").strip()
+        or (history_days[0] if history_days else "")
+    )
+    history_latest = (
+        str(raw_meta.get("history_latest") or "").strip()
+        or (history_days[-1] if history_days else "")
+    )
+
+    if "new_low_games" in raw_meta:
+        new_low_games = _to_int(raw_meta.get("new_low_games"), 0)
+    else:
+        new_low_games = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM games WHERE hist_status = 'new_low'"
+            ).fetchone()[0]
+        )
+
+    if "dropped_games" in raw_meta:
+        dropped_games = _to_int(raw_meta.get("dropped_games"), 0)
+    else:
+        dropped_games = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM games WHERE hist_status = 'dropped'"
+            ).fetchone()[0]
+        )
+
+    if "at_low_games" in raw_meta:
+        at_low_games = _to_int(raw_meta.get("at_low_games"), 0)
+    else:
+        at_low_games = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM games WHERE hist_status = 'at_low'"
+            ).fetchone()[0]
+        )
+
+    if "nsfw_games_count" in raw_meta:
+        nsfw_games_count = _to_int(raw_meta.get("nsfw_games_count"), 0)
+    else:
+        nsfw_games_count = int(
+            conn.execute("SELECT COUNT(*) FROM games WHERE is_nsfw = 1").fetchone()[0]
+        )
+
+    if "sfw_games_count" in raw_meta:
+        sfw_games_count = _to_int(raw_meta.get("sfw_games_count"), 0)
+    else:
+        sfw_games_count = int(
+            conn.execute("SELECT COUNT(*) FROM games WHERE is_nsfw = 0").fetchone()[0]
+        )
+
     meta_dict: dict[str, Any] = {
         "fetched_at": raw_meta.get("fetched_at"),
         "rss_build_date": raw_meta.get("rss_build_date"),
@@ -591,6 +731,8 @@ def get_meta(conn: sqlite3.Connection) -> dict[str, Any]:
         "total_games": _to_int(raw_meta.get("total_games"), 0),
         "base_games_count": base_games_count,
         "dlc_games_count": dlc_games_count,
+        "sfw_games_count": sfw_games_count,
+        "nsfw_games_count": nsfw_games_count,
         "multi_currency_games": _to_int(raw_meta.get("multi_currency_games"), 0),
         "on_sale_games": _to_int(raw_meta.get("on_sale_games"), 0),
         "total_prices": _to_int(raw_meta.get("total_prices"), 0),
@@ -600,6 +742,12 @@ def get_meta(conn: sqlite3.Connection) -> dict[str, Any]:
         "steam_updated_at": steam_updated_at,
         "catalog_only_games": catalog_only_games,
         "catalog_regions": catalog_regions,
+        "history_tracked_days": history_tracked_days,
+        "history_since": history_since,
+        "history_latest": history_latest,
+        "new_low_games": new_low_games,
+        "dropped_games": dropped_games,
+        "at_low_games": at_low_games,
     }
 
     cur_rows = conn.execute(
@@ -760,6 +908,14 @@ def _row_to_list_item(
         "steamdb_packages_url": links["steamdb_packages_url"],
         "steam_store_url": links["steam_store_url"],
         "data_source": row["data_source"] or "rss",
+        "hist_low_usd": row["hist_low_usd"],
+        "hist_low_cur": row["hist_low_cur"] or "",
+        "hist_low_date": row["hist_low_date"] or "",
+        "prev_best_usd": row["prev_best_usd"],
+        "price_drop_usd": float(row["price_drop_usd"] or 0.0),
+        "price_drop_pct": float(row["price_drop_pct"] or 0.0),
+        "hist_status": row["hist_status"] or "baseline",
+        "is_nsfw": bool(row["is_nsfw"]),
     }
     if include_short_desc:
         item["short_desc_zh"] = row["short_desc_zh"] or ""
@@ -787,6 +943,8 @@ def _build_games_query(
     max_reviews: int | None = None,
     high_rated: bool = False,
     content_type: str = "all",
+    nsfw_mode: str = "all",
+    price_trend: str = "all",
     tags: Iterable[int | str] | str | None = None,
     sort: str = "ratio",
     order: str = "asc",
@@ -809,6 +967,14 @@ def _build_games_query(
     norm_content_type = (content_type or "all").strip().lower()
     if norm_content_type not in ALLOWED_CONTENT_TYPES:
         raise ValueError(f"Unsupported content_type: {content_type!r}")
+
+    norm_nsfw_mode = (nsfw_mode or "all").strip().lower()
+    if norm_nsfw_mode not in ALLOWED_NSFW_MODES:
+        raise ValueError(f"Unsupported nsfw_mode: {nsfw_mode!r}")
+
+    norm_price_trend = (price_trend or "all").strip().lower()
+    if norm_price_trend not in ALLOWED_PRICE_TRENDS:
+        raise ValueError(f"Unsupported price_trend: {price_trend!r}")
 
     norm_currency = (currency or "UAH").strip().upper()
     norm_currencies = _normalize_currencies_param(currencies)
@@ -917,6 +1083,20 @@ def _build_games_query(
         game_where_clauses.append("g.is_dlc = 0")
     elif norm_content_type == "dlc":
         game_where_clauses.append("g.is_dlc = 1")
+
+    if norm_nsfw_mode == "sfw":
+        game_where_clauses.append("g.is_nsfw = 0")
+    elif norm_nsfw_mode == "nsfw":
+        game_where_clauses.append("g.is_nsfw = 1")
+
+    if norm_price_trend == "any_drop":
+        game_where_clauses.append("g.hist_status IN ('new_low', 'dropped')")
+    elif norm_price_trend == "new_low":
+        game_where_clauses.append("g.hist_status = 'new_low'")
+    elif norm_price_trend == "dropped":
+        game_where_clauses.append("g.hist_status = 'dropped'")
+    elif norm_price_trend == "at_low":
+        game_where_clauses.append("g.hist_status IN ('new_low', 'at_low')")
 
     # 高評價推薦與 Steam 好評率／評論數雙向區間篩選
     eff_min_pct = int(min_positive_pct) if min_positive_pct is not None else None
@@ -1115,7 +1295,15 @@ def _build_games_query(
         g.steam_review_score,
         g.steam_review_label,
         g.tags_json,
-        g.data_source{short_desc_col},
+        g.data_source,
+        g.hist_low_usd,
+        g.hist_low_cur,
+        g.hist_low_date,
+        g.prev_best_usd,
+        g.price_drop_usd,
+        g.price_drop_pct,
+        g.hist_status,
+        g.is_nsfw{short_desc_col},
         {col_target_currency} AS target_currency,
         {col_target_symbol} AS target_symbol,
         {col_target_decimals} AS target_decimals,
@@ -1152,6 +1340,11 @@ def _build_games_query(
         "review_pct": f"g.steam_positive_pct {order_dir} NULLS LAST, g.steam_review_count DESC, {col_ratio} ASC NULLS LAST, g.id ASC",
         "review_count": f"g.steam_review_count {order_dir}, g.steam_positive_pct DESC NULLS LAST, {col_ratio} ASC NULLS LAST, g.id ASC",
         "value_score": f"{value_score_expr} {order_dir} NULLS LAST, g.steam_review_count DESC, {col_ratio} ASC NULLS LAST, g.id ASC",
+        "price_drop_pct": (
+            f"g.price_drop_pct {order_dir}, "
+            "CASE g.hist_status WHEN 'new_low' THEN 0 WHEN 'dropped' THEN 1 WHEN 'at_low' THEN 2 ELSE 3 END ASC, "
+            f"{col_ratio} ASC NULLS LAST, g.id ASC"
+        ),
     }
     order_by_sql = f"ORDER BY {sort_map[norm_sort]}"
 
@@ -1183,6 +1376,8 @@ def query_games(
     max_reviews: int | None = None,
     high_rated: bool = False,
     content_type: str = "all",
+    nsfw_mode: str = "all",
+    price_trend: str = "all",
     tags: Iterable[int | str] | str | None = None,
     sort: str = "ratio",
     order: str = "asc",
@@ -1214,6 +1409,8 @@ def query_games(
         max_reviews=max_reviews,
         high_rated=high_rated,
         content_type=content_type,
+        nsfw_mode=nsfw_mode,
+        price_trend=price_trend,
         tags=tags,
         sort=sort,
         order=order,
@@ -1270,6 +1467,8 @@ def pick_lucky_game(
         max_reviews=filters.get("max_reviews"),
         high_rated=bool(filters.get("high_rated", False)),
         content_type=filters.get("content_type", "all"),
+        nsfw_mode=filters.get("nsfw_mode", "all"),
+        price_trend=filters.get("price_trend", "all"),
         tags=filters.get("tags"),
         sort="ratio",
         order="asc",
@@ -1362,6 +1561,59 @@ def get_game_detail(conn: sqlite3.Connection, game_id: str) -> dict[str, Any] | 
     )
     links = build_steam_links(steam_appid, row["title"])
 
+    # 還原歷史價格走勢點與美區史低
+    days_meta_row = conn.execute(
+        "SELECT value FROM meta WHERE key = 'history_days_json'"
+    ).fetchone()
+    history_days = [
+        str(d).strip()
+        for d in _parse_json_list(days_meta_row["value"] if days_meta_row else None)
+        if str(d).strip()
+    ]
+    hist_row = conn.execute(
+        "SELECT pts_json FROM game_price_history WHERE game_id = ?",
+        (game_id,),
+    ).fetchone()
+    raw_pts = _parse_json_list(hist_row["pts_json"] if hist_row else None)
+    history_points: list[dict[str, Any]] = []
+    us_vals: list[float] = []
+    for pt in raw_pts:
+        if not isinstance(pt, (list, tuple)) or len(pt) < 3:
+            continue
+        try:
+            d_idx = int(pt[0])
+        except (TypeError, ValueError):
+            continue
+        if not (0 <= d_idx < len(history_days)):
+            continue
+        best_usd_val = _to_float_or_none(pt[1])
+        if best_usd_val is None:
+            continue
+        best_cur_val = str(pt[2] or "USD").strip().upper() or "USD"
+        usd_final_val = _to_float_or_none(pt[3]) if len(pt) > 3 else None
+        if usd_final_val is not None:
+            us_vals.append(usd_final_val)
+        history_points.append(
+            {
+                "date": history_days[d_idx],
+                "best_usd": best_usd_val,
+                "best_cur": best_cur_val,
+                "usd_final": usd_final_val,
+            }
+        )
+    us_lo = min(us_vals) if us_vals else None
+
+    price_history = {
+        "tracked_days": len(history_days),
+        "latest_day": history_days[-1] if history_days else "",
+        "lo_usd": row["hist_low_usd"],
+        "lo_cur": row["hist_low_cur"] or "",
+        "lo_date": row["hist_low_date"] or "",
+        "us_lo": us_lo,
+        "prev_usd": row["prev_best_usd"],
+        "points": history_points,
+    }
+
     return {
         "id": row["id"],
         "sku": row["sku"],
@@ -1419,6 +1671,15 @@ def get_game_detail(conn: sqlite3.Connection, game_id: str) -> dict[str, Any] | 
         "steamdb_packages_url": links["steamdb_packages_url"],
         "steam_store_url": links["steam_store_url"],
         "data_source": row["data_source"] or "rss",
+        "hist_low_usd": row["hist_low_usd"],
+        "hist_low_cur": row["hist_low_cur"] or "",
+        "hist_low_date": row["hist_low_date"] or "",
+        "prev_best_usd": row["prev_best_usd"],
+        "price_drop_usd": float(row["price_drop_usd"] or 0.0),
+        "price_drop_pct": float(row["price_drop_pct"] or 0.0),
+        "hist_status": row["hist_status"] or "baseline",
+        "is_nsfw": bool(row["is_nsfw"]),
+        "price_history": price_history,
         "prices": prices,
     }
 
@@ -1455,6 +1716,8 @@ def iter_export_rows(
         max_reviews=filters.get("max_reviews"),
         high_rated=bool(filters.get("high_rated", False)),
         content_type=filters.get("content_type", "all"),
+        nsfw_mode=filters.get("nsfw_mode", "all"),
+        price_trend=filters.get("price_trend", "all"),
         tags=filters.get("tags"),
         sort=filters.get("sort", "ratio"),
         order=filters.get("order", "asc"),

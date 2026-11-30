@@ -27,6 +27,7 @@ const CSV_COLUMNS = Object.freeze([
   ['steam_review_label', 'Steam評價'],
   ['tags', '類型標籤'],
   ['is_dlc', '內容類型'],
+  ['is_nsfw', '分級(SFW/NSFW)'],
   ['drm', 'DRM'],
   ['platforms', '平台'],
   ['on_sale', '特價中'],
@@ -40,6 +41,11 @@ const CSV_COLUMNS = Object.freeze([
   ['target_usd', '目標折合(USD)'],
   ['ratio', '佔美區比例'],
   ['save_usd', '省下金額(USD)'],
+  ['hist_low_usd', '歷史最低(USD)'],
+  ['hist_low_cur', '史低幣別'],
+  ['hist_low_date', '史低日期'],
+  ['hist_status', '價格動態'],
+  ['price_drop_pct', '今日降幅(%)'],
   ['twd_final', '台區實價(TWD)'],
   ['twd_usd', '台區折合(USD)'],
   ['tw_available', '台灣可售'],
@@ -50,6 +56,21 @@ const CSV_COLUMNS = Object.freeze([
   ['link', 'IndieGala連結'],
 ]);
 
+const HIST_STATUS_CSV_LABELS = Object.freeze({
+  new_low: '破新史低',
+  dropped: '今日降價',
+  at_low: '平史低',
+  normal: '持平/回漲',
+  baseline: '首日基準',
+});
+
+const PRICE_TREND_LABELS = Object.freeze({
+  any_drop: '今日降價',
+  new_low: '破新史低',
+  dropped: '今日降價（非史低）',
+  at_low: '平史低',
+});
+
 const STORAGE_KEYS = Object.freeze({
   theme: 'ig_price_theme',
   displayCurrency: 'ig_price_display_currency',
@@ -59,6 +80,7 @@ const STORAGE_KEYS = Object.freeze({
   pageSize: 'ig_price_page_size',
   fxEnabled: 'ig_price_fx_enabled',
   advancedOpen: 'ig_price_advanced_open',
+  nsfwMode: 'ig_price_nsfw_mode',
 });
 
 const RATIO_SLIDER_MAX = 150; // 150 代表上限不限
@@ -75,6 +97,7 @@ const SORT_LABELS = Object.freeze({
   review_pct: 'Steam 評價',
   review_count: 'Steam 評論數',
   value_score: '神價綜合推薦',
+  price_drop_pct: '今日降幅',
   usd_final: '美區實價',
   usd_discount_pct: '美區折扣',
   target_usd: '折合基準價',
@@ -89,6 +112,7 @@ const DEFAULT_DESC_SORTS = new Set([
   'review_pct',
   'review_count',
   'value_score',
+  'price_drop_pct',
 ]);
 
 const VALID_CATEGORY_ICONS = new Set([
@@ -492,6 +516,82 @@ function buildDlcBadgeNode(item) {
   });
 }
 
+function isNsfwItem(item) {
+  if (!item) return false;
+  if (typeof item.is_nsfw === 'boolean') return item.is_nsfw;
+  if (typeof item.is_nsfw === 'number') return item.is_nsfw !== 0;
+  const str = String(item.is_nsfw || '').trim().toLowerCase();
+  return Boolean(str && str !== '0' && str !== 'false' && str !== 'none' && str !== 'sfw');
+}
+
+function buildNsfwBadgeNode() {
+  return el('span', {
+    className: 'badge badge-nsfw',
+    'data-tip': '成人向 / NSFW 內容',
+    text: '18+',
+  });
+}
+
+function buildHistStatusTooltip(item) {
+  const lowUsd = toFiniteNumber(item?.hist_low_usd);
+  const lowCur = String(item?.hist_low_cur || '').trim().toUpperCase();
+  const lowDate = String(item?.hist_low_date || '').trim();
+  const dropUsd = toFiniteNumber(item?.price_drop_usd) || 0;
+  const dropPct = toFiniteNumber(item?.price_drop_pct) || 0;
+  const parts = [];
+  if (lowUsd !== null) {
+    const curTag = lowCur ? `（${lowCur}${lowDate ? ` · ${lowDate}` : ''}）` : lowDate ? `（${lowDate}）` : '';
+    parts.push(`歷史最低：${formatUsd(lowUsd)}${curTag}`);
+  }
+  if (dropUsd >= 0.005 || dropPct >= 0.5) {
+    parts.push(`較前日降 ${formatUsd(dropUsd)}（-${Math.round(dropPct)}%）`);
+  }
+  return parts.join('｜') || '歷史價格低點追蹤標記';
+}
+
+function buildHistStatusBadgeNode(item) {
+  const status = String(item?.hist_status || '').trim().toLowerCase();
+  const dropPct = toFiniteNumber(item?.price_drop_pct) || 0;
+  const tip = buildHistStatusTooltip(item);
+
+  if (status === 'new_low') {
+    const label = dropPct >= 1 ? `新史低 -${Math.round(dropPct)}%` : '新史低';
+    return el(
+      'span',
+      {
+        className: 'badge badge-hist-new-low num',
+        'data-tip': tip,
+      },
+      svgIcon('ig-icon-flame', { width: 11, height: 11 }),
+      el('span', { text: label })
+    );
+  }
+  if (status === 'dropped') {
+    const label = dropPct >= 1 ? `-${Math.round(dropPct)}%` : '今日降價';
+    return el(
+      'span',
+      {
+        className: 'badge badge-hist-dropped num',
+        'data-tip': tip,
+      },
+      svgIcon('ig-icon-trend-down', { width: 11, height: 11 }),
+      el('span', { text: label })
+    );
+  }
+  if (status === 'at_low') {
+    return el(
+      'span',
+      {
+        className: 'badge badge-hist-at-low',
+        'data-tip': tip,
+      },
+      svgIcon('ig-icon-diamond', { width: 11, height: 11 }),
+      el('span', { text: '平史低' })
+    );
+  }
+  return null;
+}
+
 function debounce(fn, delayMs) {
   let timer = null;
   const wrapped = (...args) => {
@@ -639,6 +739,11 @@ const state = {
   filters: {
     q: '',
     contentType: 'all', // 'all' | 'game' | 'dlc'
+    nsfwMode: (() => {
+      const saved = String(readStorage(STORAGE_KEYS.nsfwMode, 'all') || 'all').trim().toLowerCase();
+      return ['all', 'sfw', 'nsfw'].includes(saved) ? saved : 'all';
+    })(),
+    priceTrend: 'all', // 'all' | 'any_drop' | 'new_low' | 'dropped' | 'at_low'
     minRatioPct: 0,
     maxRatioPct: RATIO_SLIDER_MAX,
     minUsd: 0,
@@ -700,6 +805,17 @@ const dom = {
   statMatched: document.getElementById('stat-matched'),
   statModeHint: document.getElementById('stat-mode-hint'),
 
+  // 歷史追蹤摘要條
+  historySummaryBar: document.getElementById('history-summary-bar'),
+  historyTrackedSummary: document.getElementById('history-tracked-summary'),
+  historyBaselinePill: document.getElementById('history-baseline-pill'),
+  historyNewLowChip: document.getElementById('history-new-low-chip'),
+  historyNewLowCount: document.getElementById('history-new-low-count'),
+  historyDroppedChip: document.getElementById('history-dropped-chip'),
+  historyDroppedCount: document.getElementById('history-dropped-count'),
+  historyAtLowChip: document.getElementById('history-at-low-chip'),
+  historyAtLowCount: document.getElementById('history-at-low-count'),
+
   displayCurrencyButtons: Array.from(document.querySelectorAll('[data-display-currency]')),
   themeButtons: Array.from(document.querySelectorAll('[data-theme-choice]')),
 
@@ -711,6 +827,10 @@ const dom = {
   singleCurrencyWrap: document.getElementById('single-currency-wrap'),
   singleCurrencySelect: document.getElementById('single-currency-select'),
   contentTypeButtons: Array.from(document.querySelectorAll('[data-content-type]')),
+  nsfwModeGroup: document.getElementById('nsfw-mode-group'),
+  nsfwModeButtons: Array.from(document.querySelectorAll('[data-nsfw-mode]')),
+  priceTrendGroup: document.getElementById('price-trend-group'),
+  priceTrendButtons: Array.from(document.querySelectorAll('[data-price-trend]')),
 
   filterHighRatedBtn: document.getElementById('filter-high-rated-btn'),
   filterOnSale: document.getElementById('filter-on-sale'),
@@ -810,6 +930,7 @@ const dom = {
   detailDialog: document.getElementById('detail-dialog'),
   detailThumbWrap: document.getElementById('detail-thumb-wrap'),
   detailTitle: document.getElementById('detail-title'),
+  detailNsfwSlot: document.getElementById('detail-nsfw-slot'),
   detailSubtitle: document.getElementById('detail-subtitle'),
   detailBadges: document.getElementById('detail-badges'),
   detailSteamdbLink: document.getElementById('detail-steamdb-link'),
@@ -831,6 +952,18 @@ const dom = {
   detailSaleEnd: document.getElementById('detail-sale-end'),
   detailCurrencyCoverage: document.getElementById('detail-currency-coverage'),
   detailBestSummary: document.getElementById('detail-best-summary'),
+  detailHistorySection: document.getElementById('detail-history-section'),
+  detailHistoryStatusSlot: document.getElementById('detail-history-status-slot'),
+  detailHistLowVal: document.getElementById('detail-hist-low-val'),
+  detailHistLowSub: document.getElementById('detail-hist-low-sub'),
+  detailHistUsLowVal: document.getElementById('detail-hist-us-low-val'),
+  detailHistUsLowSub: document.getElementById('detail-hist-us-low-sub'),
+  detailHistDaysVal: document.getElementById('detail-hist-days-val'),
+  detailHistDaysSub: document.getElementById('detail-hist-days-sub'),
+  detailHistoryChartWrap: document.getElementById('detail-history-chart-wrap'),
+  detailHistoryChart: document.getElementById('detail-history-chart'),
+  detailHistoryReadout: document.getElementById('detail-history-readout'),
+  detailHistoryNote: document.getElementById('detail-history-note'),
   matrixCount: document.getElementById('matrix-count'),
   matrixBaseCol: document.getElementById('matrix-base-col'),
   matrixFilterButtons: Array.from(document.querySelectorAll('[data-matrix-filter]')),
@@ -859,6 +992,7 @@ const dom = {
   luckyResultCard: document.getElementById('lucky-result-card'),
   luckyThumbWrap: document.getElementById('lucky-thumb-wrap'),
   luckyGameTitle: document.getElementById('lucky-game-title'),
+  luckyNsfwSlot: document.getElementById('lucky-nsfw-slot'),
   luckyGameOrig: document.getElementById('lucky-game-orig'),
   luckyGamePub: document.getElementById('lucky-game-pub'),
   luckyBadges: document.getElementById('lucky-badges'),
@@ -968,12 +1102,19 @@ const glassTooltip = (() => {
     tip.style.setProperty('--arrow-x', `${Math.round(arrowX)}px`);
   }
 
+  const TOOLTIP_SELECTOR = '[data-tooltip], [data-tip]';
+
+  function getTooltipText(anchor) {
+    if (!anchor) return '';
+    return String(anchor.getAttribute('data-tooltip') || anchor.getAttribute('data-tip') || '').trim();
+  }
+
   function showNow(anchor) {
     const tip = dom.glassTooltip;
     const body = dom.glassTooltipBody;
     if (!tip || !body || !anchor || !anchor.isConnected) return;
 
-    const text = String(anchor.getAttribute('data-tooltip') || '').trim();
+    const text = getTooltipText(anchor);
     if (!text) {
       hide();
       return;
@@ -1009,7 +1150,7 @@ const glassTooltip = (() => {
 
   function scheduleShow(anchor, delayMs) {
     if (!anchor) return;
-    const text = String(anchor.getAttribute('data-tooltip') || '').trim();
+    const text = getTooltipText(anchor);
     if (!text) return;
     if (isShown && activeAnchor === anchor) {
       positionForAnchor(anchor);
@@ -1033,7 +1174,7 @@ const glassTooltip = (() => {
   function bind() {
     document.addEventListener('pointerover', (event) => {
       if (event.pointerType === 'touch') return;
-      const target = event.target instanceof Element ? event.target.closest('[data-tooltip]') : null;
+      const target = event.target instanceof Element ? event.target.closest(TOOLTIP_SELECTOR) : null;
       if (!target) return;
       if (target === activeAnchor && (isShown || showTimer !== null)) return;
       scheduleShow(target, 140);
@@ -1043,7 +1184,7 @@ const glassTooltip = (() => {
       if (!activeAnchor) return;
       const related = event.relatedTarget instanceof Element ? event.relatedTarget : null;
       if (related && activeAnchor.contains(related)) return;
-      const nextTooltipAnchor = related?.closest('[data-tooltip]') || null;
+      const nextTooltipAnchor = related?.closest(TOOLTIP_SELECTOR) || null;
       if (nextTooltipAnchor && nextTooltipAnchor !== activeAnchor) {
         scheduleShow(nextTooltipAnchor, 90);
         return;
@@ -1052,7 +1193,7 @@ const glassTooltip = (() => {
     });
 
     document.addEventListener('focusin', (event) => {
-      const target = event.target instanceof Element ? event.target.closest('[data-tooltip]') : null;
+      const target = event.target instanceof Element ? event.target.closest(TOOLTIP_SELECTOR) : null;
       if (!target) return;
       scheduleShow(target, 80);
     });
@@ -2756,6 +2897,7 @@ function applyDisplayCurrency(currency) {
     renderTableRows(state.lastResponse.items || []);
   }
   if (state.currentDetail && dom.detailDialog.open) {
+    renderDetailPriceHistory(state.currentDetail);
     renderDetailMatrix();
   }
   if (state.currentLuckyItem && dom.luckyDialog.open) {
@@ -2790,6 +2932,44 @@ function applyContentType(nextType, shouldFetch = true) {
     btn.classList.toggle('is-active', active);
     btn.setAttribute('aria-pressed', String(active));
   }
+  syncActiveFiltersUi();
+  updateModeHintUi();
+  if (shouldFetch) {
+    state.page = 1;
+    fetchGames();
+  }
+}
+
+function applyNsfwMode(nextMode, shouldFetch = true) {
+  const valid = ['all', 'sfw', 'nsfw'].includes(nextMode) ? nextMode : 'all';
+  state.filters.nsfwMode = valid;
+  writeStorage(STORAGE_KEYS.nsfwMode, valid);
+  for (const btn of dom.nsfwModeButtons) {
+    const active = btn.dataset.nsfwMode === valid;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+  syncActiveFiltersUi();
+  updateModeHintUi();
+  if (shouldFetch) {
+    state.page = 1;
+    fetchGames();
+  }
+}
+
+function applyPriceTrend(nextTrend, shouldFetch = true) {
+  const valid = ['all', 'any_drop', 'new_low', 'dropped', 'at_low'].includes(nextTrend)
+    ? nextTrend
+    : 'all';
+  state.filters.priceTrend = valid;
+  for (const btn of dom.priceTrendButtons) {
+    const active = btn.dataset.priceTrend === valid;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+  dom.historyNewLowChip?.classList.toggle('is-active', valid === 'new_low');
+  dom.historyDroppedChip?.classList.toggle('is-active', valid === 'any_drop');
+  dom.historyAtLowChip?.classList.toggle('is-active', valid === 'at_low');
   syncActiveFiltersUi();
   updateModeHintUi();
   if (shouldFetch) {
@@ -2998,6 +3178,17 @@ function syncActiveFiltersUi() {
     addChip('僅本體', () => applyContentType('all', false));
   } else if (state.filters.contentType === 'dlc') {
     addChip('僅 DLC', () => applyContentType('all', false));
+  }
+
+  if (state.filters.nsfwMode === 'sfw') {
+    addChip('僅 SFW（全年齡）', () => applyNsfwMode('all', false));
+  } else if (state.filters.nsfwMode === 'nsfw') {
+    addChip('僅 NSFW（18+）', () => applyNsfwMode('all', false));
+  }
+
+  if (state.filters.priceTrend !== 'all') {
+    const trendLabel = PRICE_TREND_LABELS[state.filters.priceTrend] || state.filters.priceTrend;
+    addChip(`價格動態：${trendLabel}`, () => applyPriceTrend('all', false));
   }
 
   if (state.filters.highRated) {
@@ -3450,6 +3641,11 @@ function updateModeHintUi() {
   const extraParts = [];
   if (state.filters.contentType === 'game') extraParts.push('僅本體');
   if (state.filters.contentType === 'dlc') extraParts.push('僅 DLC');
+  if (state.filters.nsfwMode === 'sfw') extraParts.push('SFW');
+  if (state.filters.nsfwMode === 'nsfw') extraParts.push('NSFW');
+  if (state.filters.priceTrend !== 'all') {
+    extraParts.push(PRICE_TREND_LABELS[state.filters.priceTrend] || state.filters.priceTrend);
+  }
   if (state.filters.highRated) extraParts.push('高評價');
   if (state.filters.tags.size > 0) extraParts.push(`${state.filters.tags.size} 類型`);
   const extraSuffix = extraParts.length > 0 ? ` · ${extraParts.join(' / ')}` : '';
@@ -3514,6 +3710,14 @@ function buildFilterQueryParams({ includePagination = true, includeSort = true }
 
   if (state.filters.contentType !== 'all') {
     params.set('content_type', state.filters.contentType);
+  }
+
+  if (state.filters.nsfwMode !== 'all') {
+    params.set('nsfw_mode', state.filters.nsfwMode);
+  }
+
+  if (state.filters.priceTrend !== 'all') {
+    params.set('price_trend', state.filters.priceTrend);
   }
 
   // 1. 佔美區比例雙頭區間
@@ -3623,6 +3827,8 @@ const DATA_ENGINE = {
   allPricesPromise: null,
   detailsExtraByGame: null,
   detailsExtraPromise: null,
+  priceHistoryPayload: null,
+  priceHistoryPromise: null,
 };
 
 function isLocalHostEnvironment() {
@@ -3725,7 +3931,16 @@ function computeValueScore(game, ratio) {
   return (weight * game.steam_positive_pct) / denom;
 }
 
-function initStaticEngineFromPayloads(catalogPayload, pricesMajorPayload, { manifest = null, pricesAllPayload = null, detailsExtraPayload = null } = {}) {
+function initStaticEngineFromPayloads(
+  catalogPayload,
+  pricesMajorPayload,
+  {
+    manifest = null,
+    pricesAllPayload = null,
+    detailsExtraPayload = null,
+    priceHistoryPayload = null,
+  } = {}
+) {
   DATA_ENGINE.mode = 'static';
   if (manifest) {
     DATA_ENGINE.manifest = manifest;
@@ -3760,7 +3975,7 @@ function initStaticEngineFromPayloads(catalogPayload, pricesMajorPayload, { mani
   const expandedGames = new Array(rawGames.length);
   const gamesById = new Map();
 
-  // 嚴格對齊 build_static_site.py CATALOG_FIELDS (index 0..32)
+  // 嚴格對齊 build_static_site.py CATALOG_FIELDS (共 40 欄，index 0..39)
   for (let i = 0; i < rawGames.length; i += 1) {
     const row = rawGames[i];
     const id = String(row[0] ?? '');
@@ -3801,6 +4016,22 @@ function initStaticEngineFromPayloads(catalogPayload, pricesMajorPayload, { mani
     const bestMajorUsd = row[30] === null || row[30] === undefined ? null : Number(row[30]);
     const bestMajorRatio = row[31] === null || row[31] === undefined ? null : Number(row[31]);
     const bestMajorSaveUsd = row[32] === null || row[32] === undefined ? null : Number(row[32]);
+
+    // 歷史價格摘要與 NSFW 分級（index 33..39）
+    const histLowUsd = row[33] === null || row[33] === undefined ? null : Number(row[33]);
+    const histLowCurIdx = row[34];
+    const histLowCur =
+      histLowCurIdx !== null &&
+      histLowCurIdx !== undefined &&
+      histLowCurIdx >= 0 &&
+      histLowCurIdx < allCurList.length
+        ? allCurList[histLowCurIdx]
+        : '';
+    const histLowDate = String(row[35] ?? '');
+    const priceDropUsd = Number(row[36] || 0);
+    const priceDropPct = Number(row[37] || 0);
+    const histStatus = String(row[38] || 'baseline');
+    const isNsfw = Boolean(row[39]);
 
     const tagSet = new Set(tagIds);
     const allTagObjs = [];
@@ -3857,6 +4088,13 @@ function initStaticEngineFromPayloads(catalogPayload, pricesMajorPayload, { mani
       best_major_usd: bestMajorUsd,
       best_major_ratio: bestMajorRatio,
       best_major_save_usd: bestMajorSaveUsd,
+      hist_low_usd: histLowUsd,
+      hist_low_cur: histLowCur,
+      hist_low_date: histLowDate,
+      price_drop_usd: priceDropUsd,
+      price_drop_pct: priceDropPct,
+      hist_status: histStatus,
+      is_nsfw: isNsfw,
       steamdb_packages_url: links.steamdb_packages_url,
       steam_store_url: links.steam_store_url,
       _drmLower: drm.toLowerCase(),
@@ -3898,6 +4136,14 @@ function initStaticEngineFromPayloads(catalogPayload, pricesMajorPayload, { mani
     DATA_ENGINE.detailsExtraByGame = null;
     DATA_ENGINE.detailsExtraPromise = null;
   }
+
+  if (priceHistoryPayload) {
+    DATA_ENGINE.priceHistoryPayload = priceHistoryPayload;
+    DATA_ENGINE.priceHistoryPromise = null;
+  } else {
+    DATA_ENGINE.priceHistoryPayload = null;
+    DATA_ENGINE.priceHistoryPromise = null;
+  }
 }
 
 async function ensureStaticAllPrices() {
@@ -3937,6 +4183,99 @@ async function ensureStaticDetailsExtra() {
       });
   }
   await DATA_ENGINE.detailsExtraPromise;
+}
+
+async function ensureStaticPriceHistory() {
+  if (DATA_ENGINE.priceHistoryPayload) {
+    return;
+  }
+  if (!DATA_ENGINE.priceHistoryPromise) {
+    const fileRel = DATA_ENGINE.manifest?.files?.price_history || 'data/price_history.json.gz';
+    DATA_ENGINE.priceHistoryPromise = fetchGzipJson(fileRel)
+      .then((payload) => {
+        DATA_ENGINE.priceHistoryPayload =
+          payload && typeof payload === 'object' ? payload : { days: [], games: {} };
+      })
+      .catch(() => {
+        DATA_ENGINE.priceHistoryPromise = null;
+        return null;
+      });
+  }
+  await DATA_ENGINE.priceHistoryPromise;
+}
+
+function expandCompactHistoryEntry(rawEntry, daysList, fallbackGame = null) {
+  const days = Array.isArray(daysList)
+    ? daysList.map((d) => String(d || '').trim()).filter(Boolean)
+    : [];
+  const latestDay = days.length > 0 ? days[days.length - 1] : '';
+
+  if (!Array.isArray(rawEntry) || rawEntry.length < 6) {
+    const fbLow = toFiniteNumber(fallbackGame?.hist_low_usd);
+    const fbCur = String(fallbackGame?.hist_low_cur || fallbackGame?.best_major_currency || '').toUpperCase();
+    const fbDate = String(fallbackGame?.hist_low_date || latestDay || '');
+    const fbPoints =
+      fbLow !== null && fbDate
+        ? [
+            {
+              date: fbDate,
+              day_idx: Math.max(0, days.indexOf(fbDate)),
+              best_usd: fbLow,
+              best_cur: fbCur || 'USD',
+              usd_final: toFiniteNumber(fallbackGame?.usd_final),
+            },
+          ]
+        : [];
+    return {
+      tracked_days: days.length || (fbPoints.length > 0 ? 1 : 0),
+      latest_day: latestDay || fbDate,
+      days,
+      lo_usd: fbLow,
+      lo_cur: fbCur,
+      lo_date: fbDate,
+      us_lo: toFiniteNumber(fallbackGame?.usd_final),
+      prev_usd: null,
+      points: fbPoints,
+    };
+  }
+
+  const loUsd = toFiniteNumber(rawEntry[0]);
+  const loCur = String(rawEntry[1] || '').trim().toUpperCase();
+  const loDate = String(rawEntry[2] || '').trim();
+  const usLo = toFiniteNumber(rawEntry[3]);
+  const prevUsd = toFiniteNumber(rawEntry[4]);
+  const rawPts = Array.isArray(rawEntry[5]) ? rawEntry[5] : [];
+  const points = [];
+
+  for (let i = 0; i < rawPts.length; i += 1) {
+    const pt = rawPts[i];
+    if (!Array.isArray(pt) || pt.length < 3) continue;
+    const dIdx = Math.trunc(Number(pt[0]));
+    if (!Number.isInteger(dIdx) || dIdx < 0 || dIdx >= days.length) continue;
+    const bestUsd = toFiniteNumber(pt[1]);
+    if (bestUsd === null) continue;
+    const bestCur = String(pt[2] || 'USD').trim().toUpperCase() || 'USD';
+    const usdFinal = pt.length > 3 ? toFiniteNumber(pt[3]) : null;
+    points.push({
+      date: days[dIdx],
+      day_idx: dIdx,
+      best_usd: bestUsd,
+      best_cur: bestCur,
+      usd_final: usdFinal,
+    });
+  }
+
+  return {
+    tracked_days: days.length,
+    latest_day: latestDay,
+    days,
+    lo_usd: loUsd,
+    lo_cur: loCur,
+    lo_date: loDate,
+    us_lo: usLo,
+    prev_usd: prevUsd,
+    points,
+  };
 }
 
 function normalizeStaticQueryOptions(raw = {}) {
@@ -4027,6 +4366,14 @@ function normalizeStaticQueryOptions(raw = {}) {
   const ctRaw = String(raw.content_type || 'all').trim().toLowerCase();
   const contentType = ctRaw === 'game' || ctRaw === 'dlc' ? ctRaw : 'all';
 
+  const nsfwRaw = String(raw.nsfw_mode || 'all').trim().toLowerCase();
+  const nsfwMode = nsfwRaw === 'sfw' || nsfwRaw === 'nsfw' ? nsfwRaw : 'all';
+
+  const trendRaw = String(raw.price_trend || 'all').trim().toLowerCase();
+  const priceTrend = ['any_drop', 'new_low', 'dropped', 'at_low'].includes(trendRaw)
+    ? trendRaw
+    : 'all';
+
   const sortRaw = String(raw.sort || 'ratio').trim().toLowerCase();
   const sort = Object.prototype.hasOwnProperty.call(SORT_LABELS, sortRaw) ? sortRaw : 'ratio';
   const order = String(raw.order || 'asc').trim().toLowerCase() === 'desc' ? 'desc' : 'asc';
@@ -4049,6 +4396,8 @@ function normalizeStaticQueryOptions(raw = {}) {
     maxRev,
     highRated,
     contentType,
+    nsfwMode,
+    priceTrend,
     onSale: Boolean(raw.on_sale),
     steamOnly: Boolean(raw.steam_only),
     twOnly: Boolean(raw.tw_only),
@@ -4203,6 +4552,13 @@ function buildStaticListItem(game, targetPrice, { includeShortDesc = false } = {
     steamdb_packages_url: game.steamdb_packages_url,
     steam_store_url: game.steam_store_url,
     data_source: game.data_source,
+    hist_low_usd: game.hist_low_usd,
+    hist_low_cur: game.hist_low_cur,
+    hist_low_date: game.hist_low_date,
+    price_drop_usd: game.price_drop_usd,
+    price_drop_pct: game.price_drop_pct,
+    hist_status: game.hist_status,
+    is_nsfw: game.is_nsfw,
   };
   if (includeShortDesc) {
     const extra = DATA_ENGINE.detailsExtraByGame ? DATA_ENGINE.detailsExtraByGame[game.id] : null;
@@ -4308,6 +4664,16 @@ function sortStaticMatches(matches, sortKey, order) {
         diff = cmpNumNullsLast(pa.ratio, pb.ratio, 1);
         if (diff !== 0) return diff;
         return cmpStrAscii(ga.id, gb.id, 1);
+      case 'price_drop_pct': {
+        diff = ((ga.price_drop_pct || 0) - (gb.price_drop_pct || 0)) * dir;
+        if (diff !== 0) return diff;
+        const rank = (s) => (s === 'new_low' ? 0 : s === 'dropped' ? 1 : s === 'at_low' ? 2 : 3);
+        diff = rank(ga.hist_status) - rank(gb.hist_status);
+        if (diff !== 0) return diff;
+        diff = cmpNumNullsLast(pa.ratio, pb.ratio, 1);
+        if (diff !== 0) return diff;
+        return cmpStrAscii(ga.id, gb.id, 1);
+      }
       default:
         return cmpStrAscii(ga.id, gb.id, 1);
     }
@@ -4338,6 +4704,16 @@ async function collectStaticMatches(rawParams) {
     // 1. 遊戲層級快速布林／枚舉過濾
     if (opts.contentType === 'game' && g.is_dlc) continue;
     if (opts.contentType === 'dlc' && !g.is_dlc) continue;
+    if (opts.nsfwMode === 'sfw' && g.is_nsfw) continue;
+    if (opts.nsfwMode === 'nsfw' && !g.is_nsfw) continue;
+    if (opts.priceTrend === 'any_drop' && g.hist_status !== 'new_low' && g.hist_status !== 'dropped') {
+      continue;
+    }
+    if (opts.priceTrend === 'new_low' && g.hist_status !== 'new_low') continue;
+    if (opts.priceTrend === 'dropped' && g.hist_status !== 'dropped') continue;
+    if (opts.priceTrend === 'at_low' && g.hist_status !== 'new_low' && g.hist_status !== 'at_low') {
+      continue;
+    }
     if (opts.onSale && !g.on_sale) continue;
     if (opts.steamOnly && !g._drmLower.includes('steam')) continue;
     if (opts.twOnly && !g.tw_available) continue;
@@ -4438,7 +4814,16 @@ async function staticGetGameDetail(gameId) {
     throw new Error(`找不到遊戲：${gid}`);
   }
 
-  await Promise.all([ensureStaticAllPrices(), ensureStaticDetailsExtra()]);
+  await Promise.all([
+    ensureStaticAllPrices(),
+    ensureStaticDetailsExtra(),
+    ensureStaticPriceHistory(),
+  ]);
+
+  const histPayload = DATA_ENGINE.priceHistoryPayload || {};
+  const histDays = Array.isArray(histPayload.days) ? histPayload.days : [];
+  const rawHistEntry = histPayload.games ? histPayload.games[gid] : null;
+  const priceHistory = expandCompactHistoryEntry(rawHistEntry, histDays, game);
 
   const extra = DATA_ENGINE.detailsExtraByGame ? DATA_ENGINE.detailsExtraByGame[gid] : null;
   const shortDescZh = extra ? String(extra[0] || '') : '';
@@ -4535,6 +4920,15 @@ async function staticGetGameDetail(gameId) {
     steamdb_packages_url: game.steamdb_packages_url,
     steam_store_url: game.steam_store_url,
     data_source: game.data_source,
+    hist_low_usd: game.hist_low_usd,
+    hist_low_cur: game.hist_low_cur,
+    hist_low_date: game.hist_low_date,
+    prev_best_usd: priceHistory.prev_usd,
+    price_drop_usd: game.price_drop_usd,
+    price_drop_pct: game.price_drop_pct,
+    hist_status: game.hist_status,
+    is_nsfw: game.is_nsfw,
+    price_history: priceHistory,
     prices,
   };
 }
@@ -4579,6 +4973,11 @@ function formatStaticCsvCell(key, value) {
   if (value === null || value === undefined) return '';
   if (key === 'on_sale' || key === 'tw_available') return value ? '是' : '否';
   if (key === 'is_dlc') return value ? 'DLC' : '本體';
+  if (key === 'is_nsfw') return value ? 'NSFW' : 'SFW';
+  if (key === 'hist_status') {
+    const code = String(value || '').trim().toLowerCase();
+    return HIST_STATUS_CSV_LABELS[code] || code;
+  }
   if (key === 'tags') {
     if (Array.isArray(value)) {
       return value
@@ -4622,6 +5021,8 @@ function buildCurrentStaticQueryOptions({ includePagination = true, includeSort 
         : null,
     q: state.filters.q.trim(),
     content_type: state.filters.contentType,
+    nsfw_mode: state.filters.nsfwMode,
+    price_trend: state.filters.priceTrend,
     min_ratio: state.filters.minRatioPct > 0 ? Number((state.filters.minRatioPct / 100).toFixed(2)) : null,
     max_ratio:
       state.filters.maxRatioPct < RATIO_SLIDER_MAX
@@ -4744,10 +5145,99 @@ function renderMetaSummary() {
   const catalogOnlyGames = toFiniteNumber(m.catalog_only_games);
   const baseGamesCount = toFiniteNumber(m.base_games_count);
   const dlcGamesCount = toFiniteNumber(m.dlc_games_count);
+  const sfwGamesCount = toFiniteNumber(m.sfw_games_count);
+  const nsfwGamesCount = toFiniteNumber(m.nsfw_games_count);
+  const historyTrackedDays = toFiniteNumber(m.history_tracked_days) || 0;
+  const historySince = String(m.history_since || '').trim();
+  const historyLatest = String(m.history_latest || '').trim();
+  const newLowGames = toFiniteNumber(m.new_low_games) || 0;
+  const droppedGames = toFiniteNumber(m.dropped_games) || 0;
+  const atLowGames = toFiniteNumber(m.at_low_games) || 0;
+  const anyDropGames = newLowGames + droppedGames;
   const catalogRegions = Array.isArray(m.catalog_regions)
     ? m.catalog_regions.filter(Boolean).map(String)
     : [];
   const twdRate = toFiniteNumber(m.twd_rate);
+
+  // 更新 SFW / NSFW 三態切換氣泡提示款數
+  for (const btn of dom.nsfwModeButtons) {
+    const modeVal = btn.dataset.nsfwMode;
+    if (modeVal === 'all') {
+      const tip =
+        sfwGamesCount !== null && nsfwGamesCount !== null
+          ? `顯示全部商品（全年齡 SFW ${formatInt(sfwGamesCount)} 款 ＋ 成人向 NSFW ${formatInt(nsfwGamesCount)} 款）`
+          : '顯示全部商品（包含全年齡 SFW 與成人向 NSFW 內容）';
+      btn.setAttribute('data-tip', tip);
+    } else if (modeVal === 'sfw') {
+      const tip =
+        sfwGamesCount !== null
+          ? `僅顯示全年齡一般遊戲（SFW，共 ${formatInt(sfwGamesCount)} 款），隱藏成人向內容`
+          : '僅顯示全年齡一般遊戲（SFW），隱藏成人向內容';
+      btn.setAttribute('data-tip', tip);
+    } else if (modeVal === 'nsfw') {
+      const tip =
+        nsfwGamesCount !== null
+          ? `僅顯示成人向內容（NSFW / 18+，共 ${formatInt(nsfwGamesCount)} 款）`
+          : '僅顯示成人向內容（NSFW / 18+）';
+      btn.setAttribute('data-tip', tip);
+    }
+  }
+
+  // 更新價格動態分段鈕氣泡提示計數
+  for (const btn of dom.priceTrendButtons) {
+    const tVal = btn.dataset.priceTrend;
+    if (tVal === 'any_drop') {
+      btn.setAttribute(
+        'data-tip',
+        `僅顯示較前次追蹤日降價的商品（今日共 ${formatInt(anyDropGames)} 款，含破新史低與一般降價）`
+      );
+    } else if (tVal === 'new_low') {
+      btn.setAttribute(
+        'data-tip',
+        `僅顯示跌破歷史最低價的新史低商品（今日共 ${formatInt(newLowGames)} 款）`
+      );
+    } else if (tVal === 'at_low') {
+      btn.setAttribute(
+        'data-tip',
+        `僅顯示處於歷史最低價的商品（今日共 ${formatInt(newLowGames + atLowGames)} 款，含平史低與破新史低）`
+      );
+    }
+  }
+
+  // 更新歷史追蹤狀態摘要條
+  if (dom.historyTrackedSummary) {
+    if (historyTrackedDays <= 0) {
+      dom.historyTrackedSummary.textContent = '尚無歷史價格追蹤資料';
+    } else if (historyTrackedDays === 1) {
+      const dateStr = historyLatest || historySince;
+      dom.historyTrackedSummary.textContent = dateStr
+        ? `歷史價格追蹤 1 天（${dateStr}）· 每日自動記錄跨區最低價與史低變動`
+        : '歷史價格追蹤 1 天 · 每日自動記錄跨區最低價與史低變動';
+    } else {
+      const rangeStr =
+        historySince && historyLatest && historySince !== historyLatest
+          ? `${historySince} ~ ${historyLatest}`
+          : historyLatest || historySince;
+      dom.historyTrackedSummary.textContent = rangeStr
+        ? `歷史價格已連續追蹤 ${formatInt(historyTrackedDays)} 天（${rangeStr}）`
+        : `歷史價格已連續追蹤 ${formatInt(historyTrackedDays)} 天`;
+    }
+  }
+  if (dom.historyBaselinePill) {
+    dom.historyBaselinePill.hidden = !(historyTrackedDays === 1 && anyDropGames === 0 && atLowGames === 0);
+  }
+  if (dom.historyNewLowChip && dom.historyNewLowCount) {
+    dom.historyNewLowCount.textContent = formatInt(newLowGames);
+    dom.historyNewLowChip.hidden = newLowGames <= 0;
+  }
+  if (dom.historyDroppedChip && dom.historyDroppedCount) {
+    dom.historyDroppedCount.textContent = formatInt(anyDropGames);
+    dom.historyDroppedChip.hidden = anyDropGames <= 0;
+  }
+  if (dom.historyAtLowChip && dom.historyAtLowCount) {
+    dom.historyAtLowCount.textContent = formatInt(newLowGames + atLowGames);
+    dom.historyAtLowChip.hidden = atLowGames <= 0;
+  }
 
   dom.statTotalGames.textContent = formatInt(totalGames);
   const totalSubParts = [];
@@ -5051,6 +5541,10 @@ function renderTableRows(items) {
 
     // 1. 遊戲資訊欄
     const badges = [];
+    const histBadge = buildHistStatusBadgeNode(item);
+    if (histBadge) {
+      badges.push(histBadge);
+    }
     if (isDlcItem(item)) {
       badges.push(buildDlcBadgeNode(item));
     }
@@ -5133,6 +5627,13 @@ function renderTableRows(items) {
           )
         : null;
 
+    const titleLine = el(
+      'div',
+      { className: 'game-title-line' },
+      titleBtn,
+      isNsfwItem(item) ? buildNsfwBadgeNode() : null
+    );
+
     const gameCell = el(
       'td',
       { className: 'col-game' },
@@ -5143,7 +5644,7 @@ function renderTableRows(items) {
         el(
           'div',
           { className: 'game-meta' },
-          titleBtn,
+          titleLine,
           showZh ? el('span', { className: 'game-title-orig', text: item.title }) : null,
           el('div', { className: 'game-subline' }, ...sublineItems, ...badges),
           tagRow
@@ -5589,6 +6090,7 @@ async function openGameDetail(gameId) {
   dom.detailCopyFeedback.textContent = '';
 
   dom.detailTitle.textContent = '載入遊戲詳情…';
+  dom.detailNsfwSlot?.replaceChildren();
   dom.detailSubtitle.textContent = `ID #${gameId}`;
   dom.detailBadges.replaceChildren();
   dom.detailThumbWrap.replaceChildren();
@@ -5596,8 +6098,9 @@ async function openGameDetail(gameId) {
   dom.detailSteamStoreLink.hidden = true;
   dom.detailSteamBox.hidden = true;
   dom.detailLoading.textContent =
-    DATA_ENGINE.mode === 'static' && (!DATA_ENGINE.allPricesByGame || !DATA_ENGINE.detailsExtraByGame)
-      ? '首次開啟詳情，正在載入全 109 幣別價格與簡介資料…'
+    DATA_ENGINE.mode === 'static' &&
+    (!DATA_ENGINE.allPricesByGame || !DATA_ENGINE.detailsExtraByGame || !DATA_ENGINE.priceHistoryPayload)
+      ? '首次開啟詳情，正在載入全 109 幣別價格、簡介與歷史走勢…'
       : '正在讀取跨區完整報價…';
   dom.detailLoading.hidden = false;
   dom.detailContent.hidden = true;
@@ -5641,6 +6144,13 @@ function renderGameDetail(detail) {
 
   const showZh = hasDistinctZhTitle(detail);
   dom.detailTitle.textContent = formatDisplayTitle(detail);
+  if (dom.detailNsfwSlot) {
+    if (isNsfwItem(detail)) {
+      dom.detailNsfwSlot.replaceChildren(buildNsfwBadgeNode());
+    } else {
+      dom.detailNsfwSlot.replaceChildren();
+    }
+  }
 
   const subtitleParts = [];
   if (showZh && detail.title) subtitleParts.push(detail.title);
@@ -5668,6 +6178,10 @@ function renderGameDetail(detail) {
 
   // 頭部徽章
   const badgeNodes = [];
+  const detailHistBadge = buildHistStatusBadgeNode(detail);
+  if (detailHistBadge) {
+    badgeNodes.push(detailHistBadge);
+  }
   if (isDlcItem(detail)) {
     badgeNodes.push(buildDlcBadgeNode(detail));
   }
@@ -5887,7 +6401,760 @@ function renderGameDetail(detail) {
         : [el('span', { className: 'region-code-empty', text: '無明確庫存國代碼' })])
   );
 
+  renderDetailPriceHistory(detail);
   renderDetailMatrix();
+}
+
+/* ==========================================================================
+   歷史價格時間軸展開與純 SVG 響應式互動雙線階梯走勢圖（零外部依賴）
+   ========================================================================== */
+
+function parseIsoUtcDayMs(dateStr) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || '').trim());
+  if (!m) return null;
+  return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+}
+
+function formatUtcDayMs(ms) {
+  const d = new Date(ms);
+  const y = d.getUTCFullYear();
+  const mo = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const da = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${mo}-${da}`;
+}
+
+function formatShortAxisDate(dateStr) {
+  const clean = String(dateStr || '').trim();
+  const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(clean);
+  return m ? `${m[1]}/${m[2]}` : clean;
+}
+
+function expandHistoryTimeline(priceHistory) {
+  const ph = priceHistory && typeof priceHistory === 'object' ? priceHistory : {};
+  const rawPts = Array.isArray(ph.points) ? ph.points : [];
+  const byDate = new Map();
+
+  for (let i = 0; i < rawPts.length; i += 1) {
+    const pt = rawPts[i];
+    if (!pt || typeof pt !== 'object') continue;
+    const date = String(pt.date || '').trim();
+    const bestUsd = toFiniteNumber(pt.best_usd);
+    if (!date || bestUsd === null || bestUsd < 0) continue;
+    const bestCur = String(pt.best_cur || 'USD').trim().toUpperCase() || 'USD';
+    const usdFinal = toFiniteNumber(pt.usd_final);
+    byDate.set(date, {
+      date,
+      best_usd: bestUsd,
+      best_cur: bestCur,
+      usd_final: usdFinal !== null && usdFinal >= 0 ? usdFinal : null,
+      isEvent: true,
+    });
+  }
+
+  const events = Array.from(byDate.values()).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const latestDay = String(ph.latest_day || '').trim() || (events.length > 0 ? events[events.length - 1].date : '');
+  const trackedDays = Math.max(
+    toFiniteNumber(ph.tracked_days) || 0,
+    Array.isArray(ph.days) ? ph.days.length : 0,
+    events.length
+  );
+
+  if (events.length === 0) {
+    return {
+      events: [],
+      samples: [],
+      extended: false,
+      isSingleDay: true,
+      trackedDays,
+      latestDay,
+    };
+  }
+
+  const firstDate = events[0].date;
+  const lastEventDate = events[events.length - 1].date;
+  const targetEndDate = latestDay && latestDay > lastEventDate ? latestDay : lastEventDate;
+
+  let axisDays = null;
+  if (Array.isArray(ph.days) && ph.days.length > 0) {
+    const filteredDays = ph.days
+      .map((d) => String(d || '').trim())
+      .filter((d) => d && d >= firstDate && d <= targetEndDate);
+    if (filteredDays.length > 0) {
+      const mergedSet = new Set(filteredDays);
+      for (const ev of events) mergedSet.add(ev.date);
+      if (targetEndDate) mergedSet.add(targetEndDate);
+      axisDays = Array.from(mergedSet).sort();
+    }
+  }
+
+  if (!axisDays) {
+    const startMs = parseIsoUtcDayMs(firstDate);
+    const endMs = parseIsoUtcDayMs(targetEndDate);
+    const daySpan = startMs !== null && endMs !== null ? Math.round((endMs - startMs) / 86400000) : 0;
+    if (startMs !== null && endMs !== null && daySpan >= 0 && daySpan <= 400) {
+      axisDays = [];
+      for (let d = 0; d <= daySpan; d += 1) {
+        axisDays.push(formatUtcDayMs(startMs + d * 86400000));
+      }
+    } else {
+      axisDays = events.map((e) => e.date);
+      if (targetEndDate && axisDays[axisDays.length - 1] !== targetEndDate) {
+        axisDays.push(targetEndDate);
+      }
+    }
+  }
+
+  const samples = [];
+  let active = events[0];
+  let evCursor = 0;
+
+  for (let i = 0; i < axisDays.length; i += 1) {
+    const dayStr = axisDays[i];
+    let isEvent = false;
+    while (evCursor < events.length && events[evCursor].date <= dayStr) {
+      active = events[evCursor];
+      if (events[evCursor].date === dayStr) isEvent = true;
+      evCursor += 1;
+    }
+    samples.push({
+      date: dayStr,
+      best_usd: active.best_usd,
+      best_cur: active.best_cur,
+      usd_final: active.usd_final,
+      isEvent,
+    });
+  }
+
+  const extended = targetEndDate > lastEventDate;
+  return {
+    events,
+    samples,
+    extended,
+    isSingleDay: samples.length <= 1,
+    trackedDays,
+    latestDay: targetEndDate,
+  };
+}
+
+function buildPriceHistoryChartSpec(priceHistory, { width = 680, height = 220 } = {}) {
+  const ph = priceHistory && typeof priceHistory === 'object' ? priceHistory : {};
+  const timeline = expandHistoryTimeline(ph);
+  const pad = { top: 18, right: 20, bottom: 30, left: 56 };
+  const plotW = Math.max(40, width - pad.left - pad.right);
+  const plotH = Math.max(40, height - pad.top - pad.bottom);
+
+  const loUsdRaw = toFiniteNumber(ph.lo_usd);
+  const usLoRaw = toFiniteNumber(ph.us_lo);
+
+  if (timeline.samples.length === 0) {
+    return {
+      isEmpty: true,
+      isSingleDay: true,
+      extended: false,
+      trackedDays: timeline.trackedDays,
+      latestDay: timeline.latestDay,
+      loUsd: loUsdRaw,
+      loCur: String(ph.lo_cur || '').toUpperCase(),
+      loDate: String(ph.lo_date || ''),
+      usLo: usLoRaw,
+      width,
+      height,
+      pad,
+      yMin: 0,
+      yMax: 10,
+      yTicks: [],
+      xTicks: [],
+      lowLineY: null,
+      samples: [],
+      bestPath: '',
+      areaPath: '',
+      usPath: '',
+      markers: [],
+      eventCount: 0,
+    };
+  }
+
+  const allVals = [];
+  let derivedLow = null;
+  let derivedUsLow = null;
+  for (const s of timeline.samples) {
+    allVals.push(s.best_usd);
+    if (derivedLow === null || s.best_usd < derivedLow) derivedLow = s.best_usd;
+    if (s.usd_final !== null) {
+      allVals.push(s.usd_final);
+      if (derivedUsLow === null || s.usd_final < derivedUsLow) derivedUsLow = s.usd_final;
+    }
+  }
+  const loUsd = loUsdRaw !== null ? loUsdRaw : derivedLow;
+  const usLo = usLoRaw !== null ? usLoRaw : derivedUsLow;
+  if (loUsd !== null) allVals.push(loUsd);
+
+  let rawMin = Math.min(...allVals);
+  let rawMax = Math.max(...allVals);
+  if (rawMax - rawMin < 0.01) {
+    const spread = Math.max(0.5, rawMax * 0.25);
+    rawMin = Math.max(0, rawMin - spread);
+    rawMax += spread;
+  } else {
+    const margin = (rawMax - rawMin) * 0.14;
+    rawMin = Math.max(0, rawMin - margin);
+    rawMax += margin;
+  }
+  const ySpan = Math.max(0.01, rawMax - rawMin);
+
+  const mapY = (val) => roundDigits(pad.top + ((rawMax - val) / ySpan) * plotH, 2);
+  const count = timeline.samples.length;
+  const mapX = (idx) => {
+    if (count <= 1) return roundDigits(pad.left + plotW / 2, 2);
+    return roundDigits(pad.left + (idx / (count - 1)) * plotW, 2);
+  };
+
+  const samples = timeline.samples.map((s, idx) => ({
+    ...s,
+    idx,
+    x: mapX(idx),
+    yBest: mapY(s.best_usd),
+    yUs: s.usd_final !== null ? mapY(s.usd_final) : null,
+  }));
+
+  // 水平網格刻度（4 條）
+  const tickCount = 4;
+  const yTicks = [];
+  for (let i = 0; i < tickCount; i += 1) {
+    const frac = i / (tickCount - 1);
+    const val = rawMax - frac * ySpan;
+    yTicks.push({
+      value: roundDigits(val, 2),
+      y: roundDigits(pad.top + frac * plotH, 2),
+      label: formatUsd(val),
+    });
+  }
+
+  // X 軸日期標籤（最多 5 個不擁擠）
+  const xTicks = [];
+  if (count === 1) {
+    xTicks.push({ date: samples[0].date, label: samples[0].date, x: samples[0].x });
+  } else {
+    const maxLabels = Math.min(5, count);
+    const pickedIdx = new Set([0, count - 1]);
+    for (let k = 1; k < maxLabels - 1; k += 1) {
+      pickedIdx.add(Math.round((k / (maxLabels - 1)) * (count - 1)));
+    }
+    for (const idx of Array.from(pickedIdx).sort((a, b) => a - b)) {
+      xTicks.push({
+        date: samples[idx].date,
+        label: formatShortAxisDate(samples[idx].date),
+        x: samples[idx].x,
+      });
+    }
+  }
+
+  // 階梯主折線 + 柔光面積填充 + 美區虛線階梯
+  let bestPath = '';
+  let areaPath = '';
+  let usPath = '';
+  const plotBottom = roundDigits(pad.top + plotH, 2);
+
+  if (samples.length >= 2) {
+    const bestCmds = [`M ${samples[0].x} ${samples[0].yBest}`];
+    for (let i = 1; i < samples.length; i += 1) {
+      const prev = samples[i - 1];
+      const cur = samples[i];
+      bestCmds.push(`H ${cur.x}`);
+      if (Math.abs(cur.yBest - prev.yBest) > 0.01) {
+        bestCmds.push(`V ${cur.yBest}`);
+      }
+    }
+    bestPath = bestCmds.join(' ');
+    areaPath = `${bestPath} L ${samples[samples.length - 1].x} ${plotBottom} L ${samples[0].x} ${plotBottom} Z`;
+
+    const usCmds = [];
+    let prevUs = null;
+    for (let i = 0; i < samples.length; i += 1) {
+      const cur = samples[i];
+      if (cur.yUs === null) {
+        prevUs = null;
+        continue;
+      }
+      if (prevUs === null) {
+        usCmds.push(`M ${cur.x} ${cur.yUs}`);
+      } else {
+        usCmds.push(`H ${cur.x}`);
+        if (Math.abs(cur.yUs - prevUs.yUs) > 0.01) {
+          usCmds.push(`V ${cur.yUs}`);
+        }
+      }
+      prevUs = cur;
+    }
+    usPath = usCmds.join(' ');
+  }
+
+  const markers = samples.filter(
+    (s, idx) =>
+      s.isEvent ||
+      idx === 0 ||
+      idx === samples.length - 1 ||
+      (loUsd !== null && Math.abs(s.best_usd - loUsd) <= 0.005)
+  );
+
+  return {
+    isEmpty: false,
+    isSingleDay: timeline.isSingleDay,
+    extended: timeline.extended,
+    trackedDays: timeline.trackedDays,
+    latestDay: timeline.latestDay,
+    loUsd,
+    loCur: String(ph.lo_cur || '').toUpperCase(),
+    loDate: String(ph.lo_date || ''),
+    usLo,
+    width,
+    height,
+    pad,
+    yMin: rawMin,
+    yMax: rawMax,
+    yTicks,
+    xTicks,
+    lowLineY: loUsd !== null ? mapY(loUsd) : null,
+    samples,
+    bestPath,
+    areaPath,
+    usPath,
+    markers,
+    eventCount: timeline.events.length,
+  };
+}
+
+function renderDetailPriceHistory(detail) {
+  if (!dom.detailHistorySection || !dom.detailHistoryChart) return;
+  const ph = detail?.price_history || {
+    tracked_days: toFiniteNumber(state.meta?.history_tracked_days) || 0,
+    latest_day: String(state.meta?.history_latest || ''),
+    lo_usd: detail?.hist_low_usd ?? null,
+    lo_cur: detail?.hist_low_cur || '',
+    lo_date: detail?.hist_low_date || '',
+    us_lo: detail?.usd_final ?? null,
+    prev_usd: detail?.prev_best_usd ?? null,
+    points: [],
+  };
+
+  const spec = buildPriceHistoryChartSpec(ph);
+  const twdRate = toFiniteNumber(state.meta?.twd_rate);
+  const useTwd = state.displayCurrency === 'TWD' && twdRate && twdRate > 0;
+
+  // 狀態徽章
+  const statusBadge = buildHistStatusBadgeNode(detail);
+  if (dom.detailHistoryStatusSlot) {
+    if (statusBadge) {
+      dom.detailHistoryStatusSlot.replaceChildren(statusBadge);
+    } else {
+      dom.detailHistoryStatusSlot.replaceChildren();
+    }
+  }
+
+  // 1. 歷史摘要三格
+  if (spec.loUsd !== null) {
+    const lowNodes = [el('span', { text: formatUsd(spec.loUsd) })];
+    if (spec.loCur) {
+      lowNodes.push(el('span', { className: 'badge badge-currency', text: spec.loCur }));
+    }
+    dom.detailHistLowVal.replaceChildren(...lowNodes);
+    const lowSubParts = [];
+    if (useTwd) lowSubParts.push(`約 ${formatTwdConverted(spec.loUsd, twdRate)}`);
+    if (spec.loDate) lowSubParts.push(`紀錄日 ${spec.loDate}`);
+    dom.detailHistLowSub.textContent = lowSubParts.join(' · ') || '追蹤期間主力最低折合價';
+  } else {
+    dom.detailHistLowVal.textContent = '—';
+    dom.detailHistLowSub.textContent = '尚無史低紀錄';
+  }
+
+  if (spec.usLo !== null) {
+    dom.detailHistUsLowVal.textContent = formatUsd(spec.usLo);
+    dom.detailHistUsLowSub.textContent = useTwd
+      ? `約 ${formatTwdConverted(spec.usLo, twdRate)} · 美區追蹤史低`
+      : '以追蹤期間美區實價計';
+  } else {
+    dom.detailHistUsLowVal.textContent = '—';
+    dom.detailHistUsLowSub.textContent = '尚無美區史低資料';
+  }
+
+  dom.detailHistDaysVal.textContent = spec.trackedDays > 0 ? `${formatInt(spec.trackedDays)} 天` : '—';
+  if (spec.samples.length > 1) {
+    dom.detailHistDaysSub.textContent = `${spec.samples[0].date} ~ ${spec.samples[spec.samples.length - 1].date}`;
+  } else if (spec.latestDay) {
+    dom.detailHistDaysSub.textContent = `基準日：${spec.latestDay}`;
+  } else {
+    dom.detailHistDaysSub.textContent = '等待首次歷史快照';
+  }
+
+  // 清空浮動讀數
+  if (dom.detailHistoryReadout) {
+    dom.detailHistoryReadout.hidden = true;
+    dom.detailHistoryReadout.replaceChildren();
+  }
+
+  if (spec.isEmpty) {
+    dom.detailHistoryChart.replaceChildren(
+      el('div', {
+        className: 'dialog-loading',
+        text: '此商品尚無歷史價格點位紀錄。',
+      })
+    );
+    if (dom.detailHistoryNote) {
+      dom.detailHistoryNote.hidden = true;
+    }
+    return;
+  }
+
+  // 2. 建立純 SVG 雙線階梯走勢圖（零 innerHTML、零 filter）
+  const { width, height, pad } = spec;
+  const plotRight = width - pad.right;
+  const plotBottom = height - pad.bottom;
+
+  const grad = svgEl(
+    'linearGradient',
+    { id: 'ig-hist-area-grad', x1: '0', y1: '0', x2: '0', y2: '1' },
+    svgEl('stop', { offset: '0%', 'stop-color': 'var(--chart-best-fill-top)' }),
+    svgEl('stop', { offset: '100%', 'stop-color': 'var(--chart-best-fill-bot)' })
+  );
+  const svg = svgEl('svg', {
+    class: 'history-chart-svg',
+    viewBox: `0 0 ${width} ${height}`,
+    role: 'img',
+    'aria-label': `${formatDisplayTitle(detail)} 歷史價格走勢圖`,
+  });
+  svg.append(svgEl('defs', {}, grad));
+
+  // Y 軸格線與文字
+  const gridGroup = svgEl('g', { class: 'history-chart-grid' });
+  for (const tick of spec.yTicks) {
+    gridGroup.append(
+      svgEl('line', {
+        class: 'history-chart-grid-line',
+        x1: pad.left,
+        y1: tick.y,
+        x2: plotRight,
+        y2: tick.y,
+      }),
+      svgEl(
+        'text',
+        {
+          class: 'history-chart-axis-text',
+          x: pad.left - 8,
+          y: tick.y + 3.5,
+          'text-anchor': 'end',
+        },
+        document.createTextNode(tick.label)
+      )
+    );
+  }
+  svg.append(gridGroup);
+
+  // X 軸日期文字
+  const xAxisGroup = svgEl('g', { class: 'history-chart-xaxis' });
+  for (let i = 0; i < spec.xTicks.length; i += 1) {
+    const xt = spec.xTicks[i];
+    const anchor =
+      spec.xTicks.length === 1
+        ? 'middle'
+        : i === 0
+          ? 'start'
+          : i === spec.xTicks.length - 1
+            ? 'end'
+            : 'middle';
+    xAxisGroup.append(
+      svgEl(
+        'text',
+        {
+          class: 'history-chart-axis-text',
+          x: xt.x,
+          y: height - 9,
+          'text-anchor': anchor,
+        },
+        document.createTextNode(xt.label)
+      )
+    );
+  }
+  svg.append(xAxisGroup);
+
+  // 琥珀水平虛線（歷史最低參考線 + 膠囊金額標籤）
+  if (spec.lowLineY !== null && spec.loUsd !== null) {
+    const lowLabelText = `史低 ${formatUsd(spec.loUsd)}`;
+    const pillW = Math.max(76, lowLabelText.length * 7.8 + 16);
+    const pillX = Math.max(pad.left + 4, plotRight - pillW - 4);
+    const pillY = Math.max(pad.top + 2, spec.lowLineY - 20);
+
+    svg.append(
+      svgEl('line', {
+        class: 'history-chart-low-line',
+        x1: pad.left,
+        y1: spec.lowLineY,
+        x2: plotRight,
+        y2: spec.lowLineY,
+      }),
+      svgEl('rect', {
+        class: 'history-chart-low-pill-bg',
+        x: pillX,
+        y: pillY,
+        width: pillW,
+        height: 17,
+        rx: 8.5,
+      }),
+      svgEl(
+        'text',
+        {
+          class: 'history-chart-low-pill-text',
+          x: roundDigits(pillX + pillW / 2, 1),
+          y: roundDigits(pillY + 12, 1),
+          'text-anchor': 'middle',
+        },
+        document.createTextNode(lowLabelText)
+      )
+    );
+  }
+
+  // 資料圖層：單日基準 vs 多日雙線階梯走勢
+  if (spec.isSingleDay) {
+    const pt = spec.samples[0];
+    if (pt.yUs !== null && Math.abs(pt.yUs - pt.yBest) > 2) {
+      svg.append(
+        svgEl('line', {
+          x1: pt.x,
+          y1: pt.yUs,
+          x2: pt.x,
+          y2: pt.yBest,
+          stroke: 'var(--chart-us-stroke)',
+          'stroke-width': '1.6',
+          'stroke-dasharray': '3 3',
+          opacity: '0.7',
+        })
+      );
+    }
+    if (pt.yUs !== null) {
+      svg.append(
+        svgEl('circle', {
+          class: 'history-chart-dot-us',
+          cx: pt.x,
+          cy: pt.yUs,
+          r: 5.5,
+        }),
+        svgEl(
+          'text',
+          {
+            class: 'history-chart-axis-text',
+            x: pt.x + 11,
+            y: pt.yUs + 4,
+            'text-anchor': 'start',
+          },
+          document.createTextNode(`美區 ${formatUsd(pt.usd_final)}`)
+        )
+      );
+    }
+    svg.append(
+      svgEl('circle', {
+        cx: pt.x,
+        cy: pt.yBest,
+        r: 11,
+        fill: 'var(--chart-best-fill-top)',
+      }),
+      svgEl('circle', {
+        class: 'history-chart-dot-best',
+        cx: pt.x,
+        cy: pt.yBest,
+        r: 6,
+      }),
+      svgEl(
+        'text',
+        {
+          class: 'history-chart-axis-text',
+          x: pt.x + 12,
+          y: pt.yBest + 4,
+          'text-anchor': 'start',
+        },
+        document.createTextNode(`主力最低 ${formatUsd(pt.best_usd)} (${pt.best_cur})`)
+      )
+    );
+  } else {
+    if (spec.areaPath) {
+      svg.append(svgEl('path', { d: spec.areaPath, fill: 'url(#ig-hist-area-grad)' }));
+    }
+    if (spec.usPath) {
+      svg.append(svgEl('path', { class: 'history-chart-us-line', d: spec.usPath }));
+    }
+    if (spec.bestPath) {
+      svg.append(svgEl('path', { class: 'history-chart-best-line', d: spec.bestPath }));
+    }
+
+    const dotsGroup = svgEl('g', { class: 'history-chart-dots' });
+    for (const mk of spec.markers) {
+      const isAtLow = spec.loUsd !== null && Math.abs(mk.best_usd - spec.loUsd) <= 0.005;
+      dotsGroup.append(
+        svgEl('circle', {
+          class: isAtLow ? 'history-chart-dot-low' : 'history-chart-dot-best',
+          cx: mk.x,
+          cy: mk.yBest,
+          r: isAtLow ? 4.4 : 3.4,
+        })
+      );
+    }
+    svg.append(dotsGroup);
+  }
+
+  // 互動十字準線與追蹤亮點
+  const crosshairLine = svgEl('line', {
+    class: 'history-chart-crosshair',
+    x1: pad.left,
+    y1: pad.top,
+    x2: pad.left,
+    y2: plotBottom,
+    opacity: '0',
+  });
+  const focusBestDot = svgEl('circle', {
+    class: 'history-chart-dot-best',
+    cx: 0,
+    cy: 0,
+    r: 5.5,
+    opacity: '0',
+  });
+  const focusUsDot = svgEl('circle', {
+    class: 'history-chart-dot-us',
+    cx: 0,
+    cy: 0,
+    r: 4.5,
+    opacity: '0',
+  });
+  svg.append(crosshairLine, focusUsDot, focusBestDot);
+
+  // 透明互動感應層（支援滑鼠懸停與觸控拖動）
+  const hitRect = svgEl('rect', {
+    class: 'history-chart-hit-area',
+    x: pad.left,
+    y: pad.top,
+    width: Math.max(10, plotRight - pad.left),
+    height: Math.max(10, plotBottom - pad.top),
+  });
+
+  const updateReadoutForSample = (sample) => {
+    if (!sample) return;
+    crosshairLine.setAttribute('x1', String(sample.x));
+    crosshairLine.setAttribute('x2', String(sample.x));
+    crosshairLine.setAttribute('opacity', '1');
+
+    focusBestDot.setAttribute('cx', String(sample.x));
+    focusBestDot.setAttribute('cy', String(sample.yBest));
+    focusBestDot.setAttribute('opacity', '1');
+
+    if (sample.yUs !== null) {
+      focusUsDot.setAttribute('cx', String(sample.x));
+      focusUsDot.setAttribute('cy', String(sample.yUs));
+      focusUsDot.setAttribute('opacity', '1');
+    } else {
+      focusUsDot.setAttribute('opacity', '0');
+    }
+
+    if (!dom.detailHistoryReadout) return;
+    const deltaUsd = spec.loUsd !== null ? sample.best_usd - spec.loUsd : null;
+    let deltaText = '—';
+    if (deltaUsd !== null) {
+      if (Math.abs(deltaUsd) <= 0.005) {
+        deltaText = '平史低';
+      } else if (deltaUsd > 0) {
+        const pctDiff = spec.loUsd > 0 ? (deltaUsd / spec.loUsd) * 100 : 0;
+        deltaText = `+${formatUsd(deltaUsd)} (+${pctDiff.toFixed(1)}%)`;
+      } else {
+        deltaText = formatUsd(deltaUsd);
+      }
+    }
+
+    const bestDisplay = useTwd
+      ? `${formatUsd(sample.best_usd)} (${sample.best_cur} · ${formatTwdConverted(sample.best_usd, twdRate)})`
+      : `${formatUsd(sample.best_usd)} (${sample.best_cur})`;
+
+    dom.detailHistoryReadout.replaceChildren(
+      el('div', { className: 'history-readout-date', text: sample.date }),
+      el(
+        'div',
+        { className: 'history-readout-row' },
+        el('span', { className: 'history-readout-key', text: '主力最低' }),
+        el('span', { className: 'history-readout-val-best', text: bestDisplay })
+      ),
+      el(
+        'div',
+        { className: 'history-readout-row' },
+        el('span', { className: 'history-readout-key', text: '美區實價' }),
+        el('span', {
+          className: 'history-readout-val-us',
+          text: sample.usd_final !== null ? formatUsd(sample.usd_final) : '—',
+        })
+      ),
+      el(
+        'div',
+        { className: 'history-readout-row' },
+        el('span', { className: 'history-readout-key', text: '距史低' }),
+        el('span', { className: 'history-readout-val-delta', text: deltaText })
+      )
+    );
+
+    const onRightHalf = sample.x > pad.left + (plotRight - pad.left) * 0.52;
+    dom.detailHistoryReadout.style.left = onRightHalf ? '12px' : 'auto';
+    dom.detailHistoryReadout.style.right = onRightHalf ? 'auto' : '12px';
+    dom.detailHistoryReadout.hidden = false;
+  };
+
+  const hideReadout = () => {
+    crosshairLine.setAttribute('opacity', '0');
+    focusBestDot.setAttribute('opacity', '0');
+    focusUsDot.setAttribute('opacity', '0');
+    if (dom.detailHistoryReadout) {
+      dom.detailHistoryReadout.hidden = true;
+    }
+  };
+
+  const handlePointer = (event) => {
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width) return;
+    const svgX = ((event.clientX - rect.left) / rect.width) * width;
+    let bestSample = spec.samples[0];
+    let bestDist = Infinity;
+    for (let i = 0; i < spec.samples.length; i += 1) {
+      const dist = Math.abs(spec.samples[i].x - svgX);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestSample = spec.samples[i];
+      }
+    }
+    updateReadoutForSample(bestSample);
+  };
+
+  hitRect.addEventListener('pointermove', handlePointer);
+  hitRect.addEventListener('pointerdown', handlePointer);
+  hitRect.addEventListener('pointerleave', hideReadout);
+  svg.append(hitRect);
+
+  dom.detailHistoryChart.replaceChildren(svg);
+
+  // 單日基準或穩定價友善文案
+  if (dom.detailHistoryNote) {
+    if (spec.isSingleDay) {
+      dom.detailHistoryNote.replaceChildren(
+        svgIcon('ig-icon-info', { width: 14, height: 14 }),
+        el('span', {
+          text: '已收錄首日基準價，GitHub Actions 每日自動追蹤歷史價格曲線與破新史低',
+        })
+      );
+      dom.detailHistoryNote.hidden = false;
+    } else if (spec.eventCount <= 1 && spec.extended) {
+      dom.detailHistoryNote.replaceChildren(
+        svgIcon('ig-icon-info', { width: 14, height: 14 }),
+        el('span', {
+          text: `已連續追蹤 ${formatInt(spec.trackedDays)} 天，期間主力最低價維持穩定（移動游標至圖表可檢視每日讀數）`,
+        })
+      );
+      dom.detailHistoryNote.hidden = false;
+    } else {
+      dom.detailHistoryNote.hidden = true;
+      dom.detailHistoryNote.replaceChildren();
+    }
+  }
 }
 
 function renderDetailMatrix() {
@@ -6066,6 +7333,13 @@ function renderLuckyResultCard(picked) {
 
   populateThumbnail(dom.luckyThumbWrap, picked.image_url);
   dom.luckyGameTitle.textContent = displayTitle;
+  if (dom.luckyNsfwSlot) {
+    if (isNsfwItem(picked)) {
+      dom.luckyNsfwSlot.replaceChildren(buildNsfwBadgeNode());
+    } else {
+      dom.luckyNsfwSlot.replaceChildren();
+    }
+  }
 
   if (showZh && picked.title) {
     dom.luckyGameOrig.textContent = picked.title;
@@ -6082,6 +7356,10 @@ function renderLuckyResultCard(picked) {
   dom.luckyGamePub.textContent = pubParts.join(' ｜ ') || `ID #${picked.id}`;
 
   const badges = [];
+  const luckyHistBadge = buildHistStatusBadgeNode(picked);
+  if (luckyHistBadge) {
+    badges.push(luckyHistBadge);
+  }
   if (isDlcItem(picked)) {
     badges.push(buildDlcBadgeNode(picked));
   }
@@ -6316,6 +7594,8 @@ function resetAllFilters() {
   glassTooltip.hide();
   state.filters.q = '';
   state.filters.contentType = 'all';
+  state.filters.nsfwMode = 'all';
+  state.filters.priceTrend = 'all';
   state.filters.minRatioPct = 0;
   state.filters.maxRatioPct = RATIO_SLIDER_MAX;
   state.filters.minUsd = 0;
@@ -6347,6 +7627,8 @@ function resetAllFilters() {
   dom.filterExcludeThree.checked = false;
 
   applyContentType('all', false);
+  applyNsfwMode('all', false);
+  applyPriceTrend('all', false);
   syncRatioSliderUi();
   syncUsdSliderUi();
   syncPositiveSliderUi();
@@ -6440,6 +7722,27 @@ function bindControls() {
   for (const btn of dom.contentTypeButtons) {
     btn.addEventListener('click', () => applyContentType(btn.dataset.contentType, true));
   }
+
+  // SFW / NSFW 三態分級切換（持久化至 localStorage）
+  applyNsfwMode(state.filters.nsfwMode, false);
+  for (const btn of dom.nsfwModeButtons) {
+    btn.addEventListener('click', () => applyNsfwMode(btn.dataset.nsfwMode, true));
+  }
+
+  // 歷史價格動態分段器與頂部摘要條快捷膠囊
+  applyPriceTrend(state.filters.priceTrend, false);
+  for (const btn of dom.priceTrendButtons) {
+    btn.addEventListener('click', () => applyPriceTrend(btn.dataset.priceTrend, true));
+  }
+  dom.historyNewLowChip?.addEventListener('click', () => {
+    applyPriceTrend(state.filters.priceTrend === 'new_low' ? 'all' : 'new_low', true);
+  });
+  dom.historyDroppedChip?.addEventListener('click', () => {
+    applyPriceTrend(state.filters.priceTrend === 'any_drop' ? 'all' : 'any_drop', true);
+  });
+  dom.historyAtLowChip?.addEventListener('click', () => {
+    applyPriceTrend(state.filters.priceTrend === 'at_low' ? 'all' : 'at_low', true);
+  });
 
   // 進階篩選面板折疊 & 分頁切換
   applyAdvancedDrawerState(state.advancedOpen);
@@ -6789,12 +8092,16 @@ if (typeof globalThis !== 'undefined' && globalThis.__IG_TEST_MODE__) {
   globalThis.__IG_STATIC_ENGINE__ = {
     DATA_ENGINE,
     CSV_COLUMNS,
+    HIST_STATUS_CSV_LABELS,
     state,
     initStaticEngineFromPayloads,
     staticQueryGames,
     staticGetGameDetail,
     staticPickLucky,
     buildStaticCsvString,
+    expandCompactHistoryEntry,
+    expandHistoryTimeline,
+    buildPriceHistoryChartSpec,
     normalizeSearchText,
     computeValueScore,
     computePriceMetrics,

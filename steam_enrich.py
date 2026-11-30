@@ -480,6 +480,28 @@ def parse_store_item(
     except (TypeError, ValueError):
         app_type = None
 
+    # 擷取 Steam 官方內容分級描述子 ID（去重保序；相容頂層、basic_info 與 content_descriptors.ids）
+    raw_descriptors: Any = raw_item.get("content_descriptorids")
+    if not isinstance(raw_descriptors, list):
+        raw_descriptors = bi.get("content_descriptorids")
+    if not isinstance(raw_descriptors, list):
+        cd_obj = raw_item.get("content_descriptors")
+        if isinstance(cd_obj, dict) and isinstance(cd_obj.get("ids"), list):
+            raw_descriptors = cd_obj["ids"]
+        else:
+            raw_descriptors = []
+
+    content_descriptorids: list[int] = []
+    seen_descriptors: set[int] = set()
+    for did in raw_descriptors:
+        try:
+            did_int = int(did)
+        except (TypeError, ValueError):
+            continue
+        if did_int > 0 and did_int not in seen_descriptors:
+            seen_descriptors.add(did_int)
+            content_descriptorids.append(did_int)
+
     return {
         "appid": appid,
         "valid": True,
@@ -493,6 +515,7 @@ def parse_store_item(
         "review_score": review_score,
         "review_label": review_label,
         "tagids": tagids,
+        "content_descriptorids": content_descriptorids,
     }
 
 
