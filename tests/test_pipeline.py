@@ -1677,10 +1677,22 @@ class TestFrontendModernWebCompliance(unittest.TestCase):
             "幾何背景嚴禁使用高耗能 SVG <filter> / feGaussianBlur",
         )
 
-        # 經典指尖熱點純 SVG 箭頭／小手游標（不可殘留舊版怪異虛線大圓環）
-        self.assertIn("fx-cursor-arrow", self.html_no_comments)
-        self.assertIn("fx-cursor-hand", self.html_no_comments)
+        # 雙切面水晶幾何摺紙純 SVG 鼠標＋1:1 像素流光軌跡（不可殘留舊版虛線大圓環或畸形手套，且不可使用 preserveAspectRatio="none"）
+        self.assertIn("fx-cursor-crystal", self.html_no_comments)
+        self.assertIn("fx-cursor-tip-beacon", self.html_no_comments)
+        self.assertIn("fx-trail-segments", self.html_no_comments)
         self.assertNotIn("fx-cursor-ring", self.html_no_comments)
+        self.assertNotIn("fx-cursor-hand", self.html_no_comments)
+        fx_overlay_match = re.search(
+            r'<div\b[^>]*\bid=["\']fx-overlay["\'][\s\S]*?</div>',
+            self.html_no_comments,
+        )
+        self.assertIsNotNone(fx_overlay_match, "缺少 #fx-overlay 容器")
+        self.assertNotIn(
+            'preserveAspectRatio="none"',
+            fx_overlay_match.group(0),
+            "#fx-trail-svg / #fx-burst-svg 不可使用 preserveAspectRatio=\"none\" 以確保 1:1 像素對齊",
+        )
 
         # 零外部 CDN 與零 emoji 替代美術
         self.assertNotRegex(

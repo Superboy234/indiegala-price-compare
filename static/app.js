@@ -761,8 +761,8 @@ const dom = {
   // 視覺特效覆蓋層
   fxOverlay: document.getElementById('fx-overlay'),
   fxTrailSvg: document.getElementById('fx-trail-svg'),
-  fxTrailLine: document.getElementById('fx-trail-line'),
-  fxTrailDots: document.getElementById('fx-trail-dots'),
+  fxTrailSegments: document.getElementById('fx-trail-segments'),
+  fxTrailSparkles: document.getElementById('fx-trail-sparkles'),
   fxBurstSvg: document.getElementById('fx-burst-svg'),
   fxBurstPool: document.getElementById('fx-burst-pool'),
   fxCursorSvg: document.getElementById('fx-cursor-svg'),
@@ -971,19 +971,30 @@ function syncDialogCursorGuard() {
 }
 
 /* ==========================================================================
-   純 SVG 互動特效引擎（經典箭頭/小手游標 + 節點池星塵軌跡 + 點擊語意粒子炸裂）
+   純 SVG 互動特效引擎：
+   - 1:1 像素座標系（零縮放偏移）
+   - 雙切面水晶幾何摺紙鼠標（指尖 (2,2) 零延遲貼合 + Hover 微光菱形）
+   - 指尖精準錨定 16 段時間衰減流光絲帶（漸粗漸亮，任意方向精準漸隱）+ 8 顆四角星塵
+   - 3 層次複合純 SVG 點擊煙火（中心閃星 + 雙環錯時波紋 + 16 顆多型態物理微粒，4 槽位物件池零 GC）
    ========================================================================== */
 
 const fxEngine = (() => {
-  const TRAIL_POINTS = 10;
+  const MAX_TRAIL_POINTS = 17; // 17 點構成 16 條獨立線段
+  const TRAIL_SEGMENTS = MAX_TRAIL_POINTS - 1;
+  const TRAIL_TTL_MS = 220;
+  const TRAIL_SPARKLE_POOL = 8;
+
   const BURST_POOL_SIZE = 4;
-  const BURST_PARTICLES = 8;
+  const BURST_STREAKS = 4;
+  const BURST_STARS = 4;
+  const BURST_DIAMONDS = 4;
+  const BURST_DOTS = 4;
 
   const SEMANTIC_PALETTES = {
-    lucky: ['#f59e0b', '#fbbf24', '#fde68a', '#f97316'],
-    emerald: ['#10b981', '#34d399', '#6ee7b7', '#059669'],
-    steamdb: ['#06b6d4', '#22d3ee', '#38bdf8', '#0284c7'],
-    brand: ['#3b82f6', '#6366f1', '#60a5fa', '#818cf8'],
+    brand: ['#38bdf8', '#60a5fa', '#a78bfa', '#ffffff'],
+    lucky: ['#fde047', '#f59e0b', '#fb7185', '#ffffff'],
+    emerald: ['#6ee7b7', '#10b981', '#22d3ee', '#ffffff'],
+    steamdb: ['#38bdf8', '#0ea5e9', '#818cf8', '#ffffff'],
   };
 
   let initialized = false;
@@ -992,10 +1003,14 @@ const fxEngine = (() => {
   let pointerVisible = false;
   let pointerX = -100;
   let pointerY = -100;
-  let lastMoveTs = 0;
+  let lastSparkleX = -100;
+  let lastSparkleY = -100;
 
-  const trailHistory = [];
-  const trailDots = [];
+  const trailPoints = []; // { x, y, bornTs }
+  const trailSegmentEls = [];
+  const trailSparkles = [];
+  let nextSparkleIdx = 0;
+
   const burstSlots = [];
   let nextBurstSlot = 0;
 
@@ -1011,8 +1026,12 @@ const fxEngine = (() => {
     const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
     const vb = `0 0 ${w} ${h}`;
-    dom.fxTrailSvg?.setAttribute('viewBox', vb);
-    dom.fxBurstSvg?.setAttribute('viewBox', vb);
+    for (const svg of [dom.fxTrailSvg, dom.fxBurstSvg]) {
+      if (!svg) continue;
+      svg.setAttribute('width', String(w));
+      svg.setAttribute('height', String(h));
+      svg.setAttribute('viewBox', vb);
+    }
   }
 
   function buildPoolsOnce() {
@@ -1020,65 +1039,184 @@ const fxEngine = (() => {
     initialized = true;
     syncViewportBox();
 
-    // 1. 預建星塵光點節點池（零每幀 DOM 建立）
-    const dotFrag = document.createDocumentFragment();
-    for (let i = 0; i < TRAIL_POINTS; i += 1) {
-      const dot = svgEl('circle', {
-        cx: -50,
-        cy: -50,
-        r: 1.2,
-        fill: 'currentColor',
-        opacity: 0,
+    const miniStarPath = 'M0 -4 L1.1 -1.1 L4 0 L1.1 1.1 L0 4 L-1.1 1.1 L-4 0 L-1.1 -1.1 Z';
+    const sharpStarPath = 'M0 -6.5 L1.55 -1.55 L6.5 0 L1.55 1.55 L0 6.5 L-1.55 1.55 L-6.5 0 L-1.55 -1.55 Z';
+    const flashStarPath = 'M0 -13 L2.6 -2.6 L13 0 L2.6 2.6 L0 13 L-2.6 2.6 L-13 0 L-2.6 -2.6 Z';
+    const hollowDiamondPath = 'M0 -4.8 L4.8 0 L0 4.8 L-4.8 0 Z';
+
+    // 1. 預建 16 條獨立流光絲帶線段池（各段各自計算線寬 0.5px→3.4px 與 opacity 0→0.78）
+    const segFrag = document.createDocumentFragment();
+    for (let i = 0; i < TRAIL_SEGMENTS; i += 1) {
+      const seg = svgEl('line', {
+        x1: 0,
+        y1: 0,
+        x2: 0,
+        y2: 0,
+        stroke: 'currentColor',
+        'stroke-width': '1',
+        'stroke-linecap': 'round',
+        opacity: '0',
       });
-      trailDots.push(dot);
-      dotFrag.append(dot);
+      trailSegmentEls.push(seg);
+      segFrag.append(seg);
     }
-    dom.fxTrailDots?.replaceChildren(dotFrag);
+    dom.fxTrailSegments?.replaceChildren(segFrag);
 
-    // 2. 預建點擊波紋 + 8 顆純 SVG 星芒／菱形粒子池（4 組並發複用）
+    // 2. 預建 8 顆沿軌跡飄散的微型四角星塵池
+    const spkFrag = document.createDocumentFragment();
+    for (let i = 0; i < TRAIL_SPARKLE_POOL; i += 1) {
+      const node = svgEl('path', {
+        d: miniStarPath,
+        fill: 'currentColor',
+        opacity: '0',
+      });
+      spkFrag.append(node);
+      trailSparkles.push({
+        el: node,
+        active: false,
+        bornTs: 0,
+        ttl: 340,
+        x: 0,
+        y: 0,
+        vx: 0,
+        vy: 0,
+        rot: 0,
+        rotSpeed: 120,
+        scale: 0.7,
+      });
+    }
+    dom.fxTrailSparkles?.replaceChildren(spkFrag);
+
+    // 3. 預建 4 槽位 3 層次複合點擊煙火池（每槽 1 中心閃星 + 2 錯時波紋 + 16 顆多型態物理微粒）
     const burstFrag = document.createDocumentFragment();
-    const starPath = 'M0 -5 L1.4 -1.4 L5 0 L1.4 1.4 L0 5 L-1.4 1.4 L-5 0 L-1.4 -1.4 Z';
-    const diamondPath = 'M0 -4.2 L3.2 0 L0 4.2 L-3.2 0 Z';
-
     for (let s = 0; s < BURST_POOL_SIZE; s += 1) {
-      const group = svgEl('g', { opacity: 0 });
-      const ring = svgEl('circle', {
+      const group = svgEl('g', { opacity: '0' });
+
+      // Layer 1: 中心銳利閃光四角星
+      const flashStar = svgEl('path', {
+        d: flashStarPath,
+        fill: '#ffffff',
+        stroke: '#38bdf8',
+        'stroke-width': '1',
+        opacity: '0',
+      });
+      group.append(flashStar);
+
+      // Layer 2: 內環實線波紋 + 外環延遲旋轉細虛線波紋
+      const innerRing = svgEl('circle', {
         cx: 0,
         cy: 0,
         r: 4,
         fill: 'none',
-        stroke: '#3b82f6',
-        'stroke-width': 1.8,
-        opacity: 0,
+        stroke: '#38bdf8',
+        'stroke-width': '2',
+        opacity: '0',
       });
-      group.append(ring);
+      const outerRing = svgEl('circle', {
+        cx: 0,
+        cy: 0,
+        r: 8,
+        fill: 'none',
+        stroke: '#60a5fa',
+        'stroke-width': '1.35',
+        'stroke-dasharray': '5 5',
+        opacity: '0',
+      });
+      group.append(innerRing, outerRing);
 
-      const particles = [];
-      for (let p = 0; p < BURST_PARTICLES; p += 1) {
-        const shape = svgEl('path', {
-          d: p % 2 === 0 ? starPath : diamondPath,
-          fill: '#3b82f6',
-          opacity: 0,
+      // Layer 3: 16 顆多型態物理微粒（4 光絲 + 4 銳利星芒 + 4 空心菱形 + 4 高光小圓點）
+      const streaks = [];
+      for (let i = 0; i < BURST_STREAKS; i += 1) {
+        const line = svgEl('line', {
+          x1: 0,
+          y1: 0,
+          x2: 0,
+          y2: 0,
+          stroke: '#38bdf8',
+          'stroke-width': '2',
+          'stroke-linecap': 'round',
+          opacity: '0',
         });
-        group.append(shape);
-        particles.push({
-          el: shape,
-          angle: (Math.PI * 2 * p) / BURST_PARTICLES,
-          dist: 24,
+        group.append(line);
+        streaks.push({ el: line, angle: 0, dist: 60, len: 18, phase: 0 });
+      }
+
+      const stars = [];
+      for (let i = 0; i < BURST_STARS; i += 1) {
+        const node = svgEl('path', {
+          d: sharpStarPath,
+          fill: '#60a5fa',
+          opacity: '0',
+        });
+        group.append(node);
+        stars.push({
+          el: node,
+          angle: 0,
+          dist: 70,
+          gravity: 16,
           rotStart: 0,
-          rotDelta: 90,
+          rotDelta: 150,
           scale: 1,
+          phase: 0,
+        });
+      }
+
+      const diamonds = [];
+      for (let i = 0; i < BURST_DIAMONDS; i += 1) {
+        const node = svgEl('path', {
+          d: hollowDiamondPath,
+          fill: 'none',
+          stroke: '#a78bfa',
+          'stroke-width': '1.4',
+          'stroke-linejoin': 'round',
+          opacity: '0',
+        });
+        group.append(node);
+        diamonds.push({
+          el: node,
+          angle: 0,
+          dist: 52,
+          gravity: 12,
+          rotStart: 0,
+          rotDelta: 140,
+          scale: 0.9,
+          phase: 0,
+        });
+      }
+
+      const dots = [];
+      for (let i = 0; i < BURST_DOTS; i += 1) {
+        const node = svgEl('circle', {
+          cx: 0,
+          cy: 0,
+          r: 2.2,
+          fill: '#ffffff',
+          opacity: '0',
+        });
+        group.append(node);
+        dots.push({
+          el: node,
+          angle: 0,
+          dist: 34,
+          gravity: 18,
+          baseR: 2.2,
+          phase: 0,
         });
       }
 
       burstFrag.append(group);
       burstSlots.push({
         group,
-        ring,
-        particles,
+        flashStar,
+        innerRing,
+        outerRing,
+        streaks,
+        stars,
+        diamonds,
+        dots,
         active: false,
         startTs: 0,
-        duration: 500,
+        duration: 640,
         cx: 0,
         cy: 0,
       });
@@ -1108,6 +1246,23 @@ const fxEngine = (() => {
     return 'brand';
   }
 
+  function spawnTrailSparkle(x, y, now) {
+    const spk = trailSparkles[nextSparkleIdx];
+    nextSparkleIdx = (nextSparkleIdx + 1) % TRAIL_SPARKLE_POOL;
+    const angle = Math.random() * Math.PI * 2;
+    const speed = 10 + Math.random() * 18;
+    spk.active = true;
+    spk.bornTs = now;
+    spk.ttl = 260 + Math.random() * 140;
+    spk.x = x + (Math.random() - 0.5) * 6;
+    spk.y = y + (Math.random() - 0.5) * 6;
+    spk.vx = Math.cos(angle) * speed;
+    spk.vy = Math.sin(angle) * speed + 6;
+    spk.rot = Math.random() * 120;
+    spk.rotSpeed = (Math.random() > 0.5 ? 1 : -1) * (100 + Math.random() * 120);
+    spk.scale = 0.55 + Math.random() * 0.55;
+  }
+
   function spawnClickBurst(x, y, semantic = 'brand') {
     if (!active || document.hidden || hasAnyOpenDialog()) return;
     const palette = SEMANTIC_PALETTES[semantic] || SEMANTIC_PALETTES.brand;
@@ -1116,24 +1271,69 @@ const fxEngine = (() => {
 
     slot.active = true;
     slot.startTs = performance.now();
-    slot.duration = 500;
+    slot.duration = 640;
     slot.cx = x;
     slot.cy = y;
 
     slot.group.setAttribute('opacity', '1');
-    slot.ring.setAttribute('cx', x.toFixed(1));
-    slot.ring.setAttribute('cy', y.toFixed(1));
-    slot.ring.setAttribute('stroke', palette[0]);
+    slot.flashStar.setAttribute('fill', palette[3]);
+    slot.flashStar.setAttribute('stroke', palette[0]);
 
-    for (let i = 0; i < slot.particles.length; i += 1) {
-      const p = slot.particles[i];
-      const jitter = (Math.random() - 0.5) * 0.36;
-      p.angle = (Math.PI * 2 * i) / BURST_PARTICLES + jitter;
-      p.dist = 20 + Math.random() * 24;
-      p.rotStart = Math.random() * 120;
-      p.rotDelta = (Math.random() > 0.5 ? 1 : -1) * (80 + Math.random() * 110);
-      p.scale = 0.78 + Math.random() * 0.52;
-      p.el.setAttribute('fill', palette[i % palette.length]);
+    slot.innerRing.setAttribute('cx', x.toFixed(1));
+    slot.innerRing.setAttribute('cy', y.toFixed(1));
+    slot.innerRing.setAttribute('stroke', palette[0]);
+
+    slot.outerRing.setAttribute('cx', x.toFixed(1));
+    slot.outerRing.setAttribute('cy', y.toFixed(1));
+    slot.outerRing.setAttribute('stroke', palette[1]);
+
+    const baseAngle = Math.random() * Math.PI * 0.5;
+
+    // 4 條徑向煙火光絲（遠射）
+    for (let i = 0; i < slot.streaks.length; i += 1) {
+      const st = slot.streaks[i];
+      st.angle = baseAngle + (Math.PI * 2 * i) / BURST_STREAKS + (Math.random() - 0.5) * 0.28;
+      st.dist = 52 + Math.random() * 38; // 52–90px 外圈遠射
+      st.len = 14 + Math.random() * 12;
+      st.phase = Math.random() * Math.PI * 2;
+      st.el.setAttribute('stroke', palette[i % palette.length]);
+    }
+
+    // 4 顆銳利四角星芒（外圈遠射 48–92px）
+    for (let i = 0; i < slot.stars.length; i += 1) {
+      const star = slot.stars[i];
+      star.angle = baseAngle + Math.PI / 4 + (Math.PI * 2 * i) / BURST_STARS + (Math.random() - 0.5) * 0.3;
+      star.dist = 48 + Math.random() * 44;
+      star.gravity = 12 + Math.random() * 14;
+      star.rotStart = Math.random() * 180;
+      star.rotDelta = (Math.random() > 0.5 ? 1 : -1) * (120 + Math.random() * 160);
+      star.scale = 0.72 + Math.random() * 0.55;
+      star.phase = Math.random() * Math.PI * 2;
+      star.el.setAttribute('fill', palette[(i + 1) % palette.length]);
+    }
+
+    // 4 顆空心細菱形框（中圈 36–64px）
+    for (let i = 0; i < slot.diamonds.length; i += 1) {
+      const dm = slot.diamonds[i];
+      dm.angle = baseAngle + Math.PI / 8 + (Math.PI * 2 * i) / BURST_DIAMONDS + (Math.random() - 0.5) * 0.34;
+      dm.dist = 36 + Math.random() * 28;
+      dm.gravity = 10 + Math.random() * 10;
+      dm.rotStart = Math.random() * 180;
+      dm.rotDelta = (Math.random() > 0.5 ? 1 : -1) * (100 + Math.random() * 140);
+      dm.scale = 0.68 + Math.random() * 0.45;
+      dm.phase = Math.random() * Math.PI * 2;
+      dm.el.setAttribute('stroke', palette[(i + 2) % palette.length]);
+    }
+
+    // 4 顆高光小圓點（近圈碎星 24–42px）
+    for (let i = 0; i < slot.dots.length; i += 1) {
+      const dt = slot.dots[i];
+      dt.angle = baseAngle + (Math.PI * 3) / 8 + (Math.PI * 2 * i) / BURST_DOTS + (Math.random() - 0.5) * 0.4;
+      dt.dist = 24 + Math.random() * 18;
+      dt.gravity = 14 + Math.random() * 12;
+      dt.baseR = 1.7 + Math.random() * 1.4;
+      dt.phase = Math.random() * Math.PI * 2;
+      dt.el.setAttribute('fill', palette[i % palette.length]);
     }
 
     ensureLoop();
@@ -1162,10 +1362,13 @@ const fxEngine = (() => {
   }
 
   function clearTrail() {
-    trailHistory.length = 0;
-    dom.fxTrailLine?.setAttribute('points', '');
-    for (const dot of trailDots) {
-      dot.setAttribute('opacity', '0');
+    trailPoints.length = 0;
+    for (const seg of trailSegmentEls) {
+      seg.setAttribute('opacity', '0');
+    }
+    for (const spk of trailSparkles) {
+      spk.active = false;
+      spk.el.setAttribute('opacity', '0');
     }
   }
 
@@ -1188,43 +1391,71 @@ const fxEngine = (() => {
     let keepRunning = false;
     const dialogOpen = hasAnyOpenDialog();
 
-    // 1. 游標 1:1 零延遲對齊熱點 + 纖細星塵拖尾
+    // 1. 游標 1:1 零延遲指尖貼合 + 時間衰減流光絲帶（逐段獨立線寬與透明度）
     if (pointerVisible && !dialogOpen) {
       dom.fxCursorSvg.style.transform = `translate3d(${pointerX.toFixed(1)}px, ${pointerY.toFixed(1)}px, 0)`;
 
-      const idleMs = now - lastMoveTs;
-      if (trailHistory.length > 0) {
-        if (idleMs > 55) {
-          trailHistory.shift();
-        }
-        if (trailHistory.length > 0) {
-          keepRunning = true;
-          const pts = trailHistory.map((pt) => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' ');
-          dom.fxTrailLine?.setAttribute('points', pts);
-          const count = trailHistory.length;
-          for (let i = 0; i < TRAIL_POINTS; i += 1) {
-            const dot = trailDots[i];
-            if (i < count) {
-              const pt = trailHistory[i];
-              const ratio = (i + 1) / count;
-              dot.setAttribute('cx', pt.x.toFixed(1));
-              dot.setAttribute('cy', pt.y.toFixed(1));
-              dot.setAttribute('r', (0.85 + ratio * 1.35).toFixed(2));
-              dot.setAttribute('opacity', (ratio * 0.52).toFixed(2));
-            } else {
-              dot.setAttribute('opacity', '0');
-            }
-          }
-        } else {
-          dom.fxTrailLine?.setAttribute('points', '');
-          for (const dot of trailDots) dot.setAttribute('opacity', '0');
-        }
+      // 依壽命 220ms 自然清除過期點
+      while (trailPoints.length > 0 && now - trailPoints[0].bornTs > TRAIL_TTL_MS) {
+        trailPoints.shift();
       }
-    } else if (trailHistory.length > 0) {
+
+      const ptCount = trailPoints.length;
+      if (ptCount >= 2) {
+        keepRunning = true;
+        const segCount = ptCount - 1;
+        for (let i = 0; i < TRAIL_SEGMENTS; i += 1) {
+          const seg = trailSegmentEls[i];
+          if (i < segCount) {
+            const p0 = trailPoints[i];
+            const p1 = trailPoints[i + 1];
+            const orderFrac = (i + 1) / segCount; // 尾部接近 0 -> 指尖為 1
+            const lifeFrac = Math.max(0, 1 - (now - p1.bornTs) / TRAIL_TTL_MS);
+            const weight = orderFrac * lifeFrac;
+
+            seg.setAttribute('x1', p0.x.toFixed(1));
+            seg.setAttribute('y1', p0.y.toFixed(1));
+            seg.setAttribute('x2', p1.x.toFixed(1));
+            seg.setAttribute('y2', p1.y.toFixed(1));
+            seg.setAttribute('stroke-width', (0.5 + weight * 2.9).toFixed(2));
+            seg.setAttribute('opacity', (weight * 0.78).toFixed(2));
+          } else {
+            seg.setAttribute('opacity', '0');
+          }
+        }
+      } else {
+        for (const seg of trailSegmentEls) {
+          seg.setAttribute('opacity', '0');
+        }
+        if (ptCount === 1) keepRunning = true;
+      }
+
+      // 沿軌跡輕微飄散的微型四角星塵
+      for (const spk of trailSparkles) {
+        if (!spk.active) continue;
+        const t = (now - spk.bornTs) / spk.ttl;
+        if (t >= 1) {
+          spk.active = false;
+          spk.el.setAttribute('opacity', '0');
+          continue;
+        }
+        keepRunning = true;
+        const ease = 1 - (1 - t) * (1 - t);
+        const sx = spk.x + spk.vx * ease;
+        const sy = spk.y + spk.vy * ease;
+        const rot = spk.rot + spk.rotSpeed * t;
+        const sc = spk.scale * (1 - t * 0.6);
+        spk.el.setAttribute(
+          'transform',
+          `translate(${sx.toFixed(1)} ${sy.toFixed(1)}) rotate(${rot.toFixed(1)}) scale(${sc.toFixed(2)})`
+        );
+        spk.el.setAttribute('opacity', ((1 - t) * 0.75).toFixed(2));
+      }
+    } else if (trailPoints.length > 0) {
       clearTrail();
     }
 
-    // 2. 點擊波紋與星芒粒子動畫（由精準熱點綻放）
+    // 2. 3 層次複合純 SVG 點擊煙火（中心閃星 + 雙環錯時波紋 + 16 顆多型態物理微粒）
     for (const slot of burstSlots) {
       if (!slot.active) continue;
       const elapsed = now - slot.startTs;
@@ -1235,23 +1466,111 @@ const fxEngine = (() => {
         continue;
       }
       keepRunning = true;
-      const easeOut = 1 - (1 - t) * (1 - t) * (1 - t);
-      const fade = Math.max(0, 1 - t);
 
-      slot.ring.setAttribute('r', (5 + easeOut * 32).toFixed(1));
-      slot.ring.setAttribute('opacity', (fade * 0.78).toFixed(2));
-      slot.ring.setAttribute('stroke-width', (2.0 * (1 - t * 0.6)).toFixed(2));
+      const cx = slot.cx;
+      const cy = slot.cy;
 
-      for (const p of slot.particles) {
-        const px = slot.cx + Math.cos(p.angle) * p.dist * easeOut;
-        const py = slot.cy + Math.sin(p.angle) * p.dist * easeOut + t * t * 9;
-        const rot = p.rotStart + p.rotDelta * easeOut;
-        const sc = p.scale * (1 - t * 0.55);
-        p.el.setAttribute(
+      // Layer 1: 中心閃光四角星（0.16s 急爆縮滅）
+      const flashT = elapsed / 160;
+      if (flashT < 1) {
+        const flashScale = flashT < 0.35 ? 0.35 + (flashT / 0.35) * 1.15 : 1.5 * (1 - (flashT - 0.35) / 0.65);
+        const flashRot = flashT * 45;
+        slot.flashStar.setAttribute(
+          'transform',
+          `translate(${cx.toFixed(1)} ${cy.toFixed(1)}) rotate(${flashRot.toFixed(1)}) scale(${Math.max(0.05, flashScale).toFixed(2)})`
+        );
+        slot.flashStar.setAttribute('opacity', (1 - flashT).toFixed(2));
+      } else {
+        slot.flashStar.setAttribute('opacity', '0');
+      }
+
+      // Layer 2a: 內環實線快速擴散（4px -> 38px，0..360ms）
+      const innerT = elapsed / 360;
+      if (innerT < 1) {
+        const ie = 1 - Math.pow(1 - innerT, 3);
+        slot.innerRing.setAttribute('r', (4 + ie * 34).toFixed(1));
+        slot.innerRing.setAttribute('stroke-width', (2.1 * (1 - innerT * 0.65)).toFixed(2));
+        slot.innerRing.setAttribute('opacity', ((1 - innerT) * 0.82).toFixed(2));
+      } else {
+        slot.innerRing.setAttribute('opacity', '0');
+      }
+
+      // Layer 2b: 外環細虛線延遲 65ms 旋轉擴散（8px -> 58px，65..580ms）
+      const outerElapsed = elapsed - 65;
+      const outerT = outerElapsed / 515;
+      if (outerT > 0 && outerT < 1) {
+        const oe = 1 - Math.pow(1 - outerT, 3);
+        const oRot = oe * 75;
+        slot.outerRing.setAttribute('r', (8 + oe * 50).toFixed(1));
+        slot.outerRing.setAttribute('transform', `rotate(${oRot.toFixed(1)} ${cx.toFixed(1)} ${cy.toFixed(1)})`);
+        slot.outerRing.setAttribute('opacity', ((1 - outerT) * 0.65).toFixed(2));
+      } else {
+        slot.outerRing.setAttribute('opacity', '0');
+      }
+
+      // Layer 3: 16 顆多型態物理微粒（急爆緩停 1-(1-t)^4 + 重力弧線 + 末段 twinkle）
+      const easeBurst = 1 - Math.pow(1 - t, 4);
+      const fadeBase = Math.max(0, 1 - Math.pow(t, 1.45));
+
+      // 3a: 4 條徑向細長煙火光絲（先拉長後縮滅）
+      const streakT = Math.min(1, elapsed / 460);
+      if (streakT < 1) {
+        const headEase = 1 - Math.pow(1 - streakT, 4);
+        const tailEase = 1 - Math.pow(1 - Math.max(0, streakT - 0.16) / 0.84, 3);
+        const sAlpha = Math.max(0, 1 - streakT);
+        for (const st of slot.streaks) {
+          const cos = Math.cos(st.angle);
+          const sin = Math.sin(st.angle);
+          const headDist = st.dist * headEase;
+          const tailDist = Math.max(0, st.dist * tailEase - st.len * (1 - streakT));
+          st.el.setAttribute('x1', (cx + cos * tailDist).toFixed(1));
+          st.el.setAttribute('y1', (cy + sin * tailDist).toFixed(1));
+          st.el.setAttribute('x2', (cx + cos * headDist).toFixed(1));
+          st.el.setAttribute('y2', (cy + sin * headDist).toFixed(1));
+          st.el.setAttribute('stroke-width', (2.1 * (1 - streakT * 0.55)).toFixed(2));
+          st.el.setAttribute('opacity', (sAlpha * 0.92).toFixed(2));
+        }
+      } else {
+        for (const st of slot.streaks) st.el.setAttribute('opacity', '0');
+      }
+
+      // 3b: 4 顆銳利四角星芒
+      for (const star of slot.stars) {
+        const px = cx + Math.cos(star.angle) * star.dist * easeBurst;
+        const py = cy + Math.sin(star.angle) * star.dist * easeBurst + t * t * star.gravity;
+        const rot = star.rotStart + star.rotDelta * easeBurst;
+        const sc = star.scale * (1 - t * 0.48);
+        const twinkle = t > 0.5 ? 0.68 + 0.32 * Math.sin(t * 28 + star.phase) : 1;
+        star.el.setAttribute(
           'transform',
           `translate(${px.toFixed(1)} ${py.toFixed(1)}) rotate(${rot.toFixed(1)}) scale(${sc.toFixed(2)})`
         );
-        p.el.setAttribute('opacity', (fade * 0.92).toFixed(2));
+        star.el.setAttribute('opacity', (fadeBase * twinkle * 0.96).toFixed(2));
+      }
+
+      // 3c: 4 顆空心細菱形框
+      for (const dm of slot.diamonds) {
+        const px = cx + Math.cos(dm.angle) * dm.dist * easeBurst;
+        const py = cy + Math.sin(dm.angle) * dm.dist * easeBurst + t * t * dm.gravity;
+        const rot = dm.rotStart + dm.rotDelta * easeBurst;
+        const sc = dm.scale * (1 - t * 0.42);
+        const twinkle = t > 0.55 ? 0.72 + 0.28 * Math.sin(t * 24 + dm.phase) : 1;
+        dm.el.setAttribute(
+          'transform',
+          `translate(${px.toFixed(1)} ${py.toFixed(1)}) rotate(${rot.toFixed(1)}) scale(${sc.toFixed(2)})`
+        );
+        dm.el.setAttribute('opacity', (fadeBase * twinkle * 0.88).toFixed(2));
+      }
+
+      // 3d: 4 顆高光小圓點（近圈碎星）
+      for (const dt of slot.dots) {
+        const px = cx + Math.cos(dt.angle) * dt.dist * easeBurst;
+        const py = cy + Math.sin(dt.angle) * dt.dist * easeBurst + t * t * dt.gravity;
+        const twinkle = t > 0.45 ? 0.65 + 0.35 * Math.sin(t * 32 + dt.phase) : 1;
+        dt.el.setAttribute('cx', px.toFixed(1));
+        dt.el.setAttribute('cy', py.toFixed(1));
+        dt.el.setAttribute('r', Math.max(0.5, dt.baseR * (1 - t * 0.55)).toFixed(2));
+        dt.el.setAttribute('opacity', (fadeBase * twinkle * 0.94).toFixed(2));
       }
     }
 
@@ -1267,27 +1586,34 @@ const fxEngine = (() => {
       return;
     }
 
+    const now = performance.now();
     pointerX = event.clientX;
     pointerY = event.clientY;
-    lastMoveTs = performance.now();
 
     if (!pointerVisible) {
       pointerVisible = true;
+      lastSparkleX = pointerX;
+      lastSparkleY = pointerY;
       dom.fxCursorSvg?.classList.add('is-visible');
     }
 
-    // 游標本身 1:1 零延遲立即貼合真實座標
+    // 游標本身 1:1 零延遲立即貼合指尖真實座標
     dom.fxCursorSvg.style.transform = `translate3d(${pointerX.toFixed(1)}px, ${pointerY.toFixed(1)}px, 0)`;
 
-    // 拖尾從箭頭尾柄微微飄出，纖細不遮擋指尖視線
-    const trailX = pointerX + 7;
-    const trailY = pointerY + 12;
-    const lastPt = trailHistory[trailHistory.length - 1];
-    if (!lastPt || Math.hypot(trailX - lastPt.x, trailY - lastPt.y) >= 4) {
-      trailHistory.push({ x: trailX, y: trailY });
-      if (trailHistory.length > TRAIL_POINTS) {
-        trailHistory.shift();
+    // 軌跡 100% 精準錨定指尖真實座標 (pointerX, pointerY)
+    const lastPt = trailPoints[trailPoints.length - 1];
+    if (!lastPt || Math.hypot(pointerX - lastPt.x, pointerY - lastPt.y) >= 3) {
+      trailPoints.push({ x: pointerX, y: pointerY, bornTs: now });
+      if (trailPoints.length > MAX_TRAIL_POINTS) {
+        trailPoints.shift();
       }
+    }
+
+    // 沿軌跡每移動約 30px 隨機輕微飄散 1 顆微型四角星塵
+    if (Math.hypot(pointerX - lastSparkleX, pointerY - lastSparkleY) >= 30) {
+      lastSparkleX = pointerX;
+      lastSparkleY = pointerY;
+      spawnTrailSparkle(pointerX, pointerY, now);
     }
 
     updateHoverState(event.target);
@@ -1329,7 +1655,15 @@ const fxEngine = (() => {
 
     if (!shouldRun) {
       pointerVisible = false;
-      dom.fxCursorSvg?.classList.remove('is-visible', 'is-hovering', 'is-pressing', 'is-text-input');
+      dom.fxCursorSvg?.classList.remove(
+        'is-visible',
+        'is-hovering',
+        'is-hovering-lucky',
+        'is-hovering-steamdb',
+        'is-hovering-emerald',
+        'is-pressing',
+        'is-text-input'
+      );
       clearTrail();
       clearBursts();
       if (rafId !== null) {

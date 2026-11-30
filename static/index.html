@@ -453,66 +453,39 @@
     </symbol>
   </svg>
 
-  <!-- 全站互動視覺特效覆蓋層（純 SVG 纖細星塵拖尾、點擊粒子池、經典箭頭/小手游標） -->
+  <!-- 全站互動視覺特效覆蓋層（像素對齊純 SVG 流光絲帶、3 層次點擊粒子池、雙切面水晶摺紙鼠標） -->
   <div id="fx-overlay" class="fx-overlay" aria-hidden="true">
-    <svg id="fx-trail-svg" class="fx-layer-svg" viewBox="0 0 100 100" preserveAspectRatio="none">
-      <defs>
-        <linearGradient id="fx-trail-grad" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stop-color="currentColor" stop-opacity="0"/>
-          <stop offset="100%" stop-color="currentColor" stop-opacity="0.65"/>
-        </linearGradient>
-      </defs>
-      <polyline id="fx-trail-line" fill="none" stroke="url(#fx-trail-grad)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" points=""/>
-      <g id="fx-trail-dots"></g>
+    <svg id="fx-trail-svg" class="fx-layer-svg">
+      <g id="fx-trail-segments"></g>
+      <g id="fx-trail-sparkles"></g>
     </svg>
 
-    <svg id="fx-burst-svg" class="fx-layer-svg" viewBox="0 0 100 100" preserveAspectRatio="none">
+    <svg id="fx-burst-svg" class="fx-layer-svg">
       <g id="fx-burst-pool"></g>
     </svg>
 
-    <svg id="fx-cursor-svg" class="fx-cursor-svg" width="32" height="32" viewBox="0 0 32 32">
+    <svg id="fx-cursor-svg" class="fx-cursor-svg" width="28" height="28" viewBox="0 0 28 28">
       <defs>
-        <linearGradient id="fx-arrow-grad" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stop-color="var(--fx-cursor-top)"/>
-          <stop offset="100%" stop-color="var(--fx-cursor-bottom)"/>
+        <linearGradient id="fx-crystal-light" x1="0" y1="0" x2="0.8" y2="1">
+          <stop offset="0%" stop-color="var(--fx-crystal-light-a)"/>
+          <stop offset="100%" stop-color="var(--fx-crystal-light-b)"/>
+        </linearGradient>
+        <linearGradient id="fx-crystal-dark" x1="0" y1="0" x2="1" y2="0.8">
+          <stop offset="0%" stop-color="var(--fx-crystal-dark-a)"/>
+          <stop offset="100%" stop-color="var(--fx-crystal-dark-b)"/>
         </linearGradient>
       </defs>
-      <!-- 經典 macOS 質感純 SVG 箭頭指針（尖端熱點精準鎖定於 (2, 2)） -->
-      <g class="fx-cursor-arrow">
-        <path
-          d="M2.2 2.2 L2.2 22.8 L7.7 17.5 L11.1 25.1 C11.6 26.2 12.9 26.7 14.0 26.2 C15.1 25.7 15.6 24.4 15.1 23.3 L11.7 15.8 L19.1 15.1 Z"
-          fill="url(#fx-arrow-grad)"
-          stroke="var(--fx-cursor-outline)"
-          stroke-width="1.8"
-          stroke-linejoin="round"
-        />
-        <path
-          d="M4.2 5.9 L4.2 17.8"
-          fill="none"
-          stroke="#ffffff"
-          stroke-opacity="0.45"
-          stroke-width="1.1"
-          stroke-linecap="round"
-        />
+      <!-- Hover 互動元素時於指尖 (2, 2) 正下方浮現的細緻微光點與極細旋轉小菱形光標 -->
+      <g class="fx-cursor-tip-beacon">
+        <circle class="fx-tip-glow" cx="2" cy="2" r="2.2" fill="currentColor"/>
+        <path class="fx-tip-diamond" d="M2 -3.2 L7.2 2 L2 7.2 L-3.2 2 Z" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/>
       </g>
-      <!-- Hover 互動元素時切換為精緻純 SVG 指向小手（食指尖端精準對齊 (2, 2) 熱點） -->
-      <g class="fx-cursor-hand" transform="translate(-8 -0.6)">
-        <circle class="fx-hand-spark" cx="10.2" cy="2.8" r="2.2" fill="currentColor" fill-opacity="0.32"/>
-        <path
-          d="M8.5 13.6 L8.5 4.4 C8.5 3.1 9.3 2.2 10.3 2.2 C11.3 2.2 12.1 3.1 12.1 4.4 L12.1 10.8 C12.4 9.8 13.2 9.3 14.1 9.4 C15.0 9.5 15.6 10.2 15.7 11.2 C16.0 10.3 16.8 9.9 17.6 10.1 C18.5 10.3 19.0 11.0 19.1 12.0 C19.5 11.4 20.2 11.2 20.9 11.5 C21.7 11.8 22.1 12.6 22.1 13.6 L22.1 17.5 C22.1 20.6 20.5 23.0 18.8 24.8 L11.2 24.8 C9.8 23.2 7.2 19.6 5.2 17.0 C4.5 16.0 4.7 14.7 5.6 14.2 C6.4 13.7 7.4 14.0 8.5 15.2 Z"
-          fill="var(--fx-hand-fill)"
-          stroke="currentColor"
-          stroke-width="1.75"
-          stroke-linejoin="round"
-        />
-        <path
-          d="M12.1 11.4 L12.1 14.8 M15.7 11.8 L15.7 15.0 M19.1 12.5 L19.1 15.3"
-          fill="none"
-          stroke="currentColor"
-          stroke-opacity="0.45"
-          stroke-width="1.2"
-          stroke-linecap="round"
-        />
+      <!-- 雙切面水晶幾何摺紙箭頭（尖端熱點精準鎖定於 (2, 2)） -->
+      <g class="fx-cursor-crystal">
+        <path d="M2 2 L9.8 22.8 L12.8 14.2 Z" fill="url(#fx-crystal-light)"/>
+        <path d="M2 2 L12.8 14.2 L21.4 11.2 Z" fill="url(#fx-crystal-dark)"/>
+        <path d="M2 2 L9.8 22.8 L12.8 14.2 L21.4 11.2 Z" fill="none" stroke="var(--fx-cursor-outline)" stroke-width="1.5" stroke-linejoin="round"/>
+        <line x1="2.7" y1="2.7" x2="12.5" y2="13.8" stroke="#ffffff" stroke-opacity="0.78" stroke-width="0.95" stroke-linecap="round"/>
       </g>
     </svg>
   </div>

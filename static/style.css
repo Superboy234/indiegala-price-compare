@@ -116,14 +116,15 @@
   --slider-thumb-border: #1d4ed8;
   --slider-thumb-focus: #0f172a;
 
-  /* 游標與視覺特效主色（經典高對比箭頭與指向小手） */
-  --fx-cursor-color: #1d4ed8;
-  --fx-cursor-hover: #2563eb;
-  --fx-cursor-top: #0f172a;
-  --fx-cursor-bottom: #1d4ed8;
-  --fx-cursor-outline: #ffffff;
-  --fx-hand-fill: #ffffff;
-  --fx-trail-color: #2563eb;
+  /* 游標與視覺特效主色（雙切面水晶幾何摺紙指針） */
+  --fx-cursor-color: #2563eb;
+  --fx-cursor-hover: #0ea5e9;
+  --fx-crystal-light-a: #60a5fa;
+  --fx-crystal-light-b: #2563eb;
+  --fx-crystal-dark-a: #1d4ed8;
+  --fx-crystal-dark-b: #1e3a8a;
+  --fx-cursor-outline: #0f172a;
+  --fx-trail-color: #3b82f6;
 
   /* 低耗能純 SVG 動態幾何背景配色（淺色：高辨識度藍青翡翠，透明度 0.25-0.43） */
   --geo-stroke-a: #2563eb;
@@ -251,11 +252,12 @@
 
     --fx-cursor-color: #60a5fa;
     --fx-cursor-hover: #38bdf8;
-    --fx-cursor-top: #f8fafc;
-    --fx-cursor-bottom: #93c5fd;
-    --fx-cursor-outline: #0b1120;
-    --fx-hand-fill: #0f172a;
-    --fx-trail-color: #60a5fa;
+    --fx-crystal-light-a: #e0f2fe;
+    --fx-crystal-light-b: #60a5fa;
+    --fx-crystal-dark-a: #38bdf8;
+    --fx-crystal-dark-b: #1d4ed8;
+    --fx-cursor-outline: #f8fafc;
+    --fx-trail-color: #38bdf8;
 
     --geo-stroke-a: #38bdf8;
     --geo-stroke-b: #34d399;
@@ -374,11 +376,12 @@
 
   --fx-cursor-color: #60a5fa;
   --fx-cursor-hover: #38bdf8;
-  --fx-cursor-top: #f8fafc;
-  --fx-cursor-bottom: #93c5fd;
-  --fx-cursor-outline: #0b1120;
-  --fx-hand-fill: #0f172a;
-  --fx-trail-color: #60a5fa;
+  --fx-crystal-light-a: #e0f2fe;
+  --fx-crystal-light-b: #60a5fa;
+  --fx-crystal-dark-a: #38bdf8;
+  --fx-crystal-dark-b: #1d4ed8;
+  --fx-cursor-outline: #f8fafc;
+  --fx-trail-color: #38bdf8;
 
   --geo-stroke-a: #38bdf8;
   --geo-stroke-b: #34d399;
@@ -480,13 +483,14 @@
     --slider-thumb-border: light-dark(#1d4ed8, #60a5fa);
     --slider-thumb-focus: light-dark(#0f172a, #f8fafc);
 
-    --fx-cursor-color: light-dark(#1d4ed8, #60a5fa);
-    --fx-cursor-hover: light-dark(#2563eb, #38bdf8);
-    --fx-cursor-top: light-dark(#0f172a, #f8fafc);
-    --fx-cursor-bottom: light-dark(#1d4ed8, #93c5fd);
-    --fx-cursor-outline: light-dark(#ffffff, #0b1120);
-    --fx-hand-fill: light-dark(#ffffff, #0f172a);
-    --fx-trail-color: light-dark(#2563eb, #60a5fa);
+    --fx-cursor-color: light-dark(#2563eb, #60a5fa);
+    --fx-cursor-hover: light-dark(#0ea5e9, #38bdf8);
+    --fx-crystal-light-a: light-dark(#60a5fa, #e0f2fe);
+    --fx-crystal-light-b: light-dark(#2563eb, #60a5fa);
+    --fx-crystal-dark-a: light-dark(#1d4ed8, #38bdf8);
+    --fx-crystal-dark-b: light-dark(#1e3a8a, #1d4ed8);
+    --fx-cursor-outline: light-dark(#0f172a, #f8fafc);
+    --fx-trail-color: light-dark(#3b82f6, #38bdf8);
 
     --geo-stroke-a: light-dark(#2563eb, #38bdf8);
     --geo-stroke-b: light-dark(#0284c7, #34d399);
@@ -835,21 +839,21 @@ body.fx-enabled .fx-overlay {
 
 .fx-layer-svg {
   position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  top: 0;
+  left: 0;
+  display: block;
   pointer-events: none;
   color: var(--fx-trail-color);
   overflow: visible;
 }
 
-/* 經典純 SVG 鼠標指針：熱點 (2, 2) 精準對齊真實游標座標，零偏移、無外圍虛線環 */
+/* 雙切面水晶幾何摺紙鼠標：尖端熱點 (2, 2) 1:1 精準對齊真實游標座標 */
 .fx-cursor-svg {
   position: fixed;
   top: 0;
   left: 0;
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   margin-left: -2px;
   margin-top: -2px;
   transform-origin: 2px 2px;
@@ -858,8 +862,8 @@ body.fx-enabled .fx-overlay {
   color: var(--fx-cursor-color);
   opacity: 0;
   will-change: transform, opacity;
-  filter: drop-shadow(0 2px 4px rgba(15, 23, 42, 0.34));
-  transition: opacity 0.12s ease, color 0.14s ease;
+  filter: drop-shadow(0 2px 5px rgba(15, 23, 42, 0.32));
+  transition: opacity 0.12s ease, color 0.16s ease;
 }
 
 .fx-cursor-svg.is-visible {
@@ -870,50 +874,104 @@ body.fx-enabled .fx-overlay {
   opacity: 0 !important;
 }
 
-.fx-cursor-arrow,
-.fx-cursor-hand {
+.fx-cursor-crystal {
   transform-origin: 2px 2px;
-  transition: opacity 0.12s ease, transform 0.12s var(--ease-spring);
+  transition: transform 0.16s var(--ease-spring);
 }
 
-.fx-cursor-arrow {
-  opacity: 1;
-}
-
-.fx-cursor-hand {
+.fx-cursor-tip-beacon {
+  transform-origin: 2px 2px;
   opacity: 0;
+  transform: scale(0.4);
+  transition: opacity 0.16s ease, transform 0.2s var(--ease-spring);
 }
 
+.fx-tip-glow {
+  transform-origin: 2px 2px;
+  opacity: 0.72;
+}
+
+.fx-tip-diamond {
+  transform-origin: 2px 2px;
+}
+
+/* Hover 互動元素：水晶指針高亮變色 + 輕盈 scale(1.08) + 指尖微光呼吸點與細菱形慢轉光標 */
 .fx-cursor-svg.is-hovering {
   color: var(--fx-cursor-hover);
+  --fx-crystal-light-a: #7dd3fc;
+  --fx-crystal-light-b: #38bdf8;
+  --fx-crystal-dark-a: #0ea5e9;
+  --fx-crystal-dark-b: #2563eb;
 }
 
-.fx-cursor-svg.is-hovering .fx-cursor-arrow {
-  opacity: 0;
+.fx-cursor-svg.is-hovering .fx-cursor-crystal {
+  transform: scale(1.08);
 }
 
-.fx-cursor-svg.is-hovering .fx-cursor-hand {
+.fx-cursor-svg.is-hovering .fx-cursor-tip-beacon {
   opacity: 1;
+  transform: scale(1);
+}
+
+.fx-cursor-svg.is-hovering .fx-tip-glow {
+  animation: fx-tip-breathe 1.6s ease-in-out infinite;
+}
+
+.fx-cursor-svg.is-hovering .fx-tip-diamond {
+  animation: fx-tip-spin 4.2s linear infinite;
 }
 
 .fx-cursor-svg.is-hovering-lucky {
   color: #f59e0b;
+  --fx-crystal-light-a: #fef08a;
+  --fx-crystal-light-b: #fbbf24;
+  --fx-crystal-dark-a: #f59e0b;
+  --fx-crystal-dark-b: #d97706;
 }
 
 .fx-cursor-svg.is-hovering-steamdb {
   color: #06b6d4;
+  --fx-crystal-light-a: #a5f3fc;
+  --fx-crystal-light-b: #22d3ee;
+  --fx-crystal-dark-a: #06b6d4;
+  --fx-crystal-dark-b: #0284c7;
 }
 
 .fx-cursor-svg.is-hovering-emerald {
   color: #10b981;
+  --fx-crystal-light-a: #a7f3d0;
+  --fx-crystal-light-b: #34d399;
+  --fx-crystal-dark-a: #10b981;
+  --fx-crystal-dark-b: #047857;
 }
 
-.fx-cursor-svg.is-pressing .fx-cursor-arrow {
-  transform: scale(0.9);
+.fx-cursor-svg.is-pressing .fx-cursor-crystal {
+  transform: scale(0.88);
 }
 
-.fx-cursor-svg.is-pressing .fx-cursor-hand {
-  transform: translate(-8px, -0.6px) scale(0.9);
+.fx-cursor-svg.is-pressing .fx-cursor-tip-beacon {
+  transform: scale(0.75);
+}
+
+@keyframes fx-tip-breathe {
+  0%,
+  100% {
+    transform: scale(0.85);
+    opacity: 0.6;
+  }
+  50% {
+    transform: scale(1.3);
+    opacity: 0.95;
+  }
+}
+
+@keyframes fx-tip-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 /* 僅在開啟自訂游標、且無任何原生 <dialog open> 時才隱藏系統游標（雙重保護） */
