@@ -1768,22 +1768,37 @@ class TestFrontendModernWebCompliance(unittest.TestCase):
             "幾何背景嚴禁使用高耗能 SVG <filter> / feGaussianBlur",
         )
 
-        # 雙切面水晶幾何摺紙純 SVG 鼠標＋1:1 像素雙層極光流光軌跡（不可殘留舊版虛線大圓環或畸形手套，且不可使用 preserveAspectRatio="none"）
+        # 雙切面水晶幾何摺紙純 SVG 鼠標＋1:1 像素雙層極光流光軌跡＋中鍵液態玻璃錨點＋獨立背景貓咪圖層
         self.assertIn("fx-cursor-crystal", self.html_no_comments)
         self.assertIn("fx-cursor-tip-beacon", self.html_no_comments)
         self.assertIn("fx-trail-glow-segments", self.html_no_comments)
         self.assertIn("fx-trail-segments", self.html_no_comments)
+        self.assertIn("fx-autoscroll-anchor", self.html_no_comments)
+        self.assertIn('id="fx-cat-layer"', self.html_no_comments)
         self.assertNotIn("fx-cursor-ring", self.html_no_comments)
         self.assertNotIn("fx-cursor-hand", self.html_no_comments)
         self.assertIn('href="style.css"', self.html_no_comments)
         self.assertIn('src="app.js"', self.html_no_comments)
         self.assertNotIn('href="/style.css"', self.html_no_comments)
         self.assertNotIn('src="/app.js"', self.html_no_comments)
+
+        # 驗證 #fx-cat-layer 位於 .bg-geo-layer 之後與 <header> 之前，且 #fx-cat-svg 位於 #fx-cat-layer 內
+        bg_pos = self.html_no_comments.find('class="bg-geo-layer"')
+        cat_layer_pos = self.html_no_comments.find('id="fx-cat-layer"')
+        cat_svg_pos = self.html_no_comments.find('id="fx-cat-svg"')
+        header_pos = self.html_no_comments.find("<header")
+        overlay_pos = self.html_no_comments.find('id="fx-overlay"')
+        self.assertTrue(
+            0 <= bg_pos < cat_layer_pos < cat_svg_pos < overlay_pos < header_pos,
+            "背景貓咪圖層 #fx-cat-layer / #fx-cat-svg 必須位於 .bg-geo-layer 之後、#fx-overlay 與 <header> 之前",
+        )
         fx_overlay_match = re.search(
             r'<div\b[^>]*\bid=["\']fx-overlay["\'][\s\S]*?</div>',
             self.html_no_comments,
         )
         self.assertIsNotNone(fx_overlay_match, "缺少 #fx-overlay 容器")
+        self.assertNotIn("fx-cat-svg", fx_overlay_match.group(0), "#fx-cat-svg 不應留在前景 #fx-overlay 內")
+        self.assertIn("fx-autoscroll-anchor", fx_overlay_match.group(0), "#fx-autoscroll-anchor 應位於 #fx-overlay 內")
         self.assertNotIn(
             'preserveAspectRatio="none"',
             fx_overlay_match.group(0),
@@ -1836,6 +1851,15 @@ class TestFrontendModernWebCompliance(unittest.TestCase):
                     r"\btr\b",
                     f"效能紅線：絕不可對表格列 tr 套用 backdrop-filter：{sel.strip()}",
                 )
+
+        # [hidden] 強制覆蓋 flex/grid 規則、背景貓咪圖層與中鍵自動捲動錨點樣式
+        self.assertRegex(
+            self.css_no_comments,
+            r"\[hidden\]\s*\{[^}]*display\s*:\s*none\s*!important",
+            "style.css 必須定義 [hidden] { display: none !important; } 防止 flex/grid 蓋掉隱藏屬性",
+        )
+        self.assertIn(".fx-cat-layer", self.css_no_comments)
+        self.assertIn(".fx-autoscroll-anchor", self.css_no_comments)
 
         # 低耗能純 SVG 幾何背景層與降級／暫停保護
         self.assertIn(".bg-geo-layer", self.css_no_comments)
@@ -1890,7 +1914,15 @@ class TestFrontendModernWebCompliance(unittest.TestCase):
             "staticPickLucky",
             "buildStaticCsvString",
             "CAT_MAX_SPEED = 456",
+            "CAT_FOLLOW_OFFSET_X = 26",
+            "CAT_FOLLOW_OFFSET_Y = 20",
+            "CAT_RUN_START_DIST = 42",
             "BURST_DURATION_MS = 780",
+            "AUTOSCROLL_DEADZONE",
+            "startAutoScroll",
+            "stopAutoScroll",
+            "fx-autoscroll-anchor",
+            "window.scrollBy",
             "handleMouseDown",
         ):
             self.assertIn(required_token, self.js, f"app.js 缺少必要邏輯標記：{required_token}")

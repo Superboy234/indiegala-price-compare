@@ -116,7 +116,7 @@
   --slider-thumb-border: #1d4ed8;
   --slider-thumb-focus: #0f172a;
 
-  /* 游標與視覺特效主色（雙切面水晶幾何摺紙指針） */
+  /* 游標與視覺特效主色（雙切面水晶幾何摺紙指針與液態玻璃中鍵捲動錨點） */
   --fx-cursor-color: #2563eb;
   --fx-cursor-hover: #0ea5e9;
   --fx-crystal-light-a: #60a5fa;
@@ -125,6 +125,9 @@
   --fx-crystal-dark-b: #1e3a8a;
   --fx-cursor-outline: #0f172a;
   --fx-trail-color: #3b82f6;
+  --fx-as-bg: rgba(255, 255, 255, 0.86);
+  --fx-as-border: rgba(37, 99, 235, 0.55);
+  --fx-as-accent: #1d4ed8;
 
   /* 小雪風純 SVG 白貓夥伴配色（淺色：清晰溫潤藍灰描邊與柔和微陰影） */
   --fx-cat-outline: #334155;
@@ -268,6 +271,9 @@
     --fx-crystal-dark-b: #1d4ed8;
     --fx-cursor-outline: #f8fafc;
     --fx-trail-color: #38bdf8;
+    --fx-as-bg: rgba(15, 23, 42, 0.82);
+    --fx-as-border: rgba(56, 189, 248, 0.65);
+    --fx-as-accent: #38bdf8;
 
     --fx-cat-outline: #1e293b;
     --fx-cat-fur-shade: #d7e6fc;
@@ -402,6 +408,9 @@
   --fx-crystal-dark-b: #1d4ed8;
   --fx-cursor-outline: #f8fafc;
   --fx-trail-color: #38bdf8;
+  --fx-as-bg: rgba(15, 23, 42, 0.82);
+  --fx-as-border: rgba(56, 189, 248, 0.65);
+  --fx-as-accent: #38bdf8;
 
   --fx-cat-outline: #1e293b;
   --fx-cat-fur-shade: #d7e6fc;
@@ -521,6 +530,9 @@
     --fx-crystal-dark-b: light-dark(#1e3a8a, #1d4ed8);
     --fx-cursor-outline: light-dark(#0f172a, #f8fafc);
     --fx-trail-color: light-dark(#3b82f6, #38bdf8);
+    --fx-as-bg: light-dark(rgba(255, 255, 255, 0.86), rgba(15, 23, 42, 0.82));
+    --fx-as-border: light-dark(rgba(37, 99, 235, 0.55), rgba(56, 189, 248, 0.65));
+    --fx-as-accent: light-dark(#1d4ed8, #38bdf8);
 
     --fx-cat-outline: light-dark(#334155, #1e293b);
     --fx-cat-fur-shade: light-dark(#dce8f8, #d7e6fc);
@@ -542,6 +554,11 @@
 *::before,
 *::after {
   box-sizing: border-box;
+}
+
+/* 確保所有帶 display: flex / grid 的元件在設定 hidden 屬性時 100% 收合隱藏 */
+[hidden] {
+  display: none !important;
 }
 
 .svg-sprite {
@@ -879,6 +896,7 @@ html[data-fx="off"] .fx-cat-svg * {
   animation: none !important;
 }
 
+html[data-fx="off"] .fx-cat-layer,
 html[data-fx="off"] .fx-cat-svg {
   display: none !important;
 }
@@ -893,6 +911,21 @@ html.is-tab-hidden .fx-cat-svg * {
 /* ==========================================================================
    全站純 SVG 特效覆蓋層、小雪風白貓夥伴、水晶鼠標與 <dialog open> Top-Layer 保護
    ========================================================================== */
+
+/* 獨立背景貓咪圖層（位於幾何背景上方、Liquid Glass 卡片與前景內容之下，透出夢幻磨砂剪影且永不擋點擊） */
+.fx-cat-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+body.fx-enabled .fx-cat-layer {
+  opacity: 1;
+}
 
 .fx-overlay {
   position: fixed;
@@ -1127,6 +1160,44 @@ body.fx-enabled .fx-overlay {
   }
 }
 
+/* 純 SVG 液態玻璃中鍵自動捲動錨點（不觸發系統四向游標覆蓋） */
+.fx-autoscroll-anchor {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 32px;
+  height: 32px;
+  margin-left: -16px;
+  margin-top: -16px;
+  pointer-events: none;
+  overflow: visible;
+  opacity: 0;
+  will-change: transform, opacity;
+  filter: drop-shadow(0 3px 10px rgba(15, 23, 42, 0.28));
+  transition: opacity 0.14s ease;
+}
+
+.fx-autoscroll-anchor.is-visible {
+  opacity: 1;
+}
+
+.fx-autoscroll-anchor .fx-as-arrow-up,
+.fx-autoscroll-anchor .fx-as-arrow-down {
+  opacity: 0.55;
+  transition: opacity 0.12s ease, transform 0.12s ease;
+  transform-origin: 16px 16px;
+}
+
+.fx-autoscroll-anchor.is-scroll-up .fx-as-arrow-up {
+  opacity: 1;
+  transform: translateY(-1.5px);
+}
+
+.fx-autoscroll-anchor.is-scroll-down .fx-as-arrow-down {
+  opacity: 1;
+  transform: translateY(1.5px);
+}
+
 /* 雙切面水晶幾何摺紙鼠標：尖端熱點 (2, 2) 1:1 精準對齊真實游標座標 */
 .fx-cursor-svg {
   position: fixed;
@@ -1270,12 +1341,14 @@ body.fx-cursor-active:not(.has-open-dialog):not(:has(dialog[open])) input[type="
   cursor: none;
 }
 
-/* 任何原生 <dialog> 開啟時立即隱藏自訂游標、小貓與拖尾並確保系統游標 100% 可見 */
+/* 任何原生 <dialog> 開啟時立即隱藏自訂游標、小貓、中鍵捲動錨點與拖尾並確保系統游標 100% 可見 */
 body.has-open-dialog .fx-cursor-svg,
 body.has-open-dialog .fx-cat-svg,
+body.has-open-dialog .fx-autoscroll-anchor,
 body.has-open-dialog #fx-trail-svg,
 body:has(dialog[open]) .fx-cursor-svg,
 body:has(dialog[open]) .fx-cat-svg,
+body:has(dialog[open]) .fx-autoscroll-anchor,
 body:has(dialog[open]) #fx-trail-svg {
   opacity: 0 !important;
   visibility: hidden !important;
@@ -1288,7 +1361,8 @@ body:has(dialog[open]) .fx-cat-svg * {
 
 /* 觸控裝置或粗指標裝置永遠保留系統預設行為並隱藏覆蓋層 */
 @media (pointer: coarse) {
-  .fx-overlay {
+  .fx-overlay,
+  .fx-cat-layer {
     display: none !important;
   }
 
@@ -4220,7 +4294,8 @@ th[aria-sort="descending"] .sort-ico-desc {
     animation: none !important;
   }
 
-  .fx-overlay {
+  .fx-overlay,
+  .fx-cat-layer {
     display: none !important;
   }
 

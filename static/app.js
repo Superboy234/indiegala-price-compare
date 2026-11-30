@@ -875,7 +875,7 @@ const dom = {
   luckySteamdbLink: document.getElementById('lucky-steamdb-link'),
   luckyStoreLink: document.getElementById('lucky-store-link'),
 
-  // 視覺特效覆蓋層
+  // 視覺特效覆蓋層與背景貓咪圖層
   fxOverlay: document.getElementById('fx-overlay'),
   fxTrailSvg: document.getElementById('fx-trail-svg'),
   fxTrailGlowSegments: document.getElementById('fx-trail-glow-segments'),
@@ -883,7 +883,9 @@ const dom = {
   fxTrailSparkles: document.getElementById('fx-trail-sparkles'),
   fxBurstSvg: document.getElementById('fx-burst-svg'),
   fxBurstPool: document.getElementById('fx-burst-pool'),
+  fxCatLayer: document.getElementById('fx-cat-layer'),
   fxCatSvg: document.getElementById('fx-cat-svg'),
+  fxAutoscrollAnchor: document.getElementById('fx-autoscroll-anchor'),
   fxCursorSvg: document.getElementById('fx-cursor-svg'),
 };
 
@@ -1112,14 +1114,14 @@ const fxEngine = (() => {
   const BURST_DIAMONDS = 4;
   const BURST_DOTS = 4;
 
-  // 小雪風白貓夥伴物理與停機常數（保留安全 84px 停靠與 60px 避讓淨空，追逐速度調整為 760*0.6 = 456 px/s）
-  const CAT_FOLLOW_OFFSET_X = 66;
-  const CAT_FOLLOW_OFFSET_Y = 52; // 中心距指尖約 84px（貓體邊緣淨空約 60px），完全不遮擋點擊目標
-  const CAT_SAFE_DIST = Math.hypot(CAT_FOLLOW_OFFSET_X, CAT_FOLLOW_OFFSET_Y); // 約 84.02px
-  const CAT_SAFE_MIN_CLEARANCE = 64; // 視口四邊界自動翻折時亦確保與指尖保持 >= 64px
-  const CAT_RUN_START_DIST = 98; // 局部小範圍微調點擊時靜坐觀看，移遠超過 98px 才跟隨
-  const CAT_AVOID_MIN_DIST = 60; // 滑鼠逼近至 60px 內時主動往反方向或斜後方避讓到 84px 安全點
-  const CAT_STEER_BUFFER_DIST = 78; // 追逐途中提前平滑繞開游標禁區的感應半徑
+  // 小雪風白貓夥伴物理與停機常數（位於背景毛玻璃後方，親密貼近鼠標約 33px 且永不擋前景點擊，追逐極速 456 px/s）
+  const CAT_FOLLOW_OFFSET_X = 26;
+  const CAT_FOLLOW_OFFSET_Y = 20; // 中心距指尖約 32.8px，黏在游標旁又於毛玻璃下方絕不擋點擊
+  const CAT_SAFE_DIST = Math.hypot(CAT_FOLLOW_OFFSET_X, CAT_FOLLOW_OFFSET_Y); // 約 32.80px
+  const CAT_SAFE_MIN_CLEARANCE = 24; // 視口邊界翻折時保持自然距離
+  const CAT_RUN_START_DIST = 42; // 滑鼠稍移就歡快黏上來追
+  const CAT_AVOID_MIN_DIST = 16; // 僅在游標幾乎重疊貓咪中心時輕微讓開
+  const CAT_STEER_BUFFER_DIST = 28; // 平滑繞行感應半徑
   const CAT_SETTLE_DIST = 2.4;
   const CAT_SETTLE_SPEED = 18;
   const CAT_IDLE_RAF_GRACE_MS = 300;
@@ -1128,6 +1130,11 @@ const fxEngine = (() => {
   const CAT_AVOID_GAIN = 6.8; // 主動避讓時輕快讓位的起步增益
   const CAT_VELOCITY_SMOOTH = 10.5; // 幀率無關阻尼平滑係數
   const CAT_EDGE_MARGIN = 32;
+
+  // 純 SVG 液態玻璃中鍵自動捲動常數（支援單擊鎖定與按住拖曳雙手勢）
+  const AUTOSCROLL_DEADZONE = 12;
+  const AUTOSCROLL_CLICK_MAX_MS = 240;
+  const AUTOSCROLL_CLICK_MAX_DIST = 8;
 
   // 高飽和雙主題點擊粒子色盤：淺色背景採深飽和寶石色防止被白底吃掉，深色背景採高亮度霓虹色
   const SEMANTIC_PALETTES_LIGHT = {
@@ -1208,6 +1215,16 @@ const fxEngine = (() => {
 
   const burstSlots = [];
   let nextBurstSlot = 0;
+
+  // 純 SVG 液態玻璃中鍵自動捲動狀態
+  let autoScrollActive = false;
+  let autoScrollMode = null; // 'holding' | 'locked'
+  let autoScrollAnchorX = 0;
+  let autoScrollAnchorY = 0;
+  let autoScrollStartTs = 0;
+  let autoScrollMovedBeyondDrag = false;
+  let autoScrollHorizEl = null;
+  let suppressNextClick = false;
 
   function cacheCatNodesOnce() {
     if (catNodes || !dom.fxCatSvg) return;
@@ -2287,9 +2304,84 @@ const fxEngine = (() => {
       }
     }
 
+    // 2.5 純 SVG 液態玻璃中鍵自動捲動（超過 12px 死區後平滑加速捲動，幀率無關）
+    if (autoScrollActive) {
+      if (dialogOpen) {
+        stopAutoScroll();
+      } else {
+        keepRunning = true;
+        const frameScale = dt * 60;
+        const dy = pointerY - autoScrollAnchorY;
+        const absDy = Math.abs(dy);
+        let vy = 0;
+        if (absDy > AUTOSCROLL_DEADZONE) {
+          vy =
+            Math.sign(dy) *
+            Math.min(48, Math.pow((absDy - AUTOSCROLL_DEADZONE) / 14, 1.55) * 4.5) *
+            frameScale;
+          window.scrollBy(0, vy);
+        }
+        dom.fxAutoscrollAnchor?.classList.toggle('is-scroll-up', dy < -AUTOSCROLL_DEADZONE);
+        dom.fxAutoscrollAnchor?.classList.toggle('is-scroll-down', dy > AUTOSCROLL_DEADZONE);
+
+        if (autoScrollHorizEl && autoScrollHorizEl.isConnected) {
+          const dx = pointerX - autoScrollAnchorX;
+          const absDx = Math.abs(dx);
+          if (absDx > 24) {
+            const vx =
+              Math.sign(dx) *
+              Math.min(36, Math.pow((absDx - 24) / 16, 1.45) * 3.5) *
+              frameScale;
+            autoScrollHorizEl.scrollLeft += vx;
+          }
+        }
+      }
+    }
+
     if (keepRunning) {
       rafId = requestAnimationFrame(tick);
     }
+  }
+
+  function findHorizontalScrollContainer(targetEl) {
+    let cur = targetEl instanceof Element ? targetEl : null;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      if (cur.scrollWidth > cur.clientWidth + 2) {
+        const overflowX = window.getComputedStyle(cur).overflowX;
+        if (overflowX === 'auto' || overflowX === 'scroll') {
+          return cur;
+        }
+      }
+      cur = cur.parentElement;
+    }
+    return null;
+  }
+
+  function startAutoScroll(x, y, targetEl) {
+    autoScrollActive = true;
+    autoScrollMode = 'holding';
+    autoScrollAnchorX = x;
+    autoScrollAnchorY = y;
+    autoScrollStartTs = performance.now();
+    autoScrollMovedBeyondDrag = false;
+    autoScrollHorizEl = findHorizontalScrollContainer(targetEl);
+    pointerX = x;
+    pointerY = y;
+    if (dom.fxAutoscrollAnchor) {
+      dom.fxAutoscrollAnchor.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+      dom.fxAutoscrollAnchor.classList.remove('is-scroll-up', 'is-scroll-down');
+      dom.fxAutoscrollAnchor.classList.add('is-visible');
+    }
+    ensureLoop();
+  }
+
+  function stopAutoScroll() {
+    if (!autoScrollActive) return;
+    autoScrollActive = false;
+    autoScrollMode = null;
+    autoScrollMovedBeyondDrag = false;
+    autoScrollHorizEl = null;
+    dom.fxAutoscrollAnchor?.classList.remove('is-visible', 'is-scroll-up', 'is-scroll-down');
   }
 
   function syncCursorActiveState() {
@@ -2297,7 +2389,9 @@ const fxEngine = (() => {
     const dialogOpen = hasAnyOpenDialog();
     document.body.classList.toggle('fx-cursor-active', active);
     document.body.classList.toggle('has-open-dialog', dialogOpen);
-    if (!dialogOpen && pointerVisible) {
+    if (dialogOpen) {
+      stopAutoScroll();
+    } else if (pointerVisible) {
       dom.fxCursorSvg?.classList.add('is-visible');
     }
   }
@@ -2305,6 +2399,7 @@ const fxEngine = (() => {
   function handlePointerMove(event) {
     if (!active || event.pointerType !== 'mouse') return;
     if (hasAnyOpenDialog()) {
+      stopAutoScroll();
       syncDialogCursorGuard();
       return;
     }
@@ -2312,6 +2407,15 @@ const fxEngine = (() => {
     const now = performance.now();
     pointerX = event.clientX;
     pointerY = event.clientY;
+
+    if (
+      autoScrollActive &&
+      autoScrollMode === 'holding' &&
+      Math.hypot(pointerX - autoScrollAnchorX, pointerY - autoScrollAnchorY) >=
+        AUTOSCROLL_CLICK_MAX_DIST
+    ) {
+      autoScrollMovedBeyondDrag = true;
+    }
 
     if (!pointerVisible) {
       pointerVisible = true;
@@ -2344,20 +2448,67 @@ const fxEngine = (() => {
     ensureLoop();
   }
 
-  // 修復 Windows 瀏覽器在非連結處按滑鼠中鍵觸發系統 Autoscroll 四向游標覆蓋自訂鼠標
+  // 純 SVG 液態玻璃自訂中鍵自動捲動：
+  // 僅於自訂鼠標啟用且無 <dialog> 開啟、且非 a[href] 連結時攔截系統醜黑四向游標並啟動平滑自動捲動；
+  // 支援單擊鎖定與按住拖曳雙手勢，並 100% 保留中鍵點擊連結開新分頁與特效關閉時原生態行為
   function handleMouseDown(event) {
     if (!active || hasAnyOpenDialog()) return;
+
+    if (autoScrollActive && autoScrollMode === 'locked') {
+      event.preventDefault();
+      stopAutoScroll();
+      if (event.button === 0) {
+        suppressNextClick = true;
+      }
+      syncCursorActiveState();
+      return;
+    }
+
     if (event.button === 1) {
       const inLink = event.target instanceof Element && Boolean(event.target.closest('a[href]'));
       if (!inLink) {
         event.preventDefault();
+        startAutoScroll(event.clientX, event.clientY, event.target);
       }
       syncCursorActiveState();
     }
   }
 
+  function handleWindowMouseUp(event) {
+    if (!autoScrollActive || autoScrollMode !== 'holding' || event.button !== 1) return;
+    const elapsed = performance.now() - autoScrollStartTs;
+    const dist = Math.hypot(pointerX - autoScrollAnchorX, pointerY - autoScrollAnchorY);
+    if (
+      elapsed < AUTOSCROLL_CLICK_MAX_MS &&
+      !autoScrollMovedBeyondDrag &&
+      dist < AUTOSCROLL_CLICK_MAX_DIST
+    ) {
+      // 單擊切換模式：原地輕點中鍵後放開，保持自動捲動鎖定
+      autoScrollMode = 'locked';
+    } else {
+      // 按住拖曳模式：放開中鍵立即停止捲動並隱藏錨點
+      stopAutoScroll();
+    }
+    syncCursorActiveState();
+  }
+
+  function handleDocumentClickCapture(event) {
+    if (suppressNextClick) {
+      suppressNextClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }
+
+  function handleAutoScrollKeyDown(event) {
+    if (autoScrollActive && event.key === 'Escape') {
+      stopAutoScroll();
+    }
+  }
+
   function handlePointerDown(event) {
     if (!active) return;
+    if (autoScrollActive) return;
     if (event.button === 1 && event.pointerType === 'mouse' && !hasAnyOpenDialog()) {
       syncCursorActiveState();
       return;
@@ -2382,7 +2533,13 @@ const fxEngine = (() => {
     syncDialogCursorGuard();
   }
 
+  function handleWindowBlur() {
+    stopAutoScroll();
+    handleMouseLeave();
+  }
+
   function handleMouseLeave() {
+    if (autoScrollActive && autoScrollMode === 'holding') return;
     pointerVisible = false;
     dom.fxCursorSvg?.classList.remove('is-visible', 'is-pressing', 'is-text-input');
     hideCatCompanion({ resetPosition: false });
@@ -2404,6 +2561,7 @@ const fxEngine = (() => {
     }
 
     if (!shouldRun) {
+      stopAutoScroll();
       pointerVisible = false;
       dom.fxCursorSvg?.classList.remove(
         'is-visible',
@@ -2429,19 +2587,25 @@ const fxEngine = (() => {
     buildPoolsOnce();
     window.addEventListener('resize', syncViewportBox, { passive: true });
     document.addEventListener('mousedown', handleMouseDown, { passive: false });
+    window.addEventListener('mouseup', handleWindowMouseUp, { passive: true });
+    document.addEventListener('click', handleDocumentClickCapture, true);
+    document.addEventListener('keydown', handleAutoScrollKeyDown);
     document.addEventListener('auxclick', syncCursorActiveState, { passive: true });
     document.addEventListener('pointermove', handlePointerMove, { passive: true });
     document.addEventListener('pointerdown', handlePointerDown, { passive: true });
     document.addEventListener('pointerup', handlePointerUp, { passive: true });
     document.addEventListener('mouseleave', handleMouseLeave);
     window.addEventListener('focus', handleWindowFocus);
-    window.addEventListener('blur', handleMouseLeave);
+    window.addEventListener('blur', handleWindowBlur);
 
     document.addEventListener('visibilitychange', () => {
       document.documentElement.classList.toggle('is-tab-hidden', document.hidden);
-      if (document.hidden && rafId !== null) {
-        cancelAnimationFrame(rafId);
-        rafId = null;
+      if (document.hidden) {
+        stopAutoScroll();
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
       }
     });
 
