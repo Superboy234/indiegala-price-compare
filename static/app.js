@@ -765,6 +765,7 @@ const dom = {
   fxTrailSparkles: document.getElementById('fx-trail-sparkles'),
   fxBurstSvg: document.getElementById('fx-burst-svg'),
   fxBurstPool: document.getElementById('fx-burst-pool'),
+  fxCatSvg: document.getElementById('fx-cat-svg'),
   fxCursorSvg: document.getElementById('fx-cursor-svg'),
 };
 
@@ -965,8 +966,9 @@ function hasAnyOpenDialog() {
 function syncDialogCursorGuard() {
   const open = hasAnyOpenDialog();
   document.body.classList.toggle('has-open-dialog', open);
-  if (open && dom.fxCursorSvg) {
-    dom.fxCursorSvg.classList.remove('is-visible', 'is-pressing');
+  if (open) {
+    dom.fxCursorSvg?.classList.remove('is-visible', 'is-pressing');
+    dom.fxCatSvg?.classList.remove('is-hopping', 'is-emote-heart', 'is-emote-star');
   }
 }
 
@@ -974,6 +976,7 @@ function syncDialogCursorGuard() {
    純 SVG 互動特效引擎：
    - 1:1 像素座標系（零縮放偏移）
    - 雙切面水晶幾何摺紙鼠標（指尖 (2,2) 零延遲貼合 + Hover 微光菱形）
+   - 小雪風純 SVG 白貓跟隨夥伴（平滑阻尼追逐、步頻自適應、停穩後自動移交純 CSS 待機並停機 rAF）
    - 指尖精準錨定 16 段時間衰減流光絲帶（漸粗漸亮，任意方向精準漸隱）+ 8 顆四角星塵
    - 3 層次複合純 SVG 點擊煙火（中心閃星 + 雙環錯時波紋 + 16 顆多型態物理微粒，4 槽位物件池零 GC）
    ========================================================================== */
@@ -989,6 +992,16 @@ const fxEngine = (() => {
   const BURST_STARS = 4;
   const BURST_DIAMONDS = 4;
   const BURST_DOTS = 4;
+
+  // 小雪風白貓夥伴物理與停機常數
+  const CAT_FOLLOW_OFFSET_X = 28;
+  const CAT_FOLLOW_OFFSET_Y = 20; // 距指尖約 34.4px，不遮擋點擊目標
+  const CAT_RUN_START_DIST = 38;
+  const CAT_AVOID_MIN_DIST = 20; // 滑鼠逼近時自動讓開到右後方，絕不壓住指尖
+  const CAT_SETTLE_DIST = 2.2;
+  const CAT_IDLE_RAF_GRACE_MS = 300;
+  const CAT_MAX_SPEED = 760;
+  const CAT_EDGE_MARGIN = 28;
 
   const SEMANTIC_PALETTES = {
     brand: ['#38bdf8', '#60a5fa', '#a78bfa', '#ffffff'],
@@ -1006,6 +1019,24 @@ const fxEngine = (() => {
   let lastSparkleX = -100;
   let lastSparkleY = -100;
 
+  // 小貓夥伴狀態
+  let catNodes = null;
+  let catInitialized = false;
+  let catVisible = false;
+  let catX = -100;
+  let catY = -100;
+  let catVx = 0;
+  let catVy = 0;
+  let catFacing = 1; // 1 = 朝右，-1 = 朝左
+  let catMode = 'idle'; // 'running' | 'idle'
+  let catRunPhase = 0;
+  let catLastTickTs = 0;
+  let catLastActivityTs = 0;
+  let catHopTimer = null;
+  let catEmoteTimer = null;
+  let catWasHoveringLucky = false;
+  let catLastLuckyEmoteTs = 0;
+
   const trailPoints = []; // { x, y, bornTs }
   const trailSegmentEls = [];
   const trailSparkles = [];
@@ -1013,6 +1044,123 @@ const fxEngine = (() => {
 
   const burstSlots = [];
   let nextBurstSlot = 0;
+
+  function cacheCatNodesOnce() {
+    if (catNodes || !dom.fxCatSvg) return;
+    catNodes = {
+      shadow: dom.fxCatSvg.querySelector('.cat-shadow'),
+      flipRoot: dom.fxCatSvg.querySelector('.cat-flip-root'),
+      bounceGroup: dom.fxCatSvg.querySelector('.cat-bounce-group'),
+      tail: dom.fxCatSvg.querySelector('.cat-tail'),
+      legsFront: dom.fxCatSvg.querySelector('.cat-legs-front'),
+      legsBack: dom.fxCatSvg.querySelector('.cat-legs-back'),
+      pawBl: dom.fxCatSvg.querySelector('.cat-paw-bl'),
+      pawBr: dom.fxCatSvg.querySelector('.cat-paw-br'),
+      pawFl: dom.fxCatSvg.querySelector('.cat-paw-fl'),
+      pawFr: dom.fxCatSvg.querySelector('.cat-paw-fr'),
+    };
+  }
+
+  function computeCatTarget(px, py) {
+    const vw = Math.max(100, window.innerWidth);
+    const vh = Math.max(100, window.innerHeight);
+    const offX =
+      px + CAT_FOLLOW_OFFSET_X > vw - CAT_EDGE_MARGIN ? -CAT_FOLLOW_OFFSET_X : CAT_FOLLOW_OFFSET_X;
+    const offY =
+      py + CAT_FOLLOW_OFFSET_Y > vh - CAT_EDGE_MARGIN ? -CAT_FOLLOW_OFFSET_Y : CAT_FOLLOW_OFFSET_Y;
+    return {
+      x: Math.max(CAT_EDGE_MARGIN, Math.min(vw - CAT_EDGE_MARGIN, px + offX)),
+      y: Math.max(CAT_EDGE_MARGIN, Math.min(vh - CAT_EDGE_MARGIN, py + offY)),
+    };
+  }
+
+  function clearCatRunInlineStyles() {
+    if (!catNodes) return;
+    if (catNodes.bounceGroup) catNodes.bounceGroup.style.transform = '';
+    if (catNodes.shadow) catNodes.shadow.style.transform = '';
+    if (catNodes.tail) catNodes.tail.style.transform = '';
+    if (catNodes.legsFront) catNodes.legsFront.style.transform = '';
+    if (catNodes.legsBack) catNodes.legsBack.style.transform = '';
+    if (catNodes.pawBl) catNodes.pawBl.style.transform = '';
+    if (catNodes.pawBr) catNodes.pawBr.style.transform = '';
+    if (catNodes.pawFl) catNodes.pawFl.style.transform = '';
+    if (catNodes.pawFr) catNodes.pawFr.style.transform = '';
+  }
+
+  function setCatMode(nextMode) {
+    if (!dom.fxCatSvg) return;
+    if (nextMode === 'running') {
+      if (catMode !== 'running') {
+        catMode = 'running';
+        dom.fxCatSvg.classList.remove('is-idle');
+        dom.fxCatSvg.classList.add('is-running');
+      }
+    } else if (catMode !== 'idle' || !dom.fxCatSvg.classList.contains('is-idle')) {
+      catMode = 'idle';
+      catVx = 0;
+      catVy = 0;
+      clearCatRunInlineStyles();
+      dom.fxCatSvg.classList.remove('is-running');
+      dom.fxCatSvg.classList.add('is-idle');
+    }
+  }
+
+  function clearCatTimers() {
+    if (catHopTimer !== null) {
+      clearTimeout(catHopTimer);
+      catHopTimer = null;
+    }
+    if (catEmoteTimer !== null) {
+      clearTimeout(catEmoteTimer);
+      catEmoteTimer = null;
+    }
+  }
+
+  function hideCatCompanion({ resetPosition = false } = {}) {
+    clearCatTimers();
+    catVisible = false;
+    catWasHoveringLucky = false;
+    if (resetPosition) {
+      catInitialized = false;
+    }
+    catVx = 0;
+    catVy = 0;
+    catMode = 'idle';
+    clearCatRunInlineStyles();
+    dom.fxCatSvg?.classList.remove(
+      'is-visible',
+      'is-running',
+      'is-idle',
+      'is-hopping',
+      'is-emote-heart',
+      'is-emote-star'
+    );
+  }
+
+  function triggerCatReaction(emoteType = 'heart', { hop = true } = {}) {
+    if (!active || !catVisible || document.hidden || hasAnyOpenDialog() || !dom.fxCatSvg) return;
+    const svg = dom.fxCatSvg;
+    clearCatTimers();
+
+    svg.classList.remove('is-hopping', 'is-emote-heart', 'is-emote-star');
+    // 觸發一次版面回流以重啟純 CSS 跳躍與氣泡飄出動畫（不強佔 rAF 循環）
+    void svg.getBoundingClientRect();
+
+    if (hop) {
+      svg.classList.add('is-hopping');
+      catHopTimer = setTimeout(() => {
+        dom.fxCatSvg?.classList.remove('is-hopping');
+        catHopTimer = null;
+      }, 460);
+    }
+
+    const emoteClass = emoteType === 'star' ? 'is-emote-star' : 'is-emote-heart';
+    svg.classList.add(emoteClass);
+    catEmoteTimer = setTimeout(() => {
+      dom.fxCatSvg?.classList.remove('is-emote-heart', 'is-emote-star');
+      catEmoteTimer = null;
+    }, 560);
+  }
 
   function canRunMotionFx() {
     return (
@@ -1037,6 +1185,7 @@ const fxEngine = (() => {
   function buildPoolsOnce() {
     if (initialized) return;
     initialized = true;
+    cacheCatNodesOnce();
     syncViewportBox();
 
     const miniStarPath = 'M0 -4 L1.1 -1.1 L4 0 L1.1 1.1 L0 4 L-1.1 1.1 L-4 0 L-1.1 -1.1 Z';
@@ -1359,6 +1508,16 @@ const fxEngine = (() => {
     dom.fxCursorSvg.classList.toggle('is-hovering-lucky', semantic === 'lucky');
     dom.fxCursorSvg.classList.toggle('is-hovering-steamdb', semantic === 'steamdb');
     dom.fxCursorSvg.classList.toggle('is-hovering-emerald', semantic === 'emerald');
+
+    const isLuckyHover = semantic === 'lucky';
+    if (isLuckyHover && !catWasHoveringLucky) {
+      const now = performance.now();
+      if (now - catLastLuckyEmoteTs > 650) {
+        catLastLuckyEmoteTs = now;
+        triggerCatReaction('star', { hop: true });
+      }
+    }
+    catWasHoveringLucky = isLuckyHover;
   }
 
   function clearTrail() {
@@ -1381,15 +1540,143 @@ const fxEngine = (() => {
 
   function ensureLoop() {
     if (rafId !== null || !active || document.hidden) return;
+    catLastTickTs = performance.now();
     rafId = requestAnimationFrame(tick);
+  }
+
+  function updateCatCompanion(now, dt, dialogOpen) {
+    if (!dom.fxCatSvg || !catNodes || !pointerVisible || dialogOpen) {
+      return false;
+    }
+
+    const target = computeCatTarget(pointerX, pointerY);
+    if (!catInitialized) {
+      catInitialized = true;
+      catX = target.x + 14;
+      catY = target.y + 4;
+      catVx = 0;
+      catVy = 0;
+      catFacing = -1;
+      catLastActivityTs = now;
+      if (catNodes.flipRoot) {
+        catNodes.flipRoot.style.transform = `scaleX(${catFacing})`;
+      }
+      dom.fxCatSvg.style.transform = `translate3d(${catX.toFixed(1)}px, ${catY.toFixed(1)}px, 0)`;
+      setCatMode('running');
+    }
+
+    if (!catVisible) {
+      catVisible = true;
+      dom.fxCatSvg.classList.add('is-visible');
+    }
+
+    const dx = target.x - catX;
+    const dy = target.y - catY;
+    const distToTarget = Math.hypot(dx, dy);
+    const distToPointer = Math.hypot(pointerX - catX, pointerY - catY);
+    const currentSpeed = Math.hypot(catVx, catVy);
+
+    // 距離滑鼠 > 38px 加速追逐，或滑鼠過近 (< 20px) 時主動讓開；其餘則平緩停靠轉純 CSS 待機
+    if (catMode === 'idle') {
+      if (distToPointer > CAT_RUN_START_DIST || (distToPointer < CAT_AVOID_MIN_DIST && distToTarget > 6)) {
+        setCatMode('running');
+        catLastActivityTs = now;
+      } else {
+        // 已停穩且超過 0.3s 無移動/點擊：停止要求 rAF，讓純 CSS 負責眨眼與慢擺尾（零 CPU）
+        return now - catLastActivityTs < CAT_IDLE_RAF_GRACE_MS;
+      }
+    }
+
+    if (distToPointer <= CAT_RUN_START_DIST && distToTarget <= CAT_SETTLE_DIST && currentSpeed < 22) {
+      catX = target.x;
+      catY = target.y;
+      dom.fxCatSvg.style.transform = `translate3d(${catX.toFixed(1)}px, ${catY.toFixed(1)}px, 0)`;
+      setCatMode('idle');
+      catLastActivityTs = now;
+      return true;
+    }
+
+    // 平滑阻尼追逐物理（幀率無關）
+    const desiredVx = dx * 7.0;
+    const desiredVy = dy * 7.0;
+    const desiredSpeed = Math.hypot(desiredVx, desiredVy);
+    const speedScale = desiredSpeed > CAT_MAX_SPEED ? CAT_MAX_SPEED / desiredSpeed : 1;
+    const smooth = 1 - Math.exp(-12.5 * dt);
+
+    catVx += (desiredVx * speedScale - catVx) * smooth;
+    catVy += (desiredVy * speedScale - catVy) * smooth;
+    catX += catVx * dt;
+    catY += catVy * dt;
+
+    const nextSpeed = Math.hypot(catVx, catVy);
+    if (Math.abs(catVx) > 14) {
+      catFacing = catVx >= 0 ? 1 : -1;
+    }
+
+    // 步頻隨速度自然變快：小跑步上下彈跳 + 四肢交替踏步 + 尾巴歡快大角度搖擺
+    const strideFreq = 10.5 + Math.min(18.5, nextSpeed * 0.032);
+    catRunPhase += strideFreq * dt;
+
+    const runAmp = Math.min(1, nextSpeed / 180);
+    const bounceY = -Math.abs(Math.sin(catRunPhase)) * (1.2 + runAmp * 3.0);
+    const tiltDeg = Math.min(7.5, nextSpeed * 0.013);
+    const shadowScale = 1 - Math.abs(Math.sin(catRunPhase)) * (0.14 * runAmp);
+
+    const legSwing = Math.sin(catRunPhase) * (12 + runAmp * 16);
+    const pawCross = Math.cos(catRunPhase) * (6 + runAmp * 8);
+    const tailSwing = Math.sin(catRunPhase * 1.15) * (14 + runAmp * 10) - 6;
+
+    dom.fxCatSvg.style.transform = `translate3d(${catX.toFixed(1)}px, ${catY.toFixed(1)}px, 0)`;
+    if (catNodes.flipRoot) {
+      catNodes.flipRoot.style.transform = `scaleX(${catFacing})`;
+    }
+    if (catNodes.bounceGroup) {
+      catNodes.bounceGroup.style.transform = `translate3d(0, ${bounceY.toFixed(2)}px, 0) rotate(${tiltDeg.toFixed(1)}deg)`;
+    }
+    if (catNodes.shadow) {
+      catNodes.shadow.style.transform = `scale(${shadowScale.toFixed(2)})`;
+    }
+    if (catNodes.legsFront) {
+      catNodes.legsFront.style.transform = `rotate(${legSwing.toFixed(1)}deg)`;
+    }
+    if (catNodes.legsBack) {
+      catNodes.legsBack.style.transform = `rotate(${(-legSwing).toFixed(1)}deg)`;
+    }
+    if (catNodes.pawFr) {
+      catNodes.pawFr.style.transform = `rotate(${pawCross.toFixed(1)}deg)`;
+    }
+    if (catNodes.pawFl) {
+      catNodes.pawFl.style.transform = `rotate(${(-pawCross).toFixed(1)}deg)`;
+    }
+    if (catNodes.pawBr) {
+      catNodes.pawBr.style.transform = `rotate(${(-pawCross).toFixed(1)}deg)`;
+    }
+    if (catNodes.pawBl) {
+      catNodes.pawBl.style.transform = `rotate(${pawCross.toFixed(1)}deg)`;
+    }
+    if (catNodes.tail) {
+      catNodes.tail.style.transform = `rotate(${tailSwing.toFixed(1)}deg)`;
+    }
+
+    catLastActivityTs = now;
+    return true;
   }
 
   function tick(now) {
     rafId = null;
     if (!active || document.hidden) return;
 
+    const dt =
+      catLastTickTs > 0 ? Math.min(0.05, Math.max(0.001, (now - catLastTickTs) / 1000)) : 1 / 60;
+    catLastTickTs = now;
+
     let keepRunning = false;
     const dialogOpen = hasAnyOpenDialog();
+
+    // 0. 小雪風白貓夥伴追逐物理（停穩超過 0.3s 自動停機 rAF，移交純 CSS 待機動畫）
+    if (updateCatCompanion(now, dt, dialogOpen)) {
+      keepRunning = true;
+    }
 
     // 1. 游標 1:1 零延遲指尖貼合 + 時間衰減流光絲帶（逐段獨立線寬與透明度）
     if (pointerVisible && !dialogOpen) {
@@ -1596,6 +1883,7 @@ const fxEngine = (() => {
       lastSparkleY = pointerY;
       dom.fxCursorSvg?.classList.add('is-visible');
     }
+    catLastActivityTs = now;
 
     // 游標本身 1:1 零延遲立即貼合指尖真實座標
     dom.fxCursorSvg.style.transform = `translate3d(${pointerX.toFixed(1)}px, ${pointerY.toFixed(1)}px, 0)`;
@@ -1626,6 +1914,8 @@ const fxEngine = (() => {
       dom.fxCursorSvg?.classList.add('is-pressing');
       const semantic = detectClickSemantic(event.target);
       spawnClickBurst(event.clientX, event.clientY, semantic);
+      catLastActivityTs = performance.now();
+      triggerCatReaction(semantic === 'lucky' ? 'star' : 'heart', { hop: true });
     }
   }
 
@@ -1636,6 +1926,7 @@ const fxEngine = (() => {
   function handleMouseLeave() {
     pointerVisible = false;
     dom.fxCursorSvg?.classList.remove('is-visible', 'is-pressing', 'is-text-input');
+    hideCatCompanion({ resetPosition: false });
     clearTrail();
   }
 
@@ -1664,6 +1955,7 @@ const fxEngine = (() => {
         'is-pressing',
         'is-text-input'
       );
+      hideCatCompanion({ resetPosition: true });
       clearTrail();
       clearBursts();
       if (rafId !== null) {

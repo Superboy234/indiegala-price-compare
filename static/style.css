@@ -126,6 +126,13 @@
   --fx-cursor-outline: #0f172a;
   --fx-trail-color: #3b82f6;
 
+  /* 小雪風純 SVG 白貓夥伴配色（淺色：清晰溫潤藍灰描邊與柔和微陰影） */
+  --fx-cat-outline: #334155;
+  --fx-cat-fur-shade: #dce8f8;
+  --fx-cat-whisker: #64748b;
+  --fx-cat-ground-shadow: rgba(15, 23, 42, 0.16);
+  --fx-cat-glow: rgba(30, 58, 138, 0.22);
+
   /* 低耗能純 SVG 動態幾何背景配色（淺色：高辨識度藍青翡翠，透明度 0.25-0.43） */
   --geo-stroke-a: #2563eb;
   --geo-stroke-b: #0284c7;
@@ -133,6 +140,9 @@
   --geo-opacity-base: 0.25;
   --geo-opacity-peak: 0.43;
   --geo-grid-opacity: 0.14;
+  --geo-grid-diag-opacity: 0.35;
+  --geo-grid-dot-opacity: 0.65;
+  --geo-shape-fill-opacity: 0.11;
 
   --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.05);
   --shadow-md: 0 10px 28px rgba(15, 23, 42, 0.08);
@@ -259,12 +269,22 @@
     --fx-cursor-outline: #f8fafc;
     --fx-trail-color: #38bdf8;
 
+    --fx-cat-outline: #1e293b;
+    --fx-cat-fur-shade: #d7e6fc;
+    --fx-cat-whisker: #475569;
+    --fx-cat-ground-shadow: rgba(2, 6, 23, 0.48);
+    --fx-cat-glow: rgba(96, 165, 250, 0.5);
+
+    /* 深色模式強化純 SVG 背景幾何可見度（亮天青 / 電光翡翠 / 霓虹琉璃紫） */
     --geo-stroke-a: #38bdf8;
     --geo-stroke-b: #34d399;
-    --geo-stroke-c: #818cf8;
-    --geo-opacity-base: 0.29;
-    --geo-opacity-peak: 0.48;
-    --geo-grid-opacity: 0.16;
+    --geo-stroke-c: #c084fc;
+    --geo-opacity-base: 0.42;
+    --geo-opacity-peak: 0.68;
+    --geo-grid-opacity: 0.35;
+    --geo-grid-diag-opacity: 0.56;
+    --geo-grid-dot-opacity: 0.9;
+    --geo-shape-fill-opacity: 0.2;
 
     --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.35);
     --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.45);
@@ -383,12 +403,22 @@
   --fx-cursor-outline: #f8fafc;
   --fx-trail-color: #38bdf8;
 
+  --fx-cat-outline: #1e293b;
+  --fx-cat-fur-shade: #d7e6fc;
+  --fx-cat-whisker: #475569;
+  --fx-cat-ground-shadow: rgba(2, 6, 23, 0.48);
+  --fx-cat-glow: rgba(96, 165, 250, 0.5);
+
+  /* 手動深色模式強化純 SVG 背景幾何可見度（亮天青 / 電光翡翠 / 霓虹琉璃紫） */
   --geo-stroke-a: #38bdf8;
   --geo-stroke-b: #34d399;
-  --geo-stroke-c: #818cf8;
-  --geo-opacity-base: 0.29;
-  --geo-opacity-peak: 0.48;
-  --geo-grid-opacity: 0.16;
+  --geo-stroke-c: #c084fc;
+  --geo-opacity-base: 0.42;
+  --geo-opacity-peak: 0.68;
+  --geo-grid-opacity: 0.35;
+  --geo-grid-diag-opacity: 0.56;
+  --geo-grid-dot-opacity: 0.9;
+  --geo-shape-fill-opacity: 0.2;
 
   --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.35);
   --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.45);
@@ -492,9 +522,15 @@
     --fx-cursor-outline: light-dark(#0f172a, #f8fafc);
     --fx-trail-color: light-dark(#3b82f6, #38bdf8);
 
+    --fx-cat-outline: light-dark(#334155, #1e293b);
+    --fx-cat-fur-shade: light-dark(#dce8f8, #d7e6fc);
+    --fx-cat-whisker: light-dark(#64748b, #475569);
+    --fx-cat-ground-shadow: light-dark(rgba(15, 23, 42, 0.16), rgba(2, 6, 23, 0.48));
+    --fx-cat-glow: light-dark(rgba(30, 58, 138, 0.22), rgba(96, 165, 250, 0.5));
+
     --geo-stroke-a: light-dark(#2563eb, #38bdf8);
     --geo-stroke-b: light-dark(#0284c7, #34d399);
-    --geo-stroke-c: light-dark(#0d9488, #818cf8);
+    --geo-stroke-c: light-dark(#0d9488, #c084fc);
   }
 }
 
@@ -627,11 +663,38 @@ a:hover {
   animation: geo-grid-pan 18s linear infinite;
 }
 
+.bg-geo-grid-diag {
+  stroke-opacity: var(--geo-grid-diag-opacity);
+}
+
+.bg-geo-grid-dot {
+  fill-opacity: var(--geo-grid-dot-opacity);
+}
+
 .bg-geo-shape {
   position: absolute;
   opacity: var(--geo-opacity-base);
   will-change: transform, opacity;
   transform-origin: center;
+}
+
+/* 深色模式下同步增強 15 個幾何體填色與等距網格描邊清晰度（維持零 SVG filter） */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .bg-geo-shape [fill-opacity] {
+    fill-opacity: var(--geo-shape-fill-opacity);
+  }
+
+  :root:not([data-theme="light"]) .bg-geo-grid-main {
+    stroke-width: 1.15;
+  }
+}
+
+:root[data-theme="dark"] .bg-geo-shape [fill-opacity] {
+  fill-opacity: var(--geo-shape-fill-opacity);
+}
+
+:root[data-theme="dark"] .bg-geo-grid-main {
+  stroke-width: 1.15;
 }
 
 .bg-geo-1 {
@@ -808,19 +871,27 @@ a:hover {
   }
 }
 
-/* 關閉視覺特效或分頁切到背景時自動停用／暫停幾何動畫 */
+/* 關閉視覺特效或分頁切到背景時自動停用／暫停幾何動畫與小貓待機動畫 */
 html[data-fx="off"] .bg-geo-shape,
-html[data-fx="off"] .bg-geo-grid-svg {
+html[data-fx="off"] .bg-geo-grid-svg,
+html[data-fx="off"] .fx-cat-svg,
+html[data-fx="off"] .fx-cat-svg * {
   animation: none !important;
 }
 
+html[data-fx="off"] .fx-cat-svg {
+  display: none !important;
+}
+
 html.is-tab-hidden .bg-geo-shape,
-html.is-tab-hidden .bg-geo-grid-svg {
+html.is-tab-hidden .bg-geo-grid-svg,
+html.is-tab-hidden .fx-cat-svg,
+html.is-tab-hidden .fx-cat-svg * {
   animation-play-state: paused !important;
 }
 
 /* ==========================================================================
-   全站純 SVG 特效覆蓋層、經典箭頭/小手游標與 <dialog open> Top-Layer 指標保護
+   全站純 SVG 特效覆蓋層、小雪風白貓夥伴、水晶鼠標與 <dialog open> Top-Layer 保護
    ========================================================================== */
 
 .fx-overlay {
@@ -845,6 +916,215 @@ body.fx-enabled .fx-overlay {
   pointer-events: none;
   color: var(--fx-trail-color);
   overflow: visible;
+}
+
+/* 跟著鼠標跑的可愛小雪風純 SVG 白貓夥伴（不擋游標與點擊、停穩自動轉純 CSS 低耗能待機） */
+.fx-cat-svg {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 48px;
+  height: 48px;
+  margin-left: -24px;
+  margin-top: -24px;
+  overflow: visible;
+  pointer-events: none;
+  opacity: 0;
+  will-change: transform, opacity;
+  filter: drop-shadow(0 2px 6px var(--fx-cat-glow));
+  transition: opacity 0.22s ease;
+}
+
+.fx-cat-svg.is-visible {
+  opacity: 1;
+}
+
+.fx-cat-svg .cat-shadow {
+  transform-origin: 24.5px 43.2px;
+}
+
+.fx-cat-svg .cat-flip-root {
+  transform-origin: 24px 26px;
+}
+
+.fx-cat-svg .cat-hop-layer {
+  transform-origin: 24px 39px;
+}
+
+.fx-cat-svg .cat-bounce-group {
+  transform-origin: 24px 35px;
+}
+
+.fx-cat-svg .cat-tail {
+  transform-origin: 15px 30.5px;
+}
+
+.fx-cat-svg .cat-legs-back {
+  transform-origin: 19px 35px;
+}
+
+.fx-cat-svg .cat-legs-front {
+  transform-origin: 30.5px 35px;
+}
+
+.fx-cat-svg .cat-paw-bl {
+  transform-origin: 17px 34.8px;
+}
+
+.fx-cat-svg .cat-paw-br {
+  transform-origin: 19.8px 35.2px;
+}
+
+.fx-cat-svg .cat-paw-fl {
+  transform-origin: 29px 34.8px;
+}
+
+.fx-cat-svg .cat-paw-fr {
+  transform-origin: 31.4px 35px;
+}
+
+.fx-cat-svg .cat-ears {
+  transform-origin: 27.6px 12px;
+  transition: transform 0.16s var(--ease-spring);
+}
+
+.fx-cat-svg .cat-eyes {
+  transform-origin: 28.5px 17.8px;
+}
+
+/* 奔跑態：耳朵微微前傾迎接前進方向 */
+.fx-cat-svg.is-running .cat-ears {
+  transform: rotate(7deg) translateY(0.5px);
+}
+
+/* 停靠待機態：全交由低耗能純 CSS @keyframes，JS rAF 自動停機零 CPU 消耗 */
+.fx-cat-svg.is-idle .cat-bounce-group {
+  animation: fx-cat-idle-sit 2.8s ease-in-out infinite;
+}
+
+.fx-cat-svg.is-idle .cat-tail {
+  animation: fx-cat-tail-sway 3.2s ease-in-out infinite;
+}
+
+.fx-cat-svg.is-idle .cat-eyes {
+  animation: fx-cat-blink 7.4s ease-in-out infinite;
+}
+
+.fx-cat-svg.is-idle .cat-legs-front,
+.fx-cat-svg.is-idle .cat-legs-back {
+  transform: translateY(-0.5px);
+}
+
+/* 點擊左鍵／幸運挑選互動：開心原地小跳躍 + 頭頂愛心或星芒氣泡飄出 */
+.fx-cat-svg.is-hopping .cat-hop-layer {
+  animation: fx-cat-hop 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.fx-cat-svg.is-hopping .cat-shadow {
+  animation: fx-cat-shadow-hop 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.fx-cat-svg.is-hopping .cat-ears {
+  transform: rotate(-5deg) translateY(-0.6px);
+}
+
+.fx-cat-svg .cat-emote-heart,
+.fx-cat-svg .cat-emote-star {
+  transform-origin: 24px -2px;
+  opacity: 0;
+  transform: translate3d(0, 6px, 0) scale(0.35);
+}
+
+.fx-cat-svg.is-emote-heart .cat-emote-heart {
+  animation: fx-cat-emote-pop 0.52s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.fx-cat-svg.is-emote-star .cat-emote-star {
+  animation: fx-cat-emote-pop 0.56s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes fx-cat-idle-sit {
+  0%,
+  100% {
+    transform: translate3d(0, 1.1px, 0) scaleY(0.99);
+  }
+  50% {
+    transform: translate3d(0, 2px, 0) scaleY(0.965);
+  }
+}
+
+@keyframes fx-cat-tail-sway {
+  0%,
+  100% {
+    transform: rotate(-7deg);
+  }
+  50% {
+    transform: rotate(11deg);
+  }
+}
+
+@keyframes fx-cat-blink {
+  0%,
+  40%,
+  44%,
+  93%,
+  97%,
+  100% {
+    transform: scaleY(1);
+  }
+  42%,
+  95% {
+    transform: scaleY(0.1);
+  }
+}
+
+@keyframes fx-cat-hop {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1, 1);
+  }
+  18% {
+    transform: translate3d(0, 1.8px, 0) scale(1.06, 0.92);
+  }
+  52% {
+    transform: translate3d(0, -11.5px, 0) scale(0.95, 1.07);
+  }
+  82% {
+    transform: translate3d(0, 1.2px, 0) scale(1.04, 0.95);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1, 1);
+  }
+}
+
+@keyframes fx-cat-shadow-hop {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  52% {
+    transform: scale(0.72);
+    opacity: 0.45;
+  }
+}
+
+@keyframes fx-cat-emote-pop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.35);
+  }
+  24% {
+    opacity: 1;
+    transform: translate3d(0, -3px, 0) scale(1.16);
+  }
+  65% {
+    opacity: 0.95;
+    transform: translate3d(0, -10px, 0) scale(0.98);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -16px, 0) scale(0.72);
+  }
 }
 
 /* 雙切面水晶幾何摺紙鼠標：尖端熱點 (2, 2) 1:1 精準對齊真實游標座標 */
@@ -990,13 +1270,20 @@ body.fx-cursor-active:not(.has-open-dialog):not(:has(dialog[open])) input[type="
   cursor: none;
 }
 
-/* 任何原生 <dialog> 開啟時立即隱藏自訂游標與拖尾並確保系統游標 100% 可見 */
+/* 任何原生 <dialog> 開啟時立即隱藏自訂游標、小貓與拖尾並確保系統游標 100% 可見 */
 body.has-open-dialog .fx-cursor-svg,
+body.has-open-dialog .fx-cat-svg,
 body.has-open-dialog #fx-trail-svg,
 body:has(dialog[open]) .fx-cursor-svg,
+body:has(dialog[open]) .fx-cat-svg,
 body:has(dialog[open]) #fx-trail-svg {
   opacity: 0 !important;
   visibility: hidden !important;
+}
+
+body.has-open-dialog .fx-cat-svg *,
+body:has(dialog[open]) .fx-cat-svg * {
+  animation-play-state: paused !important;
 }
 
 /* 觸控裝置或粗指標裝置永遠保留系統預設行為並隱藏覆蓋層 */

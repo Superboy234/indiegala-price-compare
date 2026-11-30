@@ -14,9 +14,9 @@
     <svg class="bg-geo-grid-svg" focusable="false">
       <defs>
         <pattern id="bg-geo-iso-grid" width="80" height="80" patternUnits="userSpaceOnUse">
-          <path d="M40 0 L80 40 L40 80 L0 40 Z" fill="none" stroke="var(--geo-stroke-a)" stroke-width="1"/>
-          <path d="M0 0 L80 80 M80 0 L0 80" fill="none" stroke="var(--geo-stroke-b)" stroke-opacity="0.35" stroke-width="0.7" stroke-dasharray="3 7"/>
-          <circle cx="40" cy="40" r="1.6" fill="var(--geo-stroke-c)" fill-opacity="0.65"/>
+          <path class="bg-geo-grid-main" d="M40 0 L80 40 L40 80 L0 40 Z" fill="none" stroke="var(--geo-stroke-a)" stroke-width="1"/>
+          <path class="bg-geo-grid-diag" d="M0 0 L80 80 M80 0 L0 80" fill="none" stroke="var(--geo-stroke-b)" stroke-opacity="0.35" stroke-width="0.7" stroke-dasharray="3 7"/>
+          <circle class="bg-geo-grid-dot" cx="40" cy="40" r="1.6" fill="var(--geo-stroke-c)" fill-opacity="0.65"/>
         </pattern>
       </defs>
       <rect width="100%" height="100%" fill="url(#bg-geo-iso-grid)"/>
@@ -453,7 +453,7 @@
     </symbol>
   </svg>
 
-  <!-- 全站互動視覺特效覆蓋層（像素對齊純 SVG 流光絲帶、3 層次點擊粒子池、雙切面水晶摺紙鼠標） -->
+  <!-- 全站互動視覺特效覆蓋層（像素對齊純 SVG 流光絲帶、3 層次點擊粒子池、小雪風白貓夥伴、雙切面水晶摺紙鼠標） -->
   <div id="fx-overlay" class="fx-overlay" aria-hidden="true">
     <svg id="fx-trail-svg" class="fx-layer-svg">
       <g id="fx-trail-segments"></g>
@@ -462,6 +462,148 @@
 
     <svg id="fx-burst-svg" class="fx-layer-svg">
       <g id="fx-burst-pool"></g>
+    </svg>
+
+    <!-- 跟著鼠標跑的可愛小雪風純 SVG 白貓夥伴（零外部資源、零 filter、pointer-events: none） -->
+    <svg id="fx-cat-svg" class="fx-cat-svg" width="48" height="48" viewBox="0 0 48 48" focusable="false">
+      <defs>
+        <linearGradient id="fx-cat-fur" x1="0" y1="0" x2="0.85" y2="1">
+          <stop offset="0%" stop-color="#ffffff"/>
+          <stop offset="68%" stop-color="#f8fbff"/>
+          <stop offset="100%" stop-color="#e5f0ff"/>
+        </linearGradient>
+        <linearGradient id="fx-cat-tail-grad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#ffffff"/>
+          <stop offset="60%" stop-color="#f3f8ff"/>
+          <stop offset="100%" stop-color="#dbeafe"/>
+        </linearGradient>
+        <linearGradient id="fx-cat-ear-inner" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#fecdd3"/>
+          <stop offset="100%" stop-color="#fda4af"/>
+        </linearGradient>
+        <linearGradient id="fx-cat-eye-grad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#0f172a"/>
+          <stop offset="58%" stop-color="#1e3a8a"/>
+          <stop offset="100%" stop-color="#0284c7"/>
+        </linearGradient>
+        <linearGradient id="fx-cat-ribbon" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#fb7185"/>
+          <stop offset="100%" stop-color="#f43f5e"/>
+        </linearGradient>
+        <linearGradient id="fx-cat-bell" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#fef08a"/>
+          <stop offset="55%" stop-color="#fbbf24"/>
+          <stop offset="100%" stop-color="#d97706"/>
+        </linearGradient>
+        <linearGradient id="fx-cat-emote-heart" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#fda4af"/>
+          <stop offset="55%" stop-color="#fb7185"/>
+          <stop offset="100%" stop-color="#f43f5e"/>
+        </linearGradient>
+        <linearGradient id="fx-cat-emote-star" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#fef08a"/>
+          <stop offset="55%" stop-color="#fbbf24"/>
+          <stop offset="100%" stop-color="#f59e0b"/>
+        </linearGradient>
+      </defs>
+
+      <!-- 地面微陰影（留在地面，隨跳躍自然微縮） -->
+      <ellipse class="cat-shadow" cx="24.5" cy="43.2" rx="12.5" ry="2.5" fill="var(--fx-cat-ground-shadow)"/>
+
+      <!-- 水平翻轉容器（朝右為 +1，朝左自動 scaleX(-1)） -->
+      <g class="cat-flip-root">
+        <g class="cat-hop-layer">
+          <g class="cat-bounce-group">
+          <!-- 蓬鬆上翹大尾巴 -->
+          <g class="cat-tail">
+            <path d="M15.5 32.5 C9.5 32.2 6.2 27.6 7.0 21.8 C7.5 18.2 5.4 16.4 6.6 14.2 C7.8 12.1 11.4 12.9 11.9 16.4 C12.4 20.0 10.6 24.4 15.8 27.2 Z" fill="url(#fx-cat-tail-grad)" stroke="var(--fx-cat-outline)" stroke-width="1.45" stroke-linejoin="round"/>
+            <path d="M8.0 15.2 C9.2 14.3 10.3 15.2 10.4 16.8" fill="none" stroke="#ffffff" stroke-opacity="0.88" stroke-width="1.1" stroke-linecap="round"/>
+          </g>
+
+          <!-- 後側兩隻小腳爪 -->
+          <g class="cat-legs-back">
+            <path class="cat-paw cat-paw-bl" d="M15.6 34.5 C14.5 37.8 14.4 40.6 16.2 41.4 C17.9 42.1 19.2 40.6 19.0 37.8 L18.6 34.5 Z" fill="var(--fx-cat-fur-shade)" stroke="var(--fx-cat-outline)" stroke-width="1.35" stroke-linejoin="round"/>
+            <path class="cat-paw cat-paw-br" d="M18.4 35.0 C17.4 38.2 17.6 41.5 19.5 42.1 C21.3 42.6 22.3 40.8 21.8 37.9 L21.2 35.0 Z" fill="url(#fx-cat-fur)" stroke="var(--fx-cat-outline)" stroke-width="1.35" stroke-linejoin="round"/>
+            <circle cx="20.4" cy="40.9" r="0.7" fill="#fda4af"/>
+          </g>
+
+          <!-- 圓滾滾雪白身體 -->
+          <g class="cat-body">
+            <path d="M14.5 31.2 C14.2 26.2 18.8 23.8 25.0 24.4 C30.8 25.0 34.4 28.0 34.2 32.6 C34.0 36.8 29.8 38.6 24.2 38.6 C18.5 38.6 14.8 35.8 14.5 31.2 Z" fill="url(#fx-cat-fur)" stroke="var(--fx-cat-outline)" stroke-width="1.45" stroke-linejoin="round"/>
+            <path d="M19.2 27.6 C22.5 26.8 27.2 27.2 30.2 29.2" fill="none" stroke="#ffffff" stroke-opacity="0.88" stroke-width="1.2" stroke-linecap="round"/>
+          </g>
+
+          <!-- 前側兩隻小腳爪 -->
+          <g class="cat-legs-front">
+            <path class="cat-paw cat-paw-fl" d="M27.6 34.5 C27.2 37.6 27.6 40.8 29.3 41.4 C31.0 41.9 31.8 40.2 31.1 37.4 L30.4 34.5 Z" fill="var(--fx-cat-fur-shade)" stroke="var(--fx-cat-outline)" stroke-width="1.35" stroke-linejoin="round"/>
+            <path class="cat-paw cat-paw-fr" d="M30.0 34.8 C29.8 38.0 30.4 41.5 32.3 42.1 C34.0 42.5 34.6 40.6 33.7 37.6 L32.8 34.8 Z" fill="url(#fx-cat-fur)" stroke="var(--fx-cat-outline)" stroke-width="1.35" stroke-linejoin="round"/>
+            <circle cx="32.7" cy="40.9" r="0.7" fill="#fda4af"/>
+          </g>
+
+          <!-- 微光櫻粉項圈、小領結與金色小鈴鐺 -->
+          <g class="cat-collar">
+            <path d="M21.0 25.5 Q27.8 28.4 33.6 25.4" fill="none" stroke="url(#fx-cat-ribbon)" stroke-width="2.3" stroke-linecap="round"/>
+            <path d="M31.0 27.2 L28.2 25.8 Q27.6 27.3 28.4 28.8 Z" fill="url(#fx-cat-ribbon)" stroke="var(--fx-cat-outline)" stroke-width="0.9" stroke-linejoin="round"/>
+            <path d="M31.6 27.2 L34.4 25.8 Q35.0 27.3 34.1 28.8 Z" fill="url(#fx-cat-ribbon)" stroke="var(--fx-cat-outline)" stroke-width="0.9" stroke-linejoin="round"/>
+            <circle cx="31.3" cy="28.1" r="1.85" fill="url(#fx-cat-bell)" stroke="var(--fx-cat-outline)" stroke-width="0.95"/>
+            <circle cx="30.8" cy="27.6" r="0.5" fill="#ffffff"/>
+          </g>
+
+          <!-- 圓潤萌系小貓頭與表情 -->
+          <g class="cat-head">
+            <!-- 立體雙尖貓耳與柔粉內耳 -->
+            <g class="cat-ears">
+              <path d="M19.2 13.6 L18.0 5.0 Q18.1 3.6 19.6 4.4 L25.4 9.8 Z" fill="url(#fx-cat-fur)" stroke="var(--fx-cat-outline)" stroke-width="1.45" stroke-linejoin="round"/>
+              <path d="M20.2 12.4 L19.6 6.8 L23.9 10.2 Z" fill="url(#fx-cat-ear-inner)"/>
+              <path d="M30.2 9.8 L35.6 4.3 Q37.0 3.5 37.2 5.0 L36.0 13.6 Z" fill="url(#fx-cat-fur)" stroke="var(--fx-cat-outline)" stroke-width="1.45" stroke-linejoin="round"/>
+              <path d="M31.6 10.2 L35.6 6.6 L34.8 12.4 Z" fill="url(#fx-cat-ear-inner)"/>
+            </g>
+
+            <!-- 圓潤包子臉龐 -->
+            <path d="M18.0 18.2 C17.6 12.6 21.8 9.6 27.8 9.6 C33.8 9.6 38.2 12.6 38.0 18.2 C37.8 23.2 34.0 26.0 27.8 26.0 C21.6 26.0 18.4 23.2 18.0 18.2 Z" fill="url(#fx-cat-fur)" stroke="var(--fx-cat-outline)" stroke-width="1.45" stroke-linejoin="round"/>
+            <path d="M23.5 11.4 Q27.8 10.4 31.8 11.6" fill="none" stroke="#ffffff" stroke-opacity="0.92" stroke-width="1.25" stroke-linecap="round"/>
+
+            <!-- 柔粉微紅腮紅 -->
+            <ellipse cx="21.4" cy="20.7" rx="2.1" ry="1.25" fill="#fda4af" opacity="0.62"/>
+            <ellipse cx="35.0" cy="20.7" rx="2.1" ry="1.25" fill="#fda4af" opacity="0.62"/>
+
+            <!-- 水靈大眼睛（深藍翡翠虹膜 + 雙高光點 + 待機眨眼） -->
+            <g class="cat-eyes">
+              <ellipse cx="24.5" cy="17.8" rx="2.35" ry="2.6" fill="url(#fx-cat-eye-grad)"/>
+              <path d="M22.8 18.8 A2.0 2.0 0 0 0 26.2 18.8 A2.2 1.4 0 0 1 22.8 18.8 Z" fill="#67e8f9" opacity="0.88"/>
+              <circle cx="23.8" cy="16.8" r="0.95" fill="#ffffff"/>
+              <circle cx="25.3" cy="18.9" r="0.45" fill="#ffffff" opacity="0.92"/>
+
+              <ellipse cx="32.6" cy="17.8" rx="2.35" ry="2.6" fill="url(#fx-cat-eye-grad)"/>
+              <path d="M30.9 18.8 A2.0 2.0 0 0 0 34.3 18.8 A2.2 1.4 0 0 1 30.9 18.8 Z" fill="#67e8f9" opacity="0.88"/>
+              <circle cx="31.9" cy="16.8" r="0.95" fill="#ffffff"/>
+              <circle cx="33.4" cy="18.9" r="0.45" fill="#ffffff" opacity="0.92"/>
+            </g>
+
+            <!-- 迷你粉紅鼻與可愛 w 小嘴 -->
+            <path d="M27.8 20.0 Q28.6 19.6 29.4 20.0 Q28.6 21.1 27.8 20.0 Z" fill="#fb7185"/>
+            <path d="M26.4 21.4 Q27.5 22.7 28.6 21.3 Q29.7 22.7 30.8 21.4" fill="none" stroke="var(--fx-cat-outline)" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round"/>
+
+            <!-- 細緻貓咪鬍鬚 -->
+            <path d="M19.8 19.8 L15.4 19.2 M19.6 21.4 L15.6 22.2" fill="none" stroke="var(--fx-cat-whisker)" stroke-width="0.95" stroke-linecap="round"/>
+            <path d="M36.4 19.8 L40.6 19.2 M36.6 21.4 L40.4 22.2" fill="none" stroke="var(--fx-cat-whisker)" stroke-width="0.95" stroke-linecap="round"/>
+          </g>
+        </g>
+        </g>
+      </g>
+
+      <!-- 頭頂微型純 SVG 開心愛心／幸運星芒氣泡（點擊或 Hover 幸運挑選時飄出） -->
+      <g class="cat-emote">
+        <g class="cat-emote-heart">
+          <path d="M24 2.4 C24 2.4 19.3 -0.8 19.3 -3.9 C19.3 -5.7 20.8 -7.0 22.5 -6.4 C23.3 -6.1 23.7 -5.4 24 -4.8 C24.3 -5.4 24.7 -6.1 25.5 -6.4 C27.2 -7.0 28.7 -5.7 28.7 -3.9 C28.7 -0.8 24 2.4 24 2.4 Z" fill="url(#fx-cat-emote-heart)" stroke="#ffffff" stroke-width="0.9" stroke-linejoin="round"/>
+          <circle cx="21.7" cy="-4.5" r="0.7" fill="#ffffff" opacity="0.88"/>
+        </g>
+        <g class="cat-emote-star">
+          <path d="M24 -8.5 L25.5 -4.2 L29.8 -2.7 L25.5 -1.2 L24 3.1 L22.5 -1.2 L18.2 -2.7 L22.5 -4.2 Z" fill="url(#fx-cat-emote-star)" stroke="#ffffff" stroke-width="0.85" stroke-linejoin="round"/>
+          <circle cx="17.5" cy="-6.8" r="1.0" fill="#fde047"/>
+          <circle cx="30.7" cy="-6.2" r="0.85" fill="#38bdf8"/>
+        </g>
+      </g>
     </svg>
 
     <svg id="fx-cursor-svg" class="fx-cursor-svg" width="28" height="28" viewBox="0 0 28 28">
@@ -525,7 +667,7 @@
           <span class="fx-pill-value num" id="fx-rate-value">1 USD ≈ — TWD</span>
         </div>
 
-        <button type="button" class="btn btn-fx-toggle btn-sm" id="fx-toggle-btn" aria-pressed="true" data-tooltip="切換純 SVG 動態幾何背景、經典指針游標與點擊粒子特效">
+        <button type="button" class="btn btn-fx-toggle btn-sm" id="fx-toggle-btn" aria-pressed="true" data-tooltip="切換純 SVG 動態幾何背景、小貓跟隨夥伴、水晶指針游標與點擊粒子特效">
           <svg width="15" height="15" aria-hidden="true" focusable="false"><use href="#ig-icon-sparkles"/></svg>
           <span>視覺特效</span>
         </button>
