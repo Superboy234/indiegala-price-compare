@@ -994,14 +994,21 @@ const fxEngine = (() => {
   const BURST_DOTS = 4;
 
   // 小雪風白貓夥伴物理與停機常數
-  const CAT_FOLLOW_OFFSET_X = 28;
-  const CAT_FOLLOW_OFFSET_Y = 20; // 距指尖約 34.4px，不遮擋點擊目標
-  const CAT_RUN_START_DIST = 38;
-  const CAT_AVOID_MIN_DIST = 20; // 滑鼠逼近時自動讓開到右後方，絕不壓住指尖
+  const CAT_FOLLOW_OFFSET_X = 66;
+  const CAT_FOLLOW_OFFSET_Y = 52; // 中心距指尖約 84px（貓體邊緣淨空約 60px），完全不遮擋點擊目標
+  const CAT_SAFE_DIST = Math.hypot(CAT_FOLLOW_OFFSET_X, CAT_FOLLOW_OFFSET_Y); // 約 84.02px
+  const CAT_SAFE_MIN_CLEARANCE = 64; // 視口四邊界自動翻折時亦確保與指尖保持 >= 64px
+  const CAT_RUN_START_DIST = 98; // 局部小範圍微調點擊時靜坐觀看，移遠超過 98px 才跟隨
+  const CAT_AVOID_MIN_DIST = 60; // 滑鼠逼近至 60px 內時主動往反方向或斜後方避讓到 84px 安全點
+  const CAT_STEER_BUFFER_DIST = 78; // 追逐途中提前平滑繞開游標禁區的感應半徑
   const CAT_SETTLE_DIST = 2.2;
+  const CAT_SETTLE_SPEED = 14;
   const CAT_IDLE_RAF_GRACE_MS = 300;
-  const CAT_MAX_SPEED = 760;
-  const CAT_EDGE_MARGIN = 28;
+  const CAT_MAX_SPEED = 185; // 悠閒軟萌小跑步極速 (px/s)
+  const CAT_APPROACH_GAIN = 3.0; // 平滑緩停比例增益（臨界阻尼近零過衝）
+  const CAT_AVOID_GAIN = 4.2; // 主動避讓時輕快讓位的起步增益
+  const CAT_VELOCITY_SMOOTH = 8.8; // 幀率無關阻尼平滑係數
+  const CAT_EDGE_MARGIN = 32;
 
   const SEMANTIC_PALETTES = {
     brand: ['#38bdf8', '#60a5fa', '#a78bfa', '#ffffff'],
@@ -1032,6 +1039,7 @@ const fxEngine = (() => {
   let catRunPhase = 0;
   let catLastTickTs = 0;
   let catLastActivityTs = 0;
+  let catAvoidTarget = null; // 滑鼠逼近時鎖定的反方向／斜後方安全避讓點 { x, y }
   let catHopTimer = null;
   let catEmoteTimer = null;
   let catWasHoveringLucky = false;
@@ -1064,14 +1072,87 @@ const fxEngine = (() => {
   function computeCatTarget(px, py) {
     const vw = Math.max(100, window.innerWidth);
     const vh = Math.max(100, window.innerHeight);
-    const offX =
-      px + CAT_FOLLOW_OFFSET_X > vw - CAT_EDGE_MARGIN ? -CAT_FOLLOW_OFFSET_X : CAT_FOLLOW_OFFSET_X;
-    const offY =
-      py + CAT_FOLLOW_OFFSET_Y > vh - CAT_EDGE_MARGIN ? -CAT_FOLLOW_OFFSET_Y : CAT_FOLLOW_OFFSET_Y;
-    return {
-      x: Math.max(CAT_EDGE_MARGIN, Math.min(vw - CAT_EDGE_MARGIN, px + offX)),
-      y: Math.max(CAT_EDGE_MARGIN, Math.min(vh - CAT_EDGE_MARGIN, py + offY)),
-    };
+    const minX = CAT_EDGE_MARGIN;
+    const maxX = Math.max(minX, vw - CAT_EDGE_MARGIN);
+    const minY = CAT_EDGE_MARGIN;
+    const maxY = Math.max(minY, vh - CAT_EDGE_MARGIN);
+
+    // 優先順序：右下方 -> 左下方 -> 右上方 -> 左上方（中心距指尖約 84px）
+    const quadrantOffsets = [
+      [CAT_FOLLOW_OFFSET_X, CAT_FOLLOW_OFFSET_Y],
+      [-CAT_FOLLOW_OFFSET_X, CAT_FOLLOW_OFFSET_Y],
+      [CAT_FOLLOW_OFFSET_X, -CAT_FOLLOW_OFFSET_Y],
+      [-CAT_FOLLOW_OFFSET_X, -CAT_FOLLOW_OFFSET_Y],
+    ];
+
+    for (const [ox, oy] of quadrantOffsets) {
+      const tx = px + ox;
+      const ty = py + oy;
+      if (tx >= minX && tx <= maxX && ty >= minY && ty <= maxY) {
+        return { x: tx, y: ty };
+      }
+    }
+
+    // 極窄或極矮視口備援：邊界夾緊後優先保留與指尖距離 >= 64px 的停靠點
+    const fallbackOffsets = [
+      ...quadrantOffsets,
+      [CAT_SAFE_DIST, 0],
+      [-CAT_SAFE_DIST, 0],
+      [0, CAT_SAFE_DIST],
+      [0, -CAT_SAFE_DIST],
+    ];
+    let best = null;
+    let bestDist = -1;
+    for (const [ox, oy] of fallbackOffsets) {
+      const tx = Math.max(minX, Math.min(maxX, px + ox));
+      const ty = Math.max(minY, Math.min(maxY, py + oy));
+      const dist = Math.hypot(tx - px, ty - py);
+      if (dist >= CAT_SAFE_MIN_CLEARANCE) {
+        return { x: tx, y: ty };
+      }
+      if (dist > bestDist) {
+        bestDist = dist;
+        best = { x: tx, y: ty };
+      }
+    }
+    return (
+      best || {
+        x: Math.max(minX, Math.min(maxX, px + CAT_FOLLOW_OFFSET_X)),
+        y: Math.max(minY, Math.min(maxY, py + CAT_FOLLOW_OFFSET_Y)),
+      }
+    );
+  }
+
+  function computeCatAvoidTarget(px, py, cx, cy) {
+    const vw = Math.max(100, window.innerWidth);
+    const vh = Math.max(100, window.innerHeight);
+    const minX = CAT_EDGE_MARGIN;
+    const maxX = Math.max(minX, vw - CAT_EDGE_MARGIN);
+    const minY = CAT_EDGE_MARGIN;
+    const maxY = Math.max(minY, vh - CAT_EDGE_MARGIN);
+    const fallback = computeCatTarget(px, py);
+
+    let awayX = cx - px;
+    let awayY = cy - py;
+    let awayLen = Math.hypot(awayX, awayY);
+    if (awayLen < 1) {
+      awayX = fallback.x - px;
+      awayY = fallback.y - py;
+      awayLen = Math.hypot(awayX, awayY) || 1;
+    }
+
+    const baseAngle = Math.atan2(awayY, awayX);
+    // 優先沿正反方向與左右斜後方退至約 84px 安全點，不橫穿游標
+    const angleOffsets = [0, 0.55, -0.55, 1.15, -1.15, 1.8, -1.8, 2.45, -2.45];
+    for (const delta of angleOffsets) {
+      const ang = baseAngle + delta;
+      const tx = px + Math.cos(ang) * CAT_SAFE_DIST;
+      const ty = py + Math.sin(ang) * CAT_SAFE_DIST;
+      if (tx >= minX && tx <= maxX && ty >= minY && ty <= maxY) {
+        return { x: tx, y: ty };
+      }
+    }
+    return fallback;
   }
 
   function clearCatRunInlineStyles() {
@@ -1126,6 +1207,7 @@ const fxEngine = (() => {
     catVx = 0;
     catVy = 0;
     catMode = 'idle';
+    catAvoidTarget = null;
     clearCatRunInlineStyles();
     dom.fxCatSvg?.classList.remove(
       'is-visible',
@@ -1549,14 +1631,25 @@ const fxEngine = (() => {
       return false;
     }
 
-    const target = computeCatTarget(pointerX, pointerY);
+    const vw = Math.max(100, window.innerWidth);
+    const vh = Math.max(100, window.innerHeight);
+    const minX = CAT_EDGE_MARGIN;
+    const maxX = Math.max(minX, vw - CAT_EDGE_MARGIN);
+    const minY = CAT_EDGE_MARGIN;
+    const maxY = Math.max(minY, vh - CAT_EDGE_MARGIN);
+
+    const followTarget = computeCatTarget(pointerX, pointerY);
     if (!catInitialized) {
       catInitialized = true;
-      catX = target.x + 14;
-      catY = target.y + 4;
+      catAvoidTarget = null;
+      const initDx = followTarget.x - pointerX;
+      const initDy = followTarget.y - pointerY;
+      const initLen = Math.hypot(initDx, initDy) || 1;
+      catX = Math.max(minX, Math.min(maxX, followTarget.x + (initDx / initLen) * 18));
+      catY = Math.max(minY, Math.min(maxY, followTarget.y + (initDy / initLen) * 18));
       catVx = 0;
       catVy = 0;
-      catFacing = -1;
+      catFacing = pointerX >= catX ? 1 : -1;
       catLastActivityTs = now;
       if (catNodes.flipRoot) {
         catNodes.flipRoot.style.transform = `scaleX(${catFacing})`;
@@ -1570,15 +1663,46 @@ const fxEngine = (() => {
       dom.fxCatSvg.classList.add('is-visible');
     }
 
+    const distToPointer = Math.hypot(pointerX - catX, pointerY - catY);
+
+    // 滑鼠移遠 (> 98px) 回到正常跟隨；逼近 (< 60px) 主動鎖定反方向／斜後方 84px 安全避讓點
+    if (distToPointer > CAT_RUN_START_DIST) {
+      catAvoidTarget = null;
+    } else if (catAvoidTarget) {
+      const avoidDistToPtr = Math.hypot(pointerX - catAvoidTarget.x, pointerY - catAvoidTarget.y);
+      const outOfBounds =
+        catAvoidTarget.x < minX ||
+        catAvoidTarget.x > maxX ||
+        catAvoidTarget.y < minY ||
+        catAvoidTarget.y > maxY;
+      if (outOfBounds || avoidDistToPtr > CAT_RUN_START_DIST) {
+        catAvoidTarget = null;
+      }
+    }
+
+    if (distToPointer < CAT_AVOID_MIN_DIST && (catMode === 'idle' || catAvoidTarget !== null)) {
+      const avoidStillSafe =
+        catAvoidTarget &&
+        Math.hypot(pointerX - catAvoidTarget.x, pointerY - catAvoidTarget.y) >=
+          CAT_SAFE_MIN_CLEARANCE;
+      if (!avoidStillSafe) {
+        catAvoidTarget = computeCatAvoidTarget(pointerX, pointerY, catX, catY);
+      }
+    }
+
+    const target = catAvoidTarget || followTarget;
+    const isAvoiding = Boolean(catAvoidTarget);
     const dx = target.x - catX;
     const dy = target.y - catY;
     const distToTarget = Math.hypot(dx, dy);
-    const distToPointer = Math.hypot(pointerX - catX, pointerY - catY);
     const currentSpeed = Math.hypot(catVx, catVy);
 
-    // 距離滑鼠 > 38px 加速追逐，或滑鼠過近 (< 20px) 時主動讓開；其餘則平緩停靠轉純 CSS 待機
+    // 局部微調（60–98px 舒適帶）時安靜停靠觀看；移遠 (> 98px) 或滑鼠逼近 (< 60px) 才優雅小跑移動
     if (catMode === 'idle') {
-      if (distToPointer > CAT_RUN_START_DIST || (distToPointer < CAT_AVOID_MIN_DIST && distToTarget > 6)) {
+      if (
+        distToPointer > CAT_RUN_START_DIST ||
+        (distToPointer < CAT_AVOID_MIN_DIST && distToTarget > 6)
+      ) {
         setCatMode('running');
         catLastActivityTs = now;
       } else {
@@ -1587,44 +1711,116 @@ const fxEngine = (() => {
       }
     }
 
-    if (distToPointer <= CAT_RUN_START_DIST && distToTarget <= CAT_SETTLE_DIST && currentSpeed < 22) {
+    if (
+      distToPointer <= CAT_RUN_START_DIST &&
+      distToTarget <= CAT_SETTLE_DIST &&
+      currentSpeed < CAT_SETTLE_SPEED
+    ) {
       catX = target.x;
       catY = target.y;
+      catAvoidTarget = null;
+      if (Math.abs(pointerX - catX) > 8) {
+        catFacing = pointerX >= catX ? 1 : -1;
+      }
+      if (catNodes.flipRoot) {
+        catNodes.flipRoot.style.transform = `scaleX(${catFacing})`;
+      }
       dom.fxCatSvg.style.transform = `translate3d(${catX.toFixed(1)}px, ${catY.toFixed(1)}px, 0)`;
       setCatMode('idle');
       catLastActivityTs = now;
       return true;
     }
 
-    // 平滑阻尼追逐物理（幀率無關）
-    const desiredVx = dx * 7.0;
-    const desiredVy = dy * 7.0;
-    const desiredSpeed = Math.hypot(desiredVx, desiredVy);
-    const speedScale = desiredSpeed > CAT_MAX_SPEED ? CAT_MAX_SPEED / desiredSpeed : 1;
-    const smooth = 1 - Math.exp(-12.5 * dt);
+    // 悠閒軟萌小跑步阻尼物理（幀率無關、起步輕快、靠近目標臨界阻尼緩停）
+    const approachGain = isAvoiding ? CAT_AVOID_GAIN : CAT_APPROACH_GAIN;
+    let desiredVx = dx * approachGain;
+    let desiredVy = dy * approachGain;
+    let desiredSpeed = Math.hypot(desiredVx, desiredVy);
+    if (desiredSpeed > CAT_MAX_SPEED) {
+      const capScale = CAT_MAX_SPEED / desiredSpeed;
+      desiredVx *= capScale;
+      desiredVy *= capScale;
+    }
 
-    catVx += (desiredVx * speedScale - catVx) * smooth;
-    catVy += (desiredVy * speedScale - catVy) * smooth;
+    // 追逐途中若靠近游標安全圈，以切線弧線平滑繞開，絕不直接橫穿滑鼠指尖
+    const targetDistToPointer = Math.hypot(target.x - pointerX, target.y - pointerY);
+    const steerRadius = Math.min(CAT_STEER_BUFFER_DIST, Math.max(0, targetDistToPointer - 6));
+    const avoidRadius = Math.min(CAT_AVOID_MIN_DIST, Math.max(0, targetDistToPointer - 6));
+    if (steerRadius > 8 && distToPointer < steerRadius) {
+      const rx = catX - pointerX;
+      const ry = catY - pointerY;
+      const rLen = Math.hypot(rx, ry);
+      const ux =
+        rLen > 0.5 ? rx / rLen : (target.x - pointerX) / (targetDistToPointer || 1);
+      const uy =
+        rLen > 0.5 ? ry / rLen : (target.y - pointerY) / (targetDistToPointer || 1);
+      const blendDenom = Math.max(12, steerRadius - avoidRadius * 0.8);
+      const blend = Math.min(1, Math.max(0, (steerRadius - distToPointer) / blendDenom));
+      const inward = -(desiredVx * ux + desiredVy * uy);
+      if (inward > 0) {
+        let tx = -uy;
+        let ty = ux;
+        if (tx * dx + ty * dy < 0) {
+          tx = uy;
+          ty = -ux;
+        }
+        desiredVx += ux * (inward * blend) + tx * (inward * 0.95 * blend);
+        desiredVy += uy * (inward * blend) + ty * (inward * 0.95 * blend);
+      }
+      if (avoidRadius > 4 && distToPointer < avoidRadius) {
+        const push = ((avoidRadius - distToPointer) / avoidRadius) * CAT_MAX_SPEED * 0.9;
+        desiredVx += ux * push;
+        desiredVy += uy * push;
+      }
+      desiredSpeed = Math.hypot(desiredVx, desiredVy);
+      if (desiredSpeed > CAT_MAX_SPEED) {
+        const capScale = CAT_MAX_SPEED / desiredSpeed;
+        desiredVx *= capScale;
+        desiredVy *= capScale;
+      }
+    }
+
+    const smooth = 1 - Math.exp(-CAT_VELOCITY_SMOOTH * dt);
+    catVx += (desiredVx - catVx) * smooth;
+    catVy += (desiredVy - catVy) * smooth;
     catX += catVx * dt;
     catY += catVy * dt;
 
+    // 柔和保護不超出視口四邊安全邊界
+    if (catX < minX) {
+      catX = minX;
+      if (catVx < 0) catVx = 0;
+    } else if (catX > maxX) {
+      catX = maxX;
+      if (catVx > 0) catVx = 0;
+    }
+    if (catY < minY) {
+      catY = minY;
+      if (catVy < 0) catVy = 0;
+    } else if (catY > maxY) {
+      catY = maxY;
+      if (catVy > 0) catVy = 0;
+    }
+
     const nextSpeed = Math.hypot(catVx, catVy);
-    if (Math.abs(catVx) > 14) {
+    if (Math.abs(catVx) > 10) {
       catFacing = catVx >= 0 ? 1 : -1;
     }
 
-    // 步頻隨速度自然變快：小跑步上下彈跳 + 四肢交替踏步 + 尾巴歡快大角度搖擺
-    const strideFreq = 10.5 + Math.min(18.5, nextSpeed * 0.032);
+    // 步頻與上下彈跳對齊 185 px/s 悠閒小跑步：輕快「噠噠噠」踏步，緩停時幅度平滑歸零收步
+    const speedNorm = Math.min(1, nextSpeed / CAT_MAX_SPEED);
+    const gaitAmp = Math.min(1, nextSpeed / 140);
+    const strideFreq = 6.2 + speedNorm * 7.8;
     catRunPhase += strideFreq * dt;
 
-    const runAmp = Math.min(1, nextSpeed / 180);
-    const bounceY = -Math.abs(Math.sin(catRunPhase)) * (1.2 + runAmp * 3.0);
-    const tiltDeg = Math.min(7.5, nextSpeed * 0.013);
-    const shadowScale = 1 - Math.abs(Math.sin(catRunPhase)) * (0.14 * runAmp);
+    const hopWave = Math.abs(Math.sin(catRunPhase));
+    const bounceY = -hopWave * (3.6 * gaitAmp);
+    const tiltDeg = 5.5 * speedNorm;
+    const shadowScale = 1 - hopWave * (0.14 * gaitAmp);
 
-    const legSwing = Math.sin(catRunPhase) * (12 + runAmp * 16);
-    const pawCross = Math.cos(catRunPhase) * (6 + runAmp * 8);
-    const tailSwing = Math.sin(catRunPhase * 1.15) * (14 + runAmp * 10) - 6;
+    const legSwing = Math.sin(catRunPhase) * (24 * gaitAmp);
+    const pawCross = Math.cos(catRunPhase) * (12 * gaitAmp);
+    const tailSwing = Math.sin(catRunPhase * 1.08) * (15 * gaitAmp) - 5 * gaitAmp;
 
     dom.fxCatSvg.style.transform = `translate3d(${catX.toFixed(1)}px, ${catY.toFixed(1)}px, 0)`;
     if (catNodes.flipRoot) {
