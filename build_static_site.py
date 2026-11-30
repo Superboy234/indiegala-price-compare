@@ -28,12 +28,20 @@ from db import DEFAULT_DB_PATH, get_connection, get_meta
 BASE_DIR: Path = Path(__file__).resolve().parent
 DEFAULT_STATIC_DIR: Path = BASE_DIR / "static"
 DEFAULT_OUT_DIR: Path = BASE_DIR / "dist"
+DEFAULT_SITE_URL: str = "https://superboy234.github.io/indiegala-price-compare/"
+CANONICAL_PLACEHOLDER: str = "<!-- CANONICAL_LINK_PLACEHOLDER -->"
 
 # 複製至靜態輸出根目錄的前端核心檔案
 STATIC_ASSET_FILES: tuple[str, ...] = (
     "index.html",
     "style.css",
     "app.js",
+)
+
+# 額外靜態 SEO / 品牌資源（存在於 static/ 時自動同步複製至 dist/）
+OPTIONAL_STATIC_ASSET_FILES: tuple[str, ...] = (
+    "favicon.svg",
+    "og-image.png",
 )
 
 # 縮減 URL 體積用之固定前綴（若實際值不以該前綴開頭則原樣保留完整 URL）
@@ -419,16 +427,63 @@ def _export_payloads(conn: sqlite3.Connection) -> dict[str, Any]:
     }
 
 
+def _normalize_site_url(site_url: str | None) -> str:
+    url = (site_url or DEFAULT_SITE_URL).strip()
+    if not url:
+        url = DEFAULT_SITE_URL
+    if not url.endswith("/"):
+        url += "/"
+    return url
+
+
+def _render_static_index_html(src_html: str, site_url: str) -> str:
+    """為靜態部署版 index.html 注入 <link rel=\"canonical\"> 並對齊部署網址。"""
+    canonical_tag = f'<link rel="canonical" href="{site_url}">'
+    rendered = src_html
+    if site_url != DEFAULT_SITE_URL:
+        rendered = rendered.replace(DEFAULT_SITE_URL, site_url)
+    if CANONICAL_PLACEHOLDER in rendered:
+        rendered = rendered.replace(CANONICAL_PLACEHOLDER, canonical_tag, 1)
+    elif 'rel="canonical"' not in rendered and "rel='canonical'" not in rendered:
+        if "</head>" in rendered:
+            rendered = rendered.replace("</head>", f"  {canonical_tag}\n</head>", 1)
+    return rendered
+
+
+def _build_robots_txt(site_url: str) -> str:
+    return (
+        "User-agent: *\n"
+        "Allow: /\n\n"
+        f"Sitemap: {site_url}sitemap.xml\n"
+    )
+
+
+def _build_sitemap_xml(site_url: str, lastmod_date: str) -> str:
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        "  <url>\n"
+        f"    <loc>{site_url}</loc>\n"
+        f"    <lastmod>{lastmod_date}</lastmod>\n"
+        "    <changefreq>daily</changefreq>\n"
+        "    <priority>1.0</priority>\n"
+        "  </url>\n"
+        "</urlset>\n"
+    )
+
+
 def build_static_site(
     db_path: Path | str = DEFAULT_DB_PATH,
     out_dir: Path | str = DEFAULT_OUT_DIR,
     static_dir: Path | str = DEFAULT_STATIC_DIR,
+    site_url: str = DEFAULT_SITE_URL,
 ) -> dict[str, Any]:
     """將 SQLite 資料庫與 static/ 前端打包為可部署於 GitHub Pages 的靜態站點。"""
     t0 = time.perf_counter()
     db_file = Path(db_path)
     out_path = Path(out_dir)
     static_path = Path(static_dir)
+    normalized_site_url = _normalize_site_url(site_url)
 
     if not db_file.exists():
         raise FileNotFoundError(f"找不到 SQLite 資料庫：{db_file}")
@@ -442,16 +497,44 @@ def build_static_site(
     data_out = out_path / "data"
     data_out.mkdir(parents=True, exist_ok=True)
 
-    # 1. 複製靜態前端資產與建立 .nojekyll
+    now_utc = datetime.now(timezone.utc)
+    version_ts = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+    lastmod_date = now_utc.strftime("%Y-%m-%d")
+
+    # 1. 複製靜態前端與 SEO 資產、注入 canonical，並建立 .nojekyll / robots.txt / sitemap.xml
     copied_assets: dict[str, int] = {}
     for asset in STATIC_ASSET_FILES:
         src = static_path / asset
         dst = out_path / asset
-        shutil.copy2(src, dst)
-        copied_assets[asset] = dst.stat().st_size
+        if asset == "index.html":
+            rendered_html = _render_static_index_html(
+                src.read_text(encoding="utf-8"),
+                normalized_site_url,
+            )
+            html_bytes = rendered_html.encode("utf-8")
+            _atomic_write_bytes(dst, html_bytes)
+            copied_assets[asset] = len(html_bytes)
+        else:
+            shutil.copy2(src, dst)
+            copied_assets[asset] = dst.stat().st_size
+
+    for opt_asset in OPTIONAL_STATIC_ASSET_FILES:
+        src = static_path / opt_asset
+        if src.is_file():
+            dst = out_path / opt_asset
+            shutil.copy2(src, dst)
+            copied_assets[opt_asset] = dst.stat().st_size
 
     nojekyll_path = out_path / ".nojekyll"
     _atomic_write_bytes(nojekyll_path, b"")
+
+    robots_bytes = _build_robots_txt(normalized_site_url).encode("utf-8")
+    _atomic_write_bytes(out_path / "robots.txt", robots_bytes)
+    copied_assets["robots.txt"] = len(robots_bytes)
+
+    sitemap_bytes = _build_sitemap_xml(normalized_site_url, lastmod_date).encode("utf-8")
+    _atomic_write_bytes(out_path / "sitemap.xml", sitemap_bytes)
+    copied_assets["sitemap.xml"] = len(sitemap_bytes)
 
     # 2. 讀取資料庫並匯出緊湊 Gzip JSON 資料包
     conn = get_connection(db_file)
@@ -472,7 +555,6 @@ def build_static_site(
         file_stats[f"data/{filename}"] = {"raw_bytes": raw_sz, "gz_bytes": gz_sz}
 
     # 3. 寫入 manifest.json（未壓縮）
-    version_ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     manifest_payload = {
         "mode": "static",
         "version": version_ts,
@@ -492,6 +574,7 @@ def build_static_site(
     elapsed = time.perf_counter() - t0
     return {
         "version": version_ts,
+        "site_url": normalized_site_url,
         "out_dir": str(out_path.resolve()),
         "elapsed_seconds": round(elapsed, 2),
         "counts": exported["counts"],
@@ -530,12 +613,19 @@ def main(argv: list[str] | None = None) -> int:
         default=DEFAULT_STATIC_DIR,
         help=f"靜態前端原始碼目錄（預設：{DEFAULT_STATIC_DIR}）",
     )
+    parser.add_argument(
+        "--site-url",
+        type=str,
+        default=DEFAULT_SITE_URL,
+        help=f"靜態站點公開網址，用於 canonical / robots.txt / sitemap.xml（預設：{DEFAULT_SITE_URL}）",
+    )
     args = parser.parse_args(argv)
 
     summary = build_static_site(
         db_path=args.db,
         out_dir=args.out,
         static_dir=args.static,
+        site_url=args.site_url,
     )
     counts = summary["counts"]
     print(

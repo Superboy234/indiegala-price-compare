@@ -2056,6 +2056,95 @@ class TestStaticSiteBuilderAndSearchPerf(unittest.TestCase):
             finally:
                 conn.close()
 
+    def test_build_static_site_seo_assets_and_metadata(self) -> None:
+        """驗證靜態站點建置產出的 canonical、OG/Twitter、JSON-LD、robots.txt 與 sitemap.xml。"""
+        import xml.etree.ElementTree as ET  # noqa: PLC0415
+
+        import build_static_site as bss  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory(prefix="ig_static_seo_") as td:
+            tmp_dir = Path(td)
+            tmp_db = _build_temp_db_via_fetch_data(
+                tmp_dir,
+                SYNTHETIC_RSS_XML,
+                SAMPLE_FX_DATA,
+                steam_meta=SAMPLE_STEAM_META,
+                steam_tags=SAMPLE_STEAM_TAGS,
+                catalog_snapshots=SAMPLE_CATALOG_SNAPSHOTS,
+            )
+
+            # 1. 預設 GitHub Pages 網址產出驗證
+            out_dir = tmp_dir / "dist"
+            summary = bss.build_static_site(db_path=tmp_db, out_dir=out_dir, static_dir=STATIC_DIR)
+            self.assertEqual(summary["site_url"], bss.DEFAULT_SITE_URL)
+
+            for rel in ("favicon.svg", "og-image.png", "robots.txt", "sitemap.xml"):
+                self.assertTrue((out_dir / rel).is_file(), f"靜態 SEO 輸出缺少檔案：{rel}")
+
+            og_png = (out_dir / "og-image.png").read_bytes()
+            self.assertTrue(og_png.startswith(b"\x89PNG\r\n\x1a\n"), "og-image.png 應為合法 PNG")
+
+            html_text = (out_dir / "index.html").read_text(encoding="utf-8")
+            self.assertIn(f'<link rel="canonical" href="{bss.DEFAULT_SITE_URL}">', html_text)
+            self.assertNotIn(bss.CANONICAL_PLACEHOLDER, html_text)
+            for token in (
+                'name="description"',
+                'property="og:type" content="website"',
+                f'property="og:url" content="{bss.DEFAULT_SITE_URL}"',
+                f'property="og:image" content="{bss.DEFAULT_SITE_URL}og-image.png"',
+                'name="twitter:card" content="summary_large_image"',
+                f'name="twitter:image" content="{bss.DEFAULT_SITE_URL}og-image.png"',
+                'rel="icon" type="image/svg+xml" href="favicon.svg"',
+            ):
+                self.assertIn(token, html_text, f"dist/index.html 缺少 SEO 標記：{token}")
+
+            # 驗證內聯 JSON-LD 為合法 JSON 且 @type 為 WebApplication
+            ld_match = re.search(
+                r'<script\s+type="application/ld\+json">\s*(\{[\s\S]*?\})\s*</script>',
+                html_text,
+            )
+            self.assertIsNotNone(ld_match, "dist/index.html 缺少 JSON-LD 結構化資料")
+            ld_data = json.loads(ld_match.group(1))
+            self.assertEqual(ld_data.get("@context"), "https://schema.org")
+            self.assertEqual(ld_data.get("@type"), "WebApplication")
+            self.assertEqual(ld_data.get("url"), bss.DEFAULT_SITE_URL)
+
+            # 驗證 robots.txt 與 sitemap.xml
+            robots_text = (out_dir / "robots.txt").read_text(encoding="utf-8")
+            self.assertIn("User-agent: *", robots_text)
+            self.assertIn("Allow: /", robots_text)
+            self.assertIn(f"Sitemap: {bss.DEFAULT_SITE_URL}sitemap.xml", robots_text)
+
+            sitemap_root = ET.fromstring((out_dir / "sitemap.xml").read_text(encoding="utf-8"))
+            ns = {"sm": "http://www.sitemaps.org/schemas/sitemap/0.9"}
+            loc_el = sitemap_root.find("sm:url/sm:loc", ns)
+            lastmod_el = sitemap_root.find("sm:url/sm:lastmod", ns)
+            self.assertIsNotNone(loc_el)
+            self.assertIsNotNone(lastmod_el)
+            self.assertEqual(loc_el.text, bss.DEFAULT_SITE_URL)
+            self.assertRegex(lastmod_el.text or "", r"^\d{4}-\d{2}-\d{2}$")
+
+            # 2. 自訂 --site-url 產出驗證（無尾斜線自動補齊）
+            custom_out = tmp_dir / "dist_custom"
+            custom_url = "https://example.com/ig-compare"
+            bss.build_static_site(
+                db_path=tmp_db,
+                out_dir=custom_out,
+                static_dir=STATIC_DIR,
+                site_url=custom_url,
+            )
+            custom_html = (custom_out / "index.html").read_text(encoding="utf-8")
+            self.assertIn('<link rel="canonical" href="https://example.com/ig-compare/">', custom_html)
+            self.assertIn('property="og:url" content="https://example.com/ig-compare/"', custom_html)
+            self.assertIn(
+                "Sitemap: https://example.com/ig-compare/sitemap.xml",
+                (custom_out / "robots.txt").read_text(encoding="utf-8"),
+            )
+            self.assertIn(
+                "<loc>https://example.com/ig-compare/</loc>",
+                (custom_out / "sitemap.xml").read_text(encoding="utf-8"),
+            )
+
     def test_real_db_search_and_custom_currencies_perf(self) -> None:
         """驗證 db.py filtered_games CTE 與 ASCII FTS5 覆蓋索引加速效果與查詢一致性。"""
         self.assertTrue(REAL_DB_PATH.is_file(), f"找不到真實資料庫 {REAL_DB_PATH}")

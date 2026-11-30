@@ -1,24 +1,67 @@
-# IndieGala 全球跨區比價工具
+<p align="right"><strong>繁體中文</strong> | <a href="README.en.md">English</a></p>
+
+# IndieGala 全球跨區比價工具（IndieGala Regional Price Comparator）
+
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-0ea5e9?style=flat-square&logo=githubpages&logoColor=white)](https://superboy234.github.io/indiegala-price-compare/)
+[![Deploy GitHub Pages](https://github.com/Superboy234/indiegala-price-compare/actions/workflows/deploy-pages.yml/badge.svg)](https://github.com/Superboy234/indiegala-price-compare/actions/workflows/deploy-pages.yml)
+[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B%20Stdlib%20Only-3776ab?style=flat-square&logo=python&logoColor=white)](#環境需求)
+[![Currencies: 109](https://img.shields.io/badge/Currencies-109%20Regions-10b981?style=flat-square)](#核心功能亮點)
+[![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square)](LICENSE)
 
 > **線上版（GitHub Pages，免安裝即開即用）**：[**https://superboy234.github.io/indiegala-price-compare/**](https://superboy234.github.io/indiegala-price-compare/)  
-> 由 GitHub Actions 每日台北時間中午 12:00（UTC 04:00）自動抓取最新全站匯率與價格並打包為靜態 Gzip 資料包，瀏覽器端原生解壓即時比價。
+> 由 GitHub Actions（`.github/workflows/deploy-pages.yml`）每日台北時間中午 12:00（UTC 04:00）自動抓取最新全站匯率與價格並打包為靜態 Gzip 資料包，瀏覽器端以原生 `DecompressionStream('gzip')` 即時解壓比價。
 
-同時支援本機執行的 IndieGala 全站跨區比價、商店全目錄補齊、Steam 評價整合與篩選系統，採用 **Python 3.12 標準庫 + SQLite (WAL / FTS5) + 原生 HTML/CSS/ES Module + Apple 26 (Liquid Glass) 液態玻璃介面與純 SVG 美術系統** 建置，**零外部套件與 CDN 依賴**。
+同時支援本機執行與靜態部署的 **IndieGala 全站跨區比價、低價區匯率換算、商店全目錄補齊、Steam 評價整合與 SteamDB 鎖區直連系統**，專為尋找 PC 遊戲特價與 Steam Key 低價區的玩家打造。全專案採用 **Python 3.12 標準庫 + SQLite (WAL / FTS5) + 原生 HTML/CSS/ES Module + Apple 26 (Liquid Glass) 液態玻璃介面與純 SVG 美術系統** 建置，**零外部套件與 CDN 依賴**。
 
-支援全站 109 種幣別即時匯率換算、自動排除無庫存與禁售國假低價（預設排除 `RUB` 俄羅斯盧布與異常匯率幣別，仍可手動勾選），並支援透過商店全目錄補齊官方 RSS 漏掉的 SEGA / ATLUS（Persona 全系列）、Capcom、Bandai 等數千款商品，搭配 Valve 官方免 Key API 自動補齊 Steam 繁體中文譯名、發行商、開發商、好評率、評論數與遊戲類型標籤。
+支援全站 **109 種幣別**即時匯率換算、自動排除無庫存與禁售國假低價（預設排除 `RUB` 俄羅斯盧布與異常匯率幣別，仍可手動勾選），並支援透過商店全目錄補齊官方 RSS 未收錄的 SEGA / ATLUS（《女神異聞錄 Persona》全系列）、Capcom、Bandai 等數千款商品，搭配 Valve 官方免 Key API 自動補齊 Steam 繁體中文譯名、發行商、開發商、好評率、評論數與遊戲類型標籤。
+
+> **English Summary**: Open-source **IndieGala Store regional pricing comparator & PC game deal tracker** covering **109 currencies**, real-time USD/TWD currency conversion, automatic filtering of out-of-stock/region-banned false lows, **Steam reviews & genre tags**, base-game vs. DLC filtering, and one-click **SteamDB Packages** region-lock checks. Built with zero third-party dependencies (Python 3.12 stdlib, SQLite WAL/FTS5, Vanilla JS) and auto-updated daily on GitHub Pages. Read the full English documentation in [**README.en.md**](README.en.md).
+
+---
+
+## 目錄導覽
+
+- [核心功能亮點](#核心功能亮點)
+- [系統架構與資料流](#系統架構與資料流)
+- [環境需求](#環境需求)
+- [目錄結構](#目錄結構)
+- [快速開始](#快速開始)
+- [日常更新資料](#日常更新資料)
+- [線上版與靜態站點建置（GitHub Pages）](#線上版與靜態站點建置github-pages)
+- [REST API 端點](#rest-api-端點)
+- [測試與驗證](#測試與驗證)
+- [常見問題（FAQ）](#常見問題faq)
+- [跨區購買、結帳與 GalaCredit 注意事項](#跨區購買結帳與-galacredit-注意事項)
+- [授權條款](#授權條款)
 
 ---
 
 ## 核心功能亮點
 
-- **全球 109 幣別精準比價**：整合即時匯率並交叉比對 `regionStockAvailable` 與 `notAvailableRegions`，自動過濾無庫存、禁售區與過期假折扣；預設排除 `RUB` 與異常匯率幣別，亦可自由勾選自訂 VPN 地區清單。
-- **商店全目錄補齊與 VPN 多區疊加**：針對官方多幣別 RSS 未收錄的約 4,100 款商品（含 SEGA / ATLUS《女神異聞錄 Persona》全系列、Capcom、Bandai 與多數成人分類作品），透過 `--catalog-region` 掃描全站商店目錄並支援切換 VPN 多次疊加多區價格快照，補齊後的商品同享 Steam 評價、繁中譯名與 SteamDB 連結，並於介面標註「商店補錄」徽章。
-- **Steam 評價、類型分類與本體 / DLC 篩選**：批次同步 Steam 官方商店元資料，提供繁體中文譯名、Steam 好評率、評論數與評價等級，結合 RSS `<isDLC>` 與 Steam `app_type` 雙源精準區分遊戲本體與 DLC（提供「全部 / 僅本體 / 僅 DLC」快速切換與 `DLC` 徽章）；內建「**高評價推薦**」（好評率 ≥ 85% 且評論數 ≥ 100）一鍵切換、`value_score`（高評價×低價綜合推薦分）排序，以及附專屬 SVG 圖示的熱門類型分類膠囊多選篩選。
-- **修復發行商數字 ID 搜尋**：自動以 Steam 官方發行商取代 IndieGala RSS 中的純數字發行商 ID，並將英文原名、繁中譯名、發行商、開發商與中文標籤全部納入 FTS5 全文檢索，直接搜尋 `Shiravune`、`Persona`、`拔作島` 或繁中譯名即可秒速命中。
+- **全球 109 幣別精準跨區比價與匯率換算**：整合 `open.er-api.com` 即時美元匯率並交叉比對 `regionStockAvailable` 與 `notAvailableRegions`，自動過濾無庫存、禁售區與過期假折扣；內建 37 種主力 VPN 幣別分類，於 109 種幣別中預設排除 `RUB` 與 10 種異常／廢止匯率幣別，亦可自由勾選自訂 VPN 地區清單或切換 USD / TWD 基準顯示。
+- **商店全目錄補齊與 VPN 多區疊加**：針對官方多幣別 RSS 未收錄的數千款商品（含 SEGA / ATLUS《女神異聞錄 Persona》全系列、Capcom、Bandai 與多數成人分類作品），透過 `--catalog-region` 掃描全站商店目錄並支援切換 VPN 多次疊加多區價格快照，補齊後的商品同享 Steam 評價、繁中譯名與 SteamDB 連結，並於介面標註「商店補錄」徽章。
+- **Steam 評價、類型分類與本體 / DLC 篩選**：批次同步 Valve 官方免 Key 商店元資料，提供繁體中文譯名、Steam 好評率、評論數與評價等級，結合 RSS `<isDLC>` 與 Steam `app_type` 雙源精準區分遊戲本體與 DLC（提供「全部 / 僅本體 / 僅 DLC」快速切換與 `DLC` 徽章）；內建「**高評價推薦**」（好評率 ≥ 85% 且評論數 ≥ 100）一鍵切換、`value_score`（高評價 × 低價綜合推薦分）排序，以及附專屬 SVG 圖示的熱門類型分類膠囊多選篩選。
+- **修復發行商數字 ID 與 FTS5 全文檢索**：自動以 Steam 官方發行商取代 IndieGala RSS 中的純數字發行商 ID，並將英文原名、繁中譯名、發行商、開發商、商品 ID 與中文標籤全部納入 SQLite FTS5 全文檢索，直接搜尋 `Shiravune`、`Persona`、`拔作島` 或繁中譯名即可秒速命中。
 - **直達 SteamDB Packages 鎖區頁**：於清單列與詳情彈窗提供一鍵直達 `https://steamdb.info/app/<appid>/subs/`（非 Steam 或無效 AppID 自動回退至 SteamDB Packages 安全搜尋頁），快速核對 Steam CD Key 啟用區域與鎖區限制。
 - **4 組雙頭區間拉桿與兩層收折佈局**：主工具列保持極簡整齊並以可單項移除的條件膠囊（Active Filter Chips）呈現生效條件；可收折的「進階篩選」面板以 2×2 工整卡片網格收納 **4 組原生雙頭 `<input type="range">` 區間拉桿**——佔美區比例（`0%–150%`）、美區實價（`$0–$100+`）、Steam 好評率（`0%–100%`）與 Steam 評論數（15 檔非線性分段刻度），附快捷按鈕、開合狀態記憶與完整鍵盤無障礙支援。
-- **幸運挑選（Lucky Pick）**：依照目前套用的所有篩選條件從篩選池隨機抽取推薦遊戲，附輪盤定格動畫與結果卡片，快速發掘低價好片。
-- **Apple 26 Liquid Glass 液態玻璃視覺與純 SVG 美術**：以通透毛玻璃表面（`backdrop-filter` 搭配鏡面高光內外描邊與不支援環境降級實底）、圓潤膠囊幾何、彈性質感微互動與全局 Liquid Glass 氣泡 Tooltip 打造深淺雙主題介面；全站統一採用內嵌 SVG Sprite（零 emoji 取代主圖示、零外部圖檔/CDN），搭配等距幾何底紋與立體純 SVG 動態幾何背景（純 CSS GPU 合成動畫、切換背景分頁自動暫停）、指尖熱點精準對齊的經典純 SVG 箭頭游標、動態軌跡與點擊星芒粒子回饋，支援一鍵切換開關、原生 `<dialog>` 游標防隱形保護並尊重 `prefers-reduced-motion` 與觸控裝置設定。
+- **幸運挑選（Lucky Pick）與 CSV 匯出**：依照目前套用的所有篩選條件從篩選池隨機抽取推薦遊戲，附輪盤定格動畫與結果卡片，快速發掘低價好片；同時支援匯出帶 UTF-8 BOM 的 `indiegala_prices.csv`（Excel 直接開啟不亂碼）。
+- **Apple 26 Liquid Glass 液態玻璃視覺與純 SVG 美術**：以通透毛玻璃表面（`backdrop-filter` 搭配鏡面高光內外描邊與不支援環境降級實底）、圓潤膠囊幾何、彈性質感微互動與全局 Liquid Glass 氣泡 Tooltip 打造深淺雙主題介面；全站統一採用內嵌 SVG Sprite（零 emoji 取代主圖示、零外部圖檔／CDN），搭配等距幾何底紋與立體純 SVG 動態幾何背景（純 CSS GPU 合成動畫、切換背景分頁自動暫停）、指尖熱點精準對齊的水晶純 SVG 游標、極光軌跡、背景貓咪跟隨夥伴、中鍵自動捲動錨點與點擊星芒粒子回饋，支援一鍵切換開關、原生 `<dialog>` 游標防隱形保護並尊重 `prefers-reduced-motion` 與觸控裝置設定。
+
+---
+
+## 系統架構與資料流
+
+```mermaid
+flowchart LR
+    FX["open.er-api.com<br/>USD 即時匯率"] --> Fetch["fetch_data.py<br/>清洗、驗證與建庫"]
+    RSS["IndieGala RSS<br/>109 幣別 / 庫存與禁售國"] --> Fetch
+    Cat["catalog_sync.py<br/>全站商店目錄 (/games/ajax/all)"] --> Fetch
+    Steam["steam_enrich.py<br/>Valve 免 Key API (繁中/評價/標籤)"] --> Fetch
+    Fetch --> DB[("SQLite WAL + FTS5<br/>data/indiegala.db")]
+    DB --> Local["server.py<br/>本機 HTTP 伺服器與 REST API"]
+    DB --> Build["build_static_site.py<br/>Gzip JSON 資料包 + SEO 資產"]
+    Build --> Pages["GitHub Pages (dist/)<br/>瀏覽器原生 DecompressionStream 即時比價"]
+```
 
 ---
 
@@ -26,6 +69,7 @@
 
 - **Python 3.12+**（無需 `pip install` 任何第三方套件）
 - 作業系統：Windows（亦相容 macOS / Linux，Windows 提供 `start.bat` 一鍵啟動）
+- 測試前端語法檢查選用：**Node.js**（執行 `tests/test_pipeline.py` 內的 `node --check static/app.js`）
 
 ---
 
@@ -38,17 +82,20 @@ indiegala-price-compare/
 ├── catalog_sync.py      # 全站商店目錄（/games/ajax/all）地區快照掃描與 VPN 多區疊加工具
 ├── steam_enrich.py      # Valve 官方免 Key API 批次增量抓取與快取 Steam 繁中元資料與標籤清單
 ├── fetch_data.py        # 匯率 API + IndieGala RSS + 商店全目錄 + Steam 元資料整合建庫腳本
-├── build_static_site.py # GitHub Pages 靜態站點打包器（輸出緊湊 Gzip JSON 資料包至 dist/）
+├── build_static_site.py # GitHub Pages 靜態站點打包器（輸出 Gzip 資料包、canonical、robots.txt 與 sitemap.xml 至 dist/）
 ├── server.py            # 本機多執行緒 HTTP 伺服器（REST API + /api/lucky + 靜態前端 + CSV 匯出）
 ├── start.bat            # Windows 一鍵啟動腳本（缺庫自動引導建庫）
 ├── .github/workflows/
 │   └── deploy-pages.yml # GitHub Actions 每日自動抓取、建置與部署 GitHub Pages 工作流程
 ├── LICENSE              # MIT License
-├── README.md            # 使用說明書
+├── README.md            # 繁體中文說明文件
+├── README.en.md         # English Documentation
 ├── static/
-│   ├── index.html       # 比價儀表板前端頁面（SVG Sprite、幾何背景、雙頭拉桿、分類膠囊、原生 dialog）
+│   ├── index.html       # 比價儀表板前端頁面（SVG Sprite、幾何背景、雙頭拉桿、分類膠囊、原生 dialog、SEO Meta / JSON-LD）
 │   ├── style.css        # 介面樣式（Apple 26 Liquid Glass、亮暗主題、雙頭滑桿分離規則、互動特效）
-│   └── app.js           # 前端互動邏輯（多區/單區比價、類型與高評價篩選、幸運輪盤、SVG 特效引擎）
+│   ├── app.js           # 前端互動邏輯（本機 API / 靜態 Gzip 雙引擎、多區/單區比價、幸運輪盤、SVG 特效引擎）
+│   ├── favicon.svg      # 品牌純 SVG 網站圖示
+│   └── og-image.png     # Open Graph / Twitter Card 社群分享預覽卡片（1200×630）
 ├── dist/                # 執行 build_static_site.py 後產生的靜態部署目錄（不納入版控）
 ├── data/                # 執行 fetch_data.py 後自動產生（不納入版控）
 │   ├── indiegala.db     # 本機 SQLite 資料庫
@@ -58,7 +105,7 @@ indiegala-price-compare/
 │   ├── catalog_regions/ # 商店全目錄各地區價格快照（如 TW_TWD.json、US_USD.json、UA_UAH.json）
 │   └── raw_rss/         # 各頁原始 RSS XML 快取（page_01.xml ...）
 └── tests/
-    └── test_pipeline.py # 單元、整合與端到端驗收測試
+    └── test_pipeline.py # 單元、整合、前端合規、靜態站點建置與端到端驗收測試
 ```
 
 ---
@@ -83,8 +130,9 @@ python fetch_data.py
 腳本會依序：
 1. 自 `https://open.er-api.com/v6/latest/USD` 抓取即時匯率並存為 `data/fx_rates.json`。
 2. 自 `https://www.indiegala.com/store_games_rss` 逐頁抓取全站商品 XML（存入 `data/raw_rss/` 並支援重試與快取）。
-3. 呼叫 `steam_enrich.py` 增量抓取 Valve 官方免費 API（`GetTagList` 與 `IStoreBrowseService/GetItems`），補齊繁中譯名、發行商、開發商、評論統計與類型標籤，快取至 `data/steam_tags.json` 與 `data/steam_meta.json`。
-4. 清理過期折扣、修復數字發行商 ID、正規化禁售與庫存國碼，建置 `data/indiegala.db` 並預計算主力區最低價與 FTS5 索引。
+3. 若 `data/catalog_regions/` 尚無快照且未指定 `--skip-catalog`，自動以目前出口地區掃描商店全目錄並合併非 RSS 商品。
+4. 呼叫 `steam_enrich.py` 增量抓取 Valve 官方免費 API（`GetTagList` 與 `IStoreBrowseService/GetItems`），補齊繁中譯名、發行商、開發商、評論統計與類型標籤，快取至 `data/steam_tags.json` 與 `data/steam_meta.json`。
+5. 清理過期折扣、修復數字發行商 ID、正規化禁售與庫存國碼，建置 `data/indiegala.db` 並預計算主力區最低價與 FTS5 索引。
 
 常用進階參數：
 
@@ -98,7 +146,7 @@ python fetch_data.py
 | `--catalog-region` | 針對目前出口 IP / VPN 掃描全站商店目錄存至 `data/catalog_regions/<COUNTRY>_<CURRENCY>.json`，增量補齊 Steam 並重建資料庫 |
 | `--skip-catalog` | 跳過商店全目錄補齊（不掃描也不併入 `data/catalog_regions/*.json`） |
 | `--catalog-workers N` | 掃描全站商店目錄的併發執行緒數（預設 6） |
-| `--pages N` | 僅抓取／處理前 `N` 頁（測試用） |
+| `--pages N` | 僅抓取／處理前 `N` 頁（除錯用） |
 | `--workers N` | 下載 RSS 的併發執行緒數（預設禮貌值 2） |
 | `--steam-workers N` | 抓取 Steam API 的併發執行緒數（預設 4） |
 | `--db PATH` | 指定輸出 SQLite 資料庫路徑（預設 `data/indiegala.db`） |
@@ -107,7 +155,7 @@ python fetch_data.py
 
 ### 3. 商店全目錄補齊與 VPN 多區價格疊加（補齊 Persona / SEGA 等非 RSS 商品）
 
-IndieGala 官方多幣別 RSS（約 9,387 款）並未收錄 SEGA / ATLUS（如《女神異聞錄 Persona》全系列）、Capcom、Bandai 與多數成人分類作品，合計約 4,100 款漏網商品。透過商店全目錄補齊模式，可從 `/games/ajax/all` 完整補錄全部約 13,500 款商品，並藉由切換 VPN 疊加多區價格：
+IndieGala 官方多幣別 RSS 並未收錄 SEGA / ATLUS（如《女神異聞錄 Persona》全系列）、Capcom、Bandai 與多數成人分類作品等數千款商品。透過商店全目錄補齊模式，可從 `/games/ajax/all` 補錄全站商品，並藉由切換 VPN 疊加多區價格：
 
 1. **首次掃描本機地區（例如台灣 IP）**：
    ```powershell
@@ -126,7 +174,7 @@ IndieGala 官方多幣別 RSS（約 9,387 款）並未收錄 SEGA / ATLUS（如�
 
 ### 4. 啟動本機伺服器
 
-**方式 A：雙擊 `start.bat`（推薦）**
+**方式 A：雙擊 `start.bat`（Windows 推薦）**
 - 自動切換至專案目錄；若尚未建立 `data\indiegala.db`，會提示並詢問是否立刻執行 `python fetch_data.py`。
 - 啟動後自動於預設瀏覽器開啟 `http://127.0.0.1:8765/`。
 
@@ -155,13 +203,13 @@ IndieGala 特價與匯率會定期變動，需要最新價格時重新執行：
 python fetch_data.py
 ```
 
-既有 Steam 商品元資料會以增量方式重用快取，僅補抓新上架或尚未快取的 Steam AppID。建庫完成後直接重新整理瀏覽器頁面即可看到最新價格（伺服器每個請求皆開立短生命週期 SQLite 連線，無需重啟 `server.py`）。
+既有 Steam 商品元資料會以增量方式重用快取，僅補抓新上架或尚未快取的 Steam AppID。建庫完成後直接重新整理瀏覽器頁面即可看到最新價格（伺服器每個請求皆開立短生命週期 SQLite 連線，並依 DB / WAL 指紋自動失效 `/api/meta` 快取，無需重啟 `server.py`）。
 
 ---
 
 ## 線上版與靜態站點建置（GitHub Pages）
 
-### 線上訪問
+### 線上訪問與每日自動更新
 
 - 正式網址：[**https://superboy234.github.io/indiegala-price-compare/**](https://superboy234.github.io/indiegala-price-compare/)
 - **每日自動更新**：`.github/workflows/deploy-pages.yml` 每日於 **UTC 04:00（台北時間中午 12:00）** 自動執行，透過 `actions/cache@v4` 跨次快取 `data/steam_meta.json` 與 `data/steam_tags.json` 僅對新 AppID 增量補抓；亦支援於 GitHub Actions 介面以 `workflow_dispatch` 手動觸發（可勾選 `refresh_steam` 強制全量刷新 Steam 元資料）。
@@ -169,21 +217,26 @@ python fetch_data.py
 
 ### 本機打包靜態站點
 
-在已建置 `data/indiegala.db` 後，可於本機執行純標準庫打包器產生完整靜態站點：
+在已建置 `data/indiegala.db` 後，可於本機執行純標準庫打包器產生完整靜態站點（支援 `--site-url` 自訂部署網址以自動生成 `canonical`、`robots.txt` 與 `sitemap.xml`）：
 
 ```powershell
 python build_static_site.py --db data/indiegala.db --out dist
 ```
 
-輸出目錄 `dist/` 包含 `index.html`、`style.css`、`app.js`、`.nojekyll` 以及 `dist/data/` 內的緊湊資料包（Gzip `compresslevel=9`，供前端原生 `DecompressionStream('gzip')` 載入）：
+支援參數：`--db`（預設 `data/indiegala.db`）、`--out`（預設 `dist`）、`--static`（預設 `static`）、`--site-url`（預設 `https://superboy234.github.io/indiegala-price-compare/`）。
+
+輸出目錄 `dist/` 包含前端資產（`index.html`、`style.css`、`app.js`、`favicon.svg`、`og-image.png`）、搜尋引擎檔案（`.nojekyll`、`robots.txt`、`sitemap.xml`）以及 `dist/data/` 內的緊湊資料包（Gzip `compresslevel=9`，供前端原生 `DecompressionStream('gzip')` 載入）：
 
 | 檔案 | 說明 |
 | :--- | :--- |
-| `dist/data/manifest.json` | 靜態模式標記、建置版本時間戳與各資料包路徑（未壓縮，約 220 B） |
-| `dist/data/catalog.json.gz` | 全站中繼統計、109 幣別設定、分類與全部商品緊湊陣列（約 1.0 MB，首屏必載） |
-| `dist/data/prices_major.json.gz` | 37 種主力幣別（含 `RUB`）有庫存價格索引（約 0.9 MB，供多區自訂與單區檢視秒查） |
-| `dist/data/prices_all.json.gz` | 全站 109 幣別全部價格與庫存旗標（約 3.7 MB，展開全部幣別或詳情彈窗按需載入） |
-| `dist/data/details_extra.json.gz` | Steam 繁中簡介、禁售國代碼、庫存國數量、DLC 母遊戲 ID 與 Steam 發行商（約 1.2 MB，詳情彈窗按需載入） |
+| `dist/index.html` | 含自動注入 `<link rel="canonical">`、Open Graph、Twitter Card 與 JSON-LD (`WebApplication`) 的靜態入口頁 |
+| `dist/robots.txt` | 搜尋引擎爬蟲索引規則與 Sitemap 位址宣告 |
+| `dist/sitemap.xml` | 含每次建置當日 UTC 日期（`<lastmod>`）的標準 XML Sitemap |
+| `dist/data/manifest.json` | 靜態模式標記、建置版本時間戳與各資料包路徑（未壓縮） |
+| `dist/data/catalog.json.gz` | 全站中繼統計、109 幣別設定、分類與全部商品緊湊陣列（首屏必載） |
+| `dist/data/prices_major.json.gz` | 37 種主力幣別（含 `RUB`）有庫存價格索引（供多區自訂與單區檢視秒查） |
+| `dist/data/prices_all.json.gz` | 全站 109 幣別全部價格與庫存旗標（展開全部幣別或詳情彈窗按需載入） |
+| `dist/data/details_extra.json.gz` | Steam 繁中簡介、禁售國代碼、庫存國數量、DLC 母遊戲 ID 與 Steam 發行商（詳情彈窗按需載入） |
 
 ---
 
@@ -226,7 +279,7 @@ python build_static_site.py --db data/indiegala.db --out dist
 回傳單一遊戲完整資料、內容類型標記（`is_dlc`、`parent_game_id`）、資料來源標記（`data_source`）、Steam 繁中簡介（`short_desc_zh`）、完整類型標籤、SteamDB Packages 與 Steam 商店連結、禁售國清單（`not_available_regions`）、有庫存國清單（`region_stock_available`）以及全部幣別價格矩陣（依有庫存優先、折合 USD 由低到高排列）。找不到時回傳 `404`。
 
 ### `GET /api/lucky`
-依照與 `/api/games` 相同的篩選參數（`mode`、`currency`、`currencies`、`q`、`content_type`、`min_ratio`、`max_ratio`、`min_usd`、`max_usd`、`on_sale`、`steam_only`、`tw_only`、`exclude_locked_sku`、`exclude_three_currency`、`min_positive_pct`、`max_positive_pct`、`min_reviews`、`max_reviews`、`high_rated`、`tags`）從符合條件的遊戲池中隨機抽選一款幸運遊戲：
+依照與 `/api/games` 相同的篩選參數從符合條件的遊戲池中隨機抽選一款幸運遊戲：
 - 有命中時回傳 `200 OK` JSON：`{"pool_size": N, "picked": {...}, "reel": [...]}`（`reel` 最多包含 12 筆候選供前端輪盤滾動動畫使用）。
 - 篩選池為空時同樣回傳 `200 OK` JSON：`{"pool_size": 0, "picked": null, "reel": []}`，便於前端顯示友善空池提示。
 
@@ -235,11 +288,70 @@ python build_static_site.py --db data/indiegala.db --out dist
 
 ---
 
+## 測試與驗證
+
+專案使用 Python 3.12 標準庫 `unittest`（位於 [`tests/test_pipeline.py`](tests/test_pipeline.py)）：
+
+- **離線單元、前端規範與靜態打包測試（無需既有 `data/indiegala.db`）**：
+  ```powershell
+  python -m unittest tests.test_pipeline.TestCurrencyMap tests.test_pipeline.TestCatalogSyncUnit tests.test_pipeline.TestSyntheticXmlPipeline tests.test_pipeline.TestFrontendModernWebCompliance tests.test_pipeline.TestStaticSiteBuilderAndSearchPerf.test_build_static_site_synthetic_schema_and_files tests.test_pipeline.TestStaticSiteBuilderAndSearchPerf.test_build_static_site_seo_assets_and_metadata -v
+  ```
+- **完整測試套件（需先執行 `python fetch_data.py` 建立真實 `data/indiegala.db`）**：
+  ```powershell
+  python -m unittest discover -s tests -v
+  ```
+
+---
+
+## 常見問題（FAQ）
+
+<details>
+<summary><strong>Q1. 線上版（GitHub Pages）和本機執行 <code>server.py</code> 有什麼差別？</strong></summary>
+
+兩者共用完全相同的前端介面、篩選條件、幸運挑選與 CSV 匯出功能：
+- **GitHub Pages 線上版**：無須安裝 Python，每日中午 12:00（UTC 04:00）自動更新全站 109 幣別資料並打包成 Gzip 資料包，在瀏覽器內直接解壓比價。
+- **本機伺服器版**：可隨時手動執行 `python fetch_data.py` 取得當下最新價格，且支援切換多個 VPN 出口以 `--catalog-region` 疊加不同地區的商店全目錄價格，並提供完整本地 REST API 供二次串接。
+</details>
+
+<details>
+<summary><strong>Q2. 如何確認 IndieGala 買到的 Steam Key 有沒有鎖區？</strong></summary>
+
+請點開任一遊戲的詳情彈窗：
+1. 查看「鎖區提示」徽章（如 `WORLDWIDE`、`RESTRICTED`、`US_SKU`、`EU_SKU`、`LATAM_SKU`、`JP_SKU`、`RU_SKU` 等）與禁售國代碼清單。
+2. 點擊 **SteamDB Packages（看鎖區）** 按鈕直達 `https://steamdb.info/app/<appid>/subs/`，核對對應 CD Key 訂閱套件（`SubID`）的 `PurchaseRestrictedCountries`、`AllowCrossRegionTradingAndGifting` 與 `onlyallowrunincountries` 規則。
+</details>
+
+<details>
+<summary><strong>Q3. 為什麼預設排除俄羅斯盧布（RUB）與部分小眾幣別？</strong></summary>
+
+依 `currency_map.py` 規則，`RUB` 因跨境支付受限而預設關閉（`default_selected=False`）；另外於 109 種幣別中將 10 種匯率失真或已廢止幣別（`AFN`、`IQD`、`IRR`、`LBP`、`LYD`、`MMK`、`SDG`、`UZS`、`YER`、`ZMK`）標記為 `is_anomaly_fx=True`，避免產生不實的超低價干擾多區推薦。若需要檢視，仍可在「進階篩選 → 自訂 VPN 國家」面板點選「加入 RUB」或「全選 109 幣別」，或直接切換至單區檢視模式。
+</details>
+
+<details>
+<summary><strong>Q4. 為什麼 SEGA / ATLUS（例如 Persona 系列）或部分商品會標註「商店補錄」？</strong></summary>
+
+IndieGala 官方多幣別 RSS 並未涵蓋部分大型發行商（如 SEGA / ATLUS、Capcom、Bandai）與多數成人分類遊戲。本工具透過 `catalog_sync.py` 補抓全站商店目錄（`/games/ajax/all`）將這批商品併入資料庫並標記 `data_source="catalog"`，因此同樣可享繁中譯名、Steam 評價、類型標籤與 SteamDB 連結。
+</details>
+
+<details>
+<summary><strong>Q5. 可以 Fork 這個倉庫部署自己的每日自動更新版本嗎？</strong></summary>
+
+可以。Fork 本倉庫後，於 GitHub 倉庫的 **Settings → Pages** 將 **Source** 設為 **GitHub Actions**，並在 **Actions** 分頁啟用 `Deploy GitHub Pages` 工作流程即可每日自動建置部署。若部署至自訂網域或不同帳號路徑，可在工作流程呼叫 `build_static_site.py` 時加上 `--site-url https://<your-domain>/` 以同步生成對應的 `canonical`、`robots.txt` 與 `sitemap.xml`。
+</details>
+
+---
+
 ## 跨區購買、結帳與 GalaCredit 注意事項
 
 1. **庫存、禁售區與 SteamDB Packages 核對**：本工具已交叉比對 RSS 的 `regionStockAvailable` 與 `notAvailableRegions`，自動過濾無庫存與禁售國的無效低價；但仍強烈建議於詳情視窗檢視 `鎖區提示`（如 `US_SKU`、`EU_SKU`、`LATAM_SKU`、`EMEA_SKU`、`JP_SKU`）、禁售國代碼，並點擊 **SteamDB Packages** 按鈕查看對應 CD Key 訂閱套件（`subs`）的啟用與遊玩區域限制。
 2. **RUB 與異常匯率幣別**：依預設規則，俄羅斯盧布（`RUB`）與高風險／匯率失真／廢止幣別（如 `IRR`、`LBP`、`SDG`、`ZMK` 等）不會納入多區預設推薦，避免因無法支付或匯率失真造成誤判；如有需要仍可在前端勾選面板或單區模式中手動啟用。
-3. **純 3 幣別商品**：IndieGala 約三分之一商品僅設 USD/EUR/GBP（其餘約三分之二具備多幣別區域定價），可勾選「排除純 3 幣別商品」快速聚焦真正具備區域價差的遊戲。
+3. **純 3 幣別商品**：IndieGala 部分商品僅設 USD/EUR/GBP，可勾選「排除純 3 幣別商品」快速聚焦真正具備多幣別區域價差的遊戲。
 4. **結帳風控與付款方式**：IndieGala 依結帳時 IP 判定幣別與區域庫存；跨區購買常受發卡銀行國別、PayPal 區域驗證、3D 驗證或網站防代理風控限制，實際能否結帳以官網當下規則為準。
 5. **GalaCredit 使用須知**：GalaCredit 餘額折抵通常以帳號基準幣別或特定規則結算，部分限時特賣、特惠低價或非美元幣別結帳時可能無法套用 GalaCredit 或需達最低門檻；下單前務必在最終結帳頁核對實付幣別、折扣、海外刷卡手續費與金鑰啟用區域。
 6. **匯率與時效性**：本工具換算金額採用 `open.er-api.com` 參考中間匯率，與發卡組織／銀行實際請款匯率略有差異；特價、Steam 評價與庫存均具時效性，請以 IndieGala 與 Steam 官網實際商品頁為準。
+
+---
+
+## 授權條款
+
+本專案採用 [MIT License](LICENSE) 釋出。

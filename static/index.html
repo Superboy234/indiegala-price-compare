@@ -4,8 +4,73 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>IndieGala 跨區比價儀表板 v2.1</title>
+  <meta name="theme-color" content="#eef3fb" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#080d1a" media="(prefers-color-scheme: dark)">
+  <title>IndieGala 跨區比價儀表板 — 109 幣別低價區、Steam 評價與 SteamDB 鎖區查詢 | Regional Price Comparator</title>
+  <meta name="description" content="免費開源 IndieGala 全站跨區比價與低價區查詢工具：支援 109 種幣別即時匯率換算、自動排除禁售與無庫存假低價、整合 Steam 繁中譯名與好評率分類篩選、本體與 DLC 區分及 SteamDB Packages 鎖區直連，每日自動更新。Free IndieGala regional price comparator across 109 currencies with Steam reviews &amp; SteamDB region-lock lookup.">
+  <meta name="keywords" content="IndieGala, 跨區比價, 低價區, IndieGala 比價, PC 遊戲特價, Steam Key, Steam 評價, SteamDB, 鎖區查詢, 匯率換算, regional pricing, game deals, Steam keys, price comparator">
+  <meta name="robots" content="index, follow, max-image-preview:large">
+  <meta name="author" content="Superboy234">
+  <meta name="application-name" content="IndieGala 跨區比價儀表板">
+  <!-- CANONICAL_LINK_PLACEHOLDER -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="IndieGala 跨區比價儀表板">
+  <meta property="og:locale" content="zh_TW">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:url" content="https://superboy234.github.io/indiegala-price-compare/">
+  <meta property="og:title" content="IndieGala 跨區比價儀表板 — 109 幣別低價區、Steam 評價與 SteamDB 鎖區查詢">
+  <meta property="og:description" content="每日自動更新 IndieGala 全站 109 幣別跨區比價、即時匯率換算、Steam 評價與類型分類篩選及 SteamDB Packages 鎖區直連。Compare IndieGala Store regional prices across 109 currencies with Steam reviews &amp; SteamDB lookup.">
+  <meta property="og:image" content="https://superboy234.github.io/indiegala-price-compare/og-image.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="IndieGala 跨區比價儀表板 — 109 幣別跨區比價、Steam 評價分類與 SteamDB 鎖區直連">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="IndieGala 跨區比價儀表板 | Regional Price Comparator">
+  <meta name="twitter:description" content="支援 109 幣別即時匯率換算、Steam 評價篩選與 SteamDB Packages 鎖區直連，每日自動更新。Compare IndieGala Store regional prices across 109 currencies.">
+  <meta name="twitter:image" content="https://superboy234.github.io/indiegala-price-compare/og-image.png">
+  <meta name="twitter:image:alt" content="IndieGala 跨區比價儀表板 — 109 幣別跨區比價、Steam 評價分類與 SteamDB 鎖區直連">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="stylesheet" href="style.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    "name": "IndieGala 跨區比價儀表板",
+    "alternateName": [
+      "IndieGala Regional Price Comparator",
+      "IndieGala Price Compare"
+    ],
+    "url": "https://superboy234.github.io/indiegala-price-compare/",
+    "image": "https://superboy234.github.io/indiegala-price-compare/og-image.png",
+    "description": "免費開源 IndieGala 全站跨區比價工具，支援 109 種幣別即時匯率換算、自動排除禁售與無庫存假低價、整合 Steam 繁中譯名、好評率與類型標籤篩選及 SteamDB Packages 鎖區直連，每日自動更新。Open-source regional price comparator for IndieGala Store across 109 currencies with Steam reviews and SteamDB lookup.",
+    "applicationCategory": "UtilitiesApplication",
+    "operatingSystem": "Any",
+    "browserRequirements": "Requires JavaScript and modern browser with DecompressionStream support",
+    "inLanguage": ["zh-Hant", "en"],
+    "isAccessibleForFree": true,
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    },
+    "license": "https://opensource.org/licenses/MIT",
+    "codeRepository": "https://github.com/Superboy234/indiegala-price-compare",
+    "author": {
+      "@type": "Person",
+      "name": "Superboy234",
+      "url": "https://github.com/Superboy234"
+    },
+    "featureList": [
+      "109 幣別即時匯率換算與跨區低價比較 (109-currency regional pricing & FX conversion)",
+      "自動過濾無庫存、禁售國與過期假折扣 (Automatic out-of-stock and region-ban filtering)",
+      "Steam 繁體中文譯名、好評率、評論數與類型分類篩選 (Steam reviews, localized titles & genre tags)",
+      "遊戲本體與 DLC 雙源精準篩選 (Base game vs. DLC filtering)",
+      "一鍵直達 SteamDB Packages 核對 Steam CD Key 鎖區規則 (One-click SteamDB Packages region-lock check)",
+      "幸運挑選與 UTF-8 BOM CSV 匯出 (Lucky Pick deal finder & Excel-ready CSV export)"
+    ]
+  }
+  </script>
 </head>
 <body>
   <!-- 低耗能純 SVG 動態幾何背景層（零 filter、零每幀 JS 重繪、純 GPU transform/opacity 合成） -->
@@ -1289,6 +1354,14 @@
         </div>
       </div>
     </section>
+
+    <noscript>
+      <section class="panel" style="margin-top: 16px; padding: 20px;">
+        <h2>IndieGala 跨區比價儀表板 · IndieGala Regional Price Comparator</h2>
+        <p>請啟用瀏覽器 JavaScript 以在瀏覽器端即時解壓 Gzip 價格資料包並使用 109 幣別跨區比價、Steam 評價與類型分類篩選、本體／DLC 切換及 SteamDB Packages 鎖區直連功能。</p>
+        <p>Please enable JavaScript to compare IndieGala Store regional prices across 109 currencies with live FX conversion, Steam reviews, genre tags, base-game vs. DLC filters, and one-click SteamDB Packages region-lock checks. Source code &amp; documentation: <a href="https://github.com/Superboy234/indiegala-price-compare" rel="noopener noreferrer">github.com/Superboy234/indiegala-price-compare</a>.</p>
+      </section>
+    </noscript>
   </main>
 
   <footer class="site-footer">
