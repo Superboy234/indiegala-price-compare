@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>IndieGala 跨區比價儀表板</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">跳至主要比價表格</a>
+
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">IG</div>
+        <div class="brand-text">
+          <h1 class="brand-title">IndieGala 跨區比價儀表板</h1>
+          <p class="brand-meta" id="meta-timestamps">載入資料更新時間中…</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="fx-pill" id="fx-rate-badge" title="即時匯率參考">
+          <span class="fx-pill-label">匯率</span>
+          <span class="fx-pill-value num" id="fx-rate-value">1 USD ≈ — TWD</span>
+        </div>
+
+        <div class="segmented" role="group" aria-label="基準顯示幣別">
+          <button type="button" class="seg-btn is-active" data-display-currency="USD" aria-pressed="true">USD</button>
+          <button type="button" class="seg-btn" data-display-currency="TWD" aria-pressed="false">TWD</button>
+        </div>
+
+        <div class="segmented" role="group" aria-label="顯示主題">
+          <button type="button" class="seg-btn is-active" data-theme-choice="auto" aria-pressed="true" title="跟隨系統主題">系統</button>
+          <button type="button" class="seg-btn" data-theme-choice="light" aria-pressed="false" title="切換為淺色主題">淺色</button>
+          <button type="button" class="seg-btn" data-theme-choice="dark" aria-pressed="false" title="切換為深色主題">深色</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="container main-layout">
+    <!-- 頂部統計狀態列 -->
+    <section class="stats-grid" aria-label="資料庫統計摘要">
+      <article class="stat-card">
+        <span class="stat-label">總商品數</span>
+        <strong class="stat-value num" id="stat-total-games">—</strong>
+        <span class="stat-sub" id="stat-total-prices">價格紀錄 — 筆</span>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">含獨立區價商品</span>
+        <strong class="stat-value num" id="stat-multi-games">—</strong>
+        <span class="stat-sub" id="stat-multi-ratio">佔全站 —%</span>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">特價中商品</span>
+        <strong class="stat-value num stat-accent-amber" id="stat-on-sale">—</strong>
+        <span class="stat-sub">以美區實價低於原價計</span>
+      </article>
+      <article class="stat-card stat-card-highlight">
+        <span class="stat-label">目前條件命中</span>
+        <strong class="stat-value num stat-accent-brand" id="stat-matched">—</strong>
+        <span class="stat-sub" id="stat-mode-hint">多區最低價模式</span>
+      </article>
+    </section>
+
+    <!-- 雙模式比價控制區 -->
+    <section class="panel mode-panel" aria-labelledby="mode-panel-heading">
+      <div class="panel-header mode-header">
+        <div class="mode-title-group">
+          <h2 id="mode-panel-heading" class="panel-title">比價模式</h2>
+          <div class="mode-tabs" role="tablist" aria-label="比價模式切換">
+            <button type="button" role="tab" id="tab-multi" class="mode-tab is-active" aria-selected="true" aria-controls="panel-multi" data-mode="multi">
+              多區自動找最低價（Multi）
+            </button>
+            <button type="button" role="tab" id="tab-single" class="mode-tab" aria-selected="false" aria-controls="panel-single" data-mode="single">
+              單一區域檢視（Single）
+            </button>
+          </div>
+        </div>
+
+        <div class="mode-summary-bar" id="multi-summary-bar">
+          <span class="selection-summary" id="currency-selection-summary">預設主力區（不含 RUB）</span>
+          <button type="button" class="btn btn-secondary btn-sm" id="toggle-vpn-panel" aria-expanded="false" aria-controls="vpn-drawer">
+            自訂 VPN 國家面板
+          </button>
+        </div>
+      </div>
+
+      <!-- 多區模式：可展開 VPN 國家勾選面板 -->
+      <div id="panel-multi" role="tabpanel" aria-labelledby="tab-multi">
+        <div id="vpn-drawer" class="vpn-drawer" hidden>
+          <div class="vpn-toolbar">
+            <div class="vpn-presets" role="group" aria-label="幣別快速預設">
+              <button type="button" class="btn btn-sm btn-secondary" id="preset-default-major">預設主力（不含 RUB）</button>
+              <button type="button" class="btn btn-sm btn-secondary" id="preset-add-rub">加入 RUB</button>
+              <button type="button" class="btn btn-sm btn-secondary" id="preset-all-valid">全選 109 幣別（不含異常匯率）</button>
+              <button type="button" class="btn btn-sm btn-ghost" id="preset-clear">清空</button>
+            </div>
+            <div class="vpn-search-wrap">
+              <label for="vpn-currency-filter" class="sr-only">篩選幣別或國家名稱</label>
+              <input type="search" id="vpn-currency-filter" class="input input-sm" placeholder="快速篩選幣別代碼或名稱（如 UAH、土耳其）…">
+            </div>
+          </div>
+
+          <div class="vpn-notice" id="vpn-empty-warning" hidden role="alert">
+            尚未勾選任何目標幣別，請至少勾選 1 個幣別或點選「預設主力（不含 RUB）」。
+          </div>
+
+          <div class="vpn-groups">
+            <div class="vpn-group">
+              <div class="vpn-group-header">
+                <h3 class="vpn-group-title">主力 VPN 區</h3>
+                <span class="vpn-group-count num" id="vpn-major-count">0 / 0</span>
+              </div>
+              <div class="currency-grid" id="vpn-major-grid"></div>
+            </div>
+
+            <div class="vpn-group">
+              <div class="vpn-group-header">
+                <h3 class="vpn-group-title">其他地區幣別</h3>
+                <span class="vpn-group-count num" id="vpn-other-count">0 / 0</span>
+              </div>
+              <div class="currency-grid" id="vpn-other-grid"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 單區模式：幣別選擇器 -->
+      <div id="panel-single" class="single-mode-bar" role="tabpanel" aria-labelledby="tab-single" hidden>
+        <div class="field-inline">
+          <label for="single-currency-select" class="field-label">檢視區域幣別</label>
+          <select id="single-currency-select" class="select"></select>
+        </div>
+        <div class="quick-chips" id="single-quick-chips" role="group" aria-label="熱門單區快捷切換">
+          <button type="button" class="chip" data-single-currency="UAH">UAH 烏克蘭</button>
+          <button type="button" class="chip" data-single-currency="TRY">TRY 土耳其</button>
+          <button type="button" class="chip" data-single-currency="ARS">ARS 阿根廷</button>
+          <button type="button" class="chip" data-single-currency="BRL">BRL 巴西</button>
+          <button type="button" class="chip" data-single-currency="INR">INR 印度</button>
+          <button type="button" class="chip" data-single-currency="JPY">JPY 日本</button>
+          <button type="button" class="chip" data-single-currency="TWD">TWD 台灣</button>
+          <button type="button" class="chip" data-single-currency="RUB">RUB 俄羅斯</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 篩選工具列 -->
+    <section class="panel filter-panel" aria-label="篩選與匯出工具列">
+      <div class="filter-row filter-row-primary">
+        <div class="search-box">
+          <label for="filter-q" class="field-label">關鍵字搜尋</label>
+          <div class="input-with-clear">
+            <input type="search" id="filter-q" class="input" placeholder="搜尋遊戲名稱、發行商或 ID（按 / 快速聚焦）…" autocomplete="off">
+            <button type="button" class="clear-input-btn" id="clear-q-btn" aria-label="清除搜尋關鍵字" hidden>×</button>
+          </div>
+        </div>
+
+        <div class="ratio-control">
+          <span class="field-label">佔美區比例上限</span>
+          <div class="control-inline-group">
+            <div class="quick-chips" id="ratio-chips" role="group" aria-label="佔美區比例上限快捷">
+              <button type="button" class="chip" data-max-ratio="0.35">≤35%</button>
+              <button type="button" class="chip" data-max-ratio="0.50">≤50%</button>
+              <button type="button" class="chip" data-max-ratio="0.70">≤70%</button>
+              <button type="button" class="chip is-active" data-max-ratio="">全部</button>
+            </div>
+            <div class="custom-pct-wrap">
+              <label for="filter-max-ratio-pct" class="sr-only">自訂佔美區比例上限百分比</label>
+              <input type="number" id="filter-max-ratio-pct" class="input input-num" min="1" max="500" step="1" placeholder="自訂">
+              <span class="input-unit" aria-hidden="true">%</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="usd-range-control">
+          <span class="field-label">美區實價（USD）</span>
+          <div class="control-inline-group">
+            <div class="range-inputs">
+              <label for="filter-min-usd" class="sr-only">美區實價下限</label>
+              <input type="number" id="filter-min-usd" class="input input-num" min="0" step="0.5" placeholder="最低 $">
+              <span class="range-sep" aria-hidden="true">–</span>
+              <label for="filter-max-usd" class="sr-only">美區實價上限</label>
+              <input type="number" id="filter-max-usd" class="input input-num" min="0" step="0.5" placeholder="最高 $">
+            </div>
+            <div class="quick-chips" id="usd-chips" role="group" aria-label="美區實價下限快捷">
+              <button type="button" class="chip" data-min-usd="5">$5+</button>
+              <button type="button" class="chip" data-min-usd="10">$10+</button>
+              <button type="button" class="chip is-active" data-min-usd="">不限</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="filter-row filter-row-secondary">
+        <div class="checkbox-group" role="group" aria-label="進階過濾條件">
+          <label class="toggle-chip">
+            <input type="checkbox" id="filter-on-sale">
+            <span>僅特價中</span>
+          </label>
+          <label class="toggle-chip">
+            <input type="checkbox" id="filter-steam-only">
+            <span>僅 Steam Key</span>
+          </label>
+          <label class="toggle-chip">
+            <input type="checkbox" id="filter-tw-only">
+            <span>台灣可售</span>
+          </label>
+          <label class="toggle-chip">
+            <input type="checkbox" id="filter-exclude-locked">
+            <span>排除鎖區 SKU</span>
+          </label>
+          <label class="toggle-chip">
+            <input type="checkbox" id="filter-exclude-three">
+            <span>排除純 3 幣別商品</span>
+          </label>
+        </div>
+
+        <div class="filter-actions">
+          <button type="button" class="btn btn-ghost btn-sm" id="reset-filters-btn">重設篩選</button>
+          <button type="button" class="btn btn-primary btn-sm" id="export-csv-btn">匯出目前結果 CSV</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 比價主表格區 -->
+    <section class="panel table-panel" aria-label="遊戲跨區比價結果">
+      <div class="pagination-bar pagination-bar-top">
+        <div class="pagination-info">
+          <span id="result-range-text" class="num">載入中…</span>
+          <span class="loading-pill" id="table-loading-pill" hidden>更新中…</span>
+        </div>
+
+        <div class="pagination-controls">
+          <label for="page-size-select" class="field-label-inline">每頁</label>
+          <select id="page-size-select" class="select select-sm">
+            <option value="50" selected>50 筆</option>
+            <option value="100">100 筆</option>
+            <option value="200">200 筆</option>
+          </select>
+          <nav class="pager" id="pager-top" aria-label="頂部分頁導覽"></nav>
+        </div>
+      </div>
+
+      <div id="error-banner" class="error-banner" role="alert" hidden>
+        <span id="error-banner-text"></span>
+        <button type="button" class="btn btn-sm btn-secondary" id="retry-fetch-btn">重試</button>
+      </div>
+
+      <!-- 螢幕閱讀器排序狀態即時通知（clip-path 隱藏，不用 display:none） -->
+      <div id="sort-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+
+      <div class="table-scroll" role="region" tabindex="0" aria-labelledby="table-caption">
+        <table id="price-table" class="price-table">
+          <caption id="table-caption" class="sr-only">
+            IndieGala 跨區遊戲價格比較清單，點擊欄位標題按鈕可切換遞增或遞減排序
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col" class="col-game" data-sort="title">
+                <button type="button" class="sort-btn" commandfor="price-table" command="--sort" data-sort-key="title">
+                  <span>遊戲資訊</span>
+                  <span class="sort-indicator" aria-hidden="true"></span>
+                </button>
+              </th>
+              <th scope="col" class="col-num col-usd" data-sort="usd_final">
+                <button type="button" class="sort-btn sort-btn-right" commandfor="price-table" command="--sort" data-sort-key="usd_final">
+                  <span>美區實價</span>
+                  <span class="sort-indicator" aria-hidden="true"></span>
+                </button>
+              </th>
+              <th scope="col" class="col-num col-discount" data-sort="usd_discount_pct">
+                <button type="button" class="sort-btn sort-btn-right" commandfor="price-table" command="--sort" data-sort-key="usd_discount_pct">
+                  <span>美區折扣</span>
+                  <span class="sort-indicator" aria-hidden="true"></span>
+                </button>
+              </th>
+              <th scope="col" class="col-target">
+                <span id="target-col-label">最低價區（當地價）</span>
+              </th>
+              <th scope="col" class="col-num col-base" data-sort="target_usd">
+                <button type="button" class="sort-btn sort-btn-right" commandfor="price-table" command="--sort" data-sort-key="target_usd">
+                  <span id="base-col-label">折合 USD</span>
+                  <span class="sort-indicator" aria-hidden="true"></span>
+                </button>
+              </th>
+              <th scope="col" class="col-num col-ratio" data-sort="ratio" aria-sort="ascending">
+                <button type="button" class="sort-btn sort-btn-right" commandfor="price-table" command="--sort" data-sort-key="ratio">
+                  <span>佔美區 %</span>
+                  <span class="sort-indicator" aria-hidden="true"></span>
+                </button>
+              </th>
+              <th scope="col" class="col-num col-save" data-sort="save_usd">
+                <button type="button" class="sort-btn sort-btn-right" commandfor="price-table" command="--sort" data-sort-key="save_usd">
+                  <span>省下金額</span>
+                  <span class="sort-indicator" aria-hidden="true"></span>
+                </button>
+              </th>
+              <th scope="col" class="col-num col-twd" data-sort="twd_final">
+                <button type="button" class="sort-btn sort-btn-right" commandfor="price-table" command="--sort" data-sort-key="twd_final">
+                  <span>台區實價</span>
+                  <span class="sort-indicator" aria-hidden="true"></span>
+                </button>
+              </th>
+              <th scope="col" class="col-actions">操作</th>
+            </tr>
+          </thead>
+          <tbody id="price-tbody">
+            <tr class="state-row">
+              <td colspan="9">正在載入比價資料…</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="pagination-bar pagination-bar-bottom">
+        <div class="pagination-info">
+          <span id="result-range-text-bottom" class="num">—</span>
+        </div>
+        <div class="pagination-controls">
+          <nav class="pager" id="pager-bottom" aria-label="底部分頁導覽"></nav>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>IndieGala 本地跨區比價系統 · 匯率僅供參考，結帳金額以實際發卡行或 GalaCredit 為準</span>
+      <span id="footer-build-info" class="num"></span>
+    </div>
+  </footer>
+
+  <!-- 遊戲詳情與跨區完整價格矩陣彈窗（原生 light-dismiss closedby="any"） -->
+  <dialog id="detail-dialog" class="detail-dialog" closedby="any" aria-labelledby="detail-title">
+    <div class="dialog-surface">
+      <header class="dialog-header">
+        <div class="dialog-title-wrap">
+          <div class="dialog-thumb-wrap" id="detail-thumb-wrap"></div>
+          <div class="dialog-heading-text">
+            <h2 id="detail-title" class="dialog-title">載入遊戲詳情…</h2>
+            <p class="dialog-subtitle" id="detail-subtitle"></p>
+            <div class="badge-row" id="detail-badges"></div>
+          </div>
+        </div>
+        <button type="button" class="dialog-close-btn" id="detail-close-btn" commandfor="detail-dialog" command="close" aria-label="關閉詳情視窗">
+          <span aria-hidden="true">×</span>
+        </button>
+      </header>
+
+      <div class="dialog-body" id="detail-body">
+        <div class="dialog-loading" id="detail-loading">正在讀取跨區完整報價…</div>
+
+        <div id="detail-content" hidden>
+          <div class="detail-alerts" id="detail-alerts"></div>
+
+          <section class="detail-kpi-grid" aria-label="重點價格與販售資訊">
+            <div class="detail-kpi">
+              <span class="detail-kpi-label">美區實價</span>
+              <strong class="detail-kpi-value num" id="detail-usd-price">—</strong>
+              <span class="detail-kpi-sub" id="detail-usd-sub">—</span>
+            </div>
+            <div class="detail-kpi">
+              <span class="detail-kpi-label">台灣區販售與價格</span>
+              <strong class="detail-kpi-value num" id="detail-tw-price">—</strong>
+              <span class="detail-kpi-sub" id="detail-tw-sub">—</span>
+            </div>
+            <div class="detail-kpi">
+              <span class="detail-kpi-label">特價狀態與期限</span>
+              <strong class="detail-kpi-value" id="detail-sale-status">—</strong>
+              <span class="detail-kpi-sub num" id="detail-sale-end">—</span>
+            </div>
+            <div class="detail-kpi">
+              <span class="detail-kpi-label">收錄幣別／可購區</span>
+              <strong class="detail-kpi-value num" id="detail-currency-coverage">—</strong>
+              <span class="detail-kpi-sub" id="detail-best-summary">—</span>
+            </div>
+          </section>
+
+          <section class="matrix-section" aria-labelledby="matrix-heading">
+            <div class="matrix-toolbar">
+              <div class="matrix-title-row">
+                <h3 id="matrix-heading" class="matrix-title">跨區完整價格矩陣</h3>
+                <span class="matrix-count num" id="matrix-count">0 筆</span>
+              </div>
+
+              <div class="matrix-controls">
+                <div class="segmented segmented-sm" role="group" aria-label="價格矩陣篩選模式">
+                  <button type="button" class="seg-btn is-active" data-matrix-filter="major-stock" aria-pressed="true">有庫存主力區</button>
+                  <button type="button" class="seg-btn" data-matrix-filter="all-stock" aria-pressed="false">全部有庫存幣別</button>
+                  <button type="button" class="seg-btn" data-matrix-filter="all" aria-pressed="false">含無庫存禁售區</button>
+                </div>
+                <label for="matrix-search" class="sr-only">搜尋矩陣幣別</label>
+                <input type="search" id="matrix-search" class="input input-sm matrix-search" placeholder="篩選幣別（如 UAH、日本）…">
+              </div>
+            </div>
+
+            <div class="matrix-scroll" role="region" tabindex="0" aria-labelledby="matrix-heading">
+              <table class="matrix-table">
+                <thead>
+                  <tr>
+                    <th scope="col">幣別／區域</th>
+                    <th scope="col" class="col-num">當地價</th>
+                    <th scope="col" class="col-num" id="matrix-base-col">折合 USD</th>
+                    <th scope="col" class="col-num">佔美區 %</th>
+                    <th scope="col" class="col-num">較美區省下</th>
+                    <th scope="col">庫存狀態</th>
+                  </tr>
+                </thead>
+                <tbody id="matrix-tbody"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="regions-details-wrap" aria-label="地區販售限制明細">
+            <details class="region-details" id="banned-regions-details">
+              <summary class="region-details-summary">
+                <span>禁售國家／地區代碼清單</span>
+                <span class="badge badge-neutral num" id="banned-regions-count">0</span>
+              </summary>
+              <div class="region-code-list" id="banned-regions-list"></div>
+            </details>
+
+            <details class="region-details" id="stock-regions-details">
+              <summary class="region-details-summary">
+                <span>有庫存可售國家／地區代碼清單</span>
+                <span class="badge badge-neutral num" id="stock-regions-count">0</span>
+              </summary>
+              <div class="region-code-list" id="stock-regions-list"></div>
+            </details>
+          </section>
+        </div>
+      </div>
+
+      <footer class="dialog-footer">
+        <div class="dialog-footer-left">
+          <button type="button" class="btn btn-ghost btn-sm" id="detail-copy-id-btn">複製遊戲 ID</button>
+          <span class="copy-feedback" id="detail-copy-feedback" role="status" aria-live="polite"></span>
+        </div>
+        <div class="dialog-footer-right">
+          <a id="detail-store-link" class="btn btn-primary btn-sm" href="#" target="_blank" rel="noopener noreferrer" hidden>前往 IndieGala 商店頁 ↗</a>
+          <button type="button" class="btn btn-secondary btn-sm" id="detail-close-footer-btn" commandfor="detail-dialog" command="close">關閉</button>
+        </div>
+      </footer>
+    </div>
+  </dialog>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

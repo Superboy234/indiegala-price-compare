@@ -1,0 +1,578 @@
+#!/usr/bin/env python3
+"""IndieGala 跨區比價本機 HTTP 伺服器與 REST API。
+
+僅使用 Python 3.12 標準庫，無任何外部套件依賴。
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import csv
+import io
+import json
+import math
+import mimetypes
+import sys
+import threading
+import traceback
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Iterator
+from urllib.parse import parse_qs, unquote, urlsplit
+import webbrowser
+
+BASE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = (BASE_DIR / "static").resolve()
+
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+
+from db import (  # noqa: E402
+    DEFAULT_DB_PATH,
+    get_connection,
+    get_game_detail,
+    get_meta,
+    iter_export_rows,
+    query_games,
+)
+
+ALLOWED_MODES = frozenset({"multi", "single"})
+ALLOWED_SORTS = frozenset(
+    {
+        "ratio",
+        "target_usd",
+        "save_usd",
+        "usd_final",
+        "usd_discount_pct",
+        "twd_final",
+        "title",
+    }
+)
+ALLOWED_ORDERS = frozenset({"asc", "desc"})
+TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
+FALSE_VALUES = frozenset({"0", "false", "no", "off", ""})
+
+STATIC_MIME_TYPES: dict[str, str] = {
+    ".html": "text/html; charset=utf-8",
+    ".htm": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".mjs": "application/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".ico": "image/x-icon",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+    ".txt": "text/plain; charset=utf-8",
+}
+
+CSV_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("id", "商品ID"),
+    ("title", "遊戲名稱"),
+    ("publisher", "發行商"),
+    ("drm", "DRM"),
+    ("platforms", "平台"),
+    ("on_sale", "特價中"),
+    ("discount_end", "特價結束"),
+    ("usd_base", "美區原價(USD)"),
+    ("usd_final", "美區實價(USD)"),
+    ("usd_discount_pct", "美區折扣(%)"),
+    ("target_currency", "目標幣別"),
+    ("target_base", "目標原價"),
+    ("target_local", "目標實價"),
+    ("target_usd", "目標折合(USD)"),
+    ("ratio", "佔美區比例"),
+    ("save_usd", "省下金額(USD)"),
+    ("twd_final", "台區實價(TWD)"),
+    ("twd_usd", "台區折合(USD)"),
+    ("tw_available", "台灣可售"),
+    ("currency_count", "計價幣別數"),
+    ("region_lock_hint", "鎖區提示"),
+    ("link", "IndieGala連結"),
+)
+
+
+class BadRequestError(ValueError):
+    """HTTP 400 參數錯誤。"""
+
+
+@contextlib.contextmanager
+def open_db(db_path: Path) -> Iterator[Any]:
+    """為單一請求開啟獨立短生命週期 SQLite 連線並確保關閉。"""
+    conn = get_connection(db_path)
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def _first_param(params: dict[str, list[str]], name: str, default: str = "") -> str:
+    values = params.get(name)
+    if not values:
+        return default
+    return values[0]
+
+
+def _parse_bool(params: dict[str, list[str]], name: str) -> bool:
+    raw = _first_param(params, name, "").strip().lower()
+    if raw in TRUE_VALUES:
+        return True
+    if raw in FALSE_VALUES:
+        return False
+    raise BadRequestError(f"參數 {name} 布林值無效：{raw!r}")
+
+
+def _parse_optional_float(params: dict[str, list[str]], name: str) -> float | None:
+    raw = _first_param(params, name, "").strip()
+    if raw == "":
+        return None
+    try:
+        val = float(raw)
+    except ValueError as exc:
+        raise BadRequestError(f"參數 {name} 必須為數值：{raw!r}") from exc
+    if not math.isfinite(val) or val < 0:
+        raise BadRequestError(f"參數 {name} 必須為大於等於 0 的有限數值：{raw!r}")
+    return val
+
+
+def _parse_int(
+    params: dict[str, list[str]],
+    name: str,
+    default: int,
+    *,
+    minimum: int | None = None,
+    maximum: int | None = None,
+) -> int:
+    raw = _first_param(params, name, "").strip()
+    if raw == "":
+        return default
+    try:
+        val = int(raw)
+    except ValueError as exc:
+        raise BadRequestError(f"參數 {name} 必須為整數：{raw!r}") from exc
+    if minimum is not None and val < minimum:
+        raise BadRequestError(f"參數 {name} 不可小於 {minimum}：{val}")
+    if maximum is not None and val > maximum:
+        raise BadRequestError(f"參數 {name} 不可大於 {maximum}：{val}")
+    return val
+
+
+def _parse_currencies(params: dict[str, list[str]]) -> list[str] | None:
+    raw_values = params.get("currencies")
+    if not raw_values:
+        return None
+    seen: set[str] = set()
+    result: list[str] = []
+    for chunk in raw_values:
+        for item in chunk.split(","):
+            code = item.strip().upper()
+            if code and code not in seen:
+                seen.add(code)
+                result.append(code)
+    return result or None
+
+
+def parse_game_filters(params: dict[str, list[str]]) -> dict[str, Any]:
+    """解析 /api/games 與 /api/export.csv 共用的查詢篩選參數。"""
+    mode = _first_param(params, "mode", "multi").strip().lower() or "multi"
+    if mode not in ALLOWED_MODES:
+        raise BadRequestError(f"參數 mode 必須為 multi 或 single：{mode!r}")
+
+    currency = _first_param(params, "currency", "UAH").strip().upper() or "UAH"
+    currencies = _parse_currencies(params)
+    q = _first_param(params, "q", "").strip()
+
+    max_ratio = _parse_optional_float(params, "max_ratio")
+    min_usd = _parse_optional_float(params, "min_usd")
+    max_usd = _parse_optional_float(params, "max_usd")
+
+    on_sale = _parse_bool(params, "on_sale")
+    steam_only = _parse_bool(params, "steam_only")
+    tw_only = _parse_bool(params, "tw_only")
+    exclude_locked_sku = _parse_bool(params, "exclude_locked_sku")
+    exclude_three_currency = _parse_bool(params, "exclude_three_currency")
+
+    sort = _first_param(params, "sort", "ratio").strip() or "ratio"
+    if sort not in ALLOWED_SORTS:
+        raise BadRequestError(
+            f"參數 sort 不在允許清單中：{sort!r}（允許：{', '.join(sorted(ALLOWED_SORTS))}）"
+        )
+
+    order = _first_param(params, "order", "asc").strip().lower() or "asc"
+    if order not in ALLOWED_ORDERS:
+        raise BadRequestError(f"參數 order 必須為 asc 或 desc：{order!r}")
+
+    return {
+        "mode": mode,
+        "currency": currency,
+        "currencies": currencies,
+        "q": q,
+        "max_ratio": max_ratio,
+        "min_usd": min_usd,
+        "max_usd": max_usd,
+        "on_sale": on_sale,
+        "steam_only": steam_only,
+        "tw_only": tw_only,
+        "exclude_locked_sku": exclude_locked_sku,
+        "exclude_three_currency": exclude_three_currency,
+        "sort": sort,
+        "order": order,
+    }
+
+
+def _format_csv_cell(key: str, value: Any) -> Any:
+    if value is None:
+        return ""
+    if key in {"on_sale", "tw_available"}:
+        return "是" if bool(value) else "否"
+    if isinstance(value, (list, tuple)):
+        return "/".join(str(v) for v in value)
+    return value
+
+
+def build_csv_bytes(rows: Iterator[dict[str, Any]]) -> bytes:
+    """將匯出列序列化為帶 UTF-8 BOM 的 CSV 位元組。"""
+    buf = io.StringIO()
+    buf.write("\ufeff")
+    writer = csv.writer(buf, lineterminator="\r\n")
+    writer.writerow([header for _, header in CSV_COLUMNS])
+    for row in rows:
+        writer.writerow([_format_csv_cell(key, row.get(key)) for key, _ in CSV_COLUMNS])
+    return buf.getvalue().encode("utf-8")
+
+
+def resolve_static_file(raw_path: str, static_dir: Path = STATIC_DIR) -> tuple[Path | None, int]:
+    """將請求路徑安全對應至 static/ 目錄內檔案，防止路徑穿越攻擊。
+
+    回傳 (檔案路徑或 None, HTTP 狀態碼；200 表示安全且檔案存在)。
+    """
+    if "\x00" in raw_path or "\\" in raw_path:
+        return None, HTTPStatus.FORBIDDEN
+
+    decoded_once = unquote(raw_path)
+    decoded_twice = unquote(decoded_once)
+    for candidate in (raw_path, decoded_once, decoded_twice):
+        if "\x00" in candidate or "\\" in candidate:
+            return None, HTTPStatus.FORBIDDEN
+        segments = candidate.split("/")
+        if any(seg in {"..", "."} for seg in segments if seg != ""):
+            return None, HTTPStatus.FORBIDDEN
+
+    if decoded_once == "/":
+        rel_path = "index.html"
+    elif decoded_once.startswith("/static/"):
+        rel_path = decoded_once[len("/static/") :]
+    else:
+        rel_path = decoded_once.lstrip("/")
+
+    if not rel_path or rel_path.endswith("/"):
+        return None, HTTPStatus.NOT_FOUND
+
+    static_root = static_dir.resolve()
+    try:
+        target = (static_root / rel_path).resolve()
+    except OSError:
+        return None, HTTPStatus.BAD_REQUEST
+
+    if not target.is_relative_to(static_root):
+        return None, HTTPStatus.FORBIDDEN
+
+    if not target.is_file():
+        return None, HTTPStatus.NOT_FOUND
+
+    return target, HTTPStatus.OK
+
+
+def guess_content_type(file_path: Path) -> str:
+    ext = file_path.suffix.lower()
+    if ext in STATIC_MIME_TYPES:
+        return STATIC_MIME_TYPES[ext]
+    guessed, _ = mimetypes.guess_type(str(file_path))
+    return guessed or "application/octet-stream"
+
+
+class PriceCompareHTTPServer(ThreadingHTTPServer):
+    """攜帶資料庫與靜態目錄設定的多執行緒 HTTP 伺服器。"""
+
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(
+        self,
+        server_address: tuple[str, int],
+        db_path: Path = DEFAULT_DB_PATH,
+        static_dir: Path = STATIC_DIR,
+    ) -> None:
+        self.db_path = Path(db_path).resolve()
+        self.static_dir = Path(static_dir).resolve()
+        super().__init__(server_address, PriceCompareHandler)
+
+
+class PriceCompareHandler(BaseHTTPRequestHandler):
+    """處理 REST API 與靜態資源請求。"""
+
+    server: PriceCompareHTTPServer
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        sys.stderr.write(f"[HTTP] {self.address_string()} - {format % args}\n")
+
+    def do_HEAD(self) -> None:  # noqa: N802
+        self._dispatch(send_body=False)
+
+    def do_GET(self) -> None:  # noqa: N802
+        self._dispatch(send_body=True)
+
+    def _send_bytes(
+        self,
+        status: int,
+        body: bytes,
+        content_type: str,
+        *,
+        extra_headers: dict[str, str] | None = None,
+        send_body: bool = True,
+    ) -> None:
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            if extra_headers:
+                for k, v in extra_headers.items():
+                    self.send_header(k, v)
+            self.end_headers()
+            if send_body and body:
+                self.wfile.write(body)
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+            pass
+
+    def _send_json(self, status: int, payload: Any, *, send_body: bool = True) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self._send_bytes(
+            status,
+            body,
+            "application/json; charset=utf-8",
+            extra_headers={"Cache-Control": "no-store"},
+            send_body=send_body,
+        )
+
+    def _dispatch(self, *, send_body: bool) -> None:
+        parsed = urlsplit(self.path)
+        raw_path = parsed.path
+
+        try:
+            if raw_path == "/api/meta":
+                self._handle_meta(send_body=send_body)
+            elif raw_path == "/api/games":
+                self._handle_games(parsed.query, send_body=send_body)
+            elif raw_path.startswith("/api/games/"):
+                self._handle_game_detail(raw_path, send_body=send_body)
+            elif raw_path == "/api/export.csv":
+                self._handle_export_csv(parsed.query, send_body=send_body)
+            elif raw_path.startswith("/api/"):
+                self._send_json(
+                    HTTPStatus.NOT_FOUND,
+                    {"error": "not_found", "message": f"未知的 API 端點：{raw_path}"},
+                    send_body=send_body,
+                )
+            else:
+                self._handle_static(raw_path, send_body=send_body)
+        except BadRequestError as exc:
+            self._send_json(
+                HTTPStatus.BAD_REQUEST,
+                {"error": "bad_request", "message": str(exc)},
+                send_body=send_body,
+            )
+        except Exception as exc:  # noqa: BLE001
+            traceback.print_exc(file=sys.stderr)
+            self._send_json(
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+                {
+                    "error": "internal_server_error",
+                    "message": f"伺服器內部錯誤：{type(exc).__name__}",
+                },
+                send_body=send_body,
+            )
+
+    def _handle_meta(self, *, send_body: bool) -> None:
+        with open_db(self.server.db_path) as conn:
+            data = get_meta(conn)
+        self._send_json(HTTPStatus.OK, data, send_body=send_body)
+
+    def _handle_games(self, query_string: str, *, send_body: bool) -> None:
+        params = parse_qs(query_string, keep_blank_values=True)
+        filters = parse_game_filters(params)
+        page = _parse_int(params, "page", 1, minimum=1)
+        page_size = _parse_int(params, "page_size", 50, minimum=1, maximum=200)
+
+        with open_db(self.server.db_path) as conn:
+            data = query_games(conn, **filters, page=page, page_size=page_size)
+        self._send_json(HTTPStatus.OK, data, send_body=send_body)
+
+    def _handle_game_detail(self, raw_path: str, *, send_body: bool) -> None:
+        raw_id = raw_path[len("/api/games/") :]
+        if not raw_id:
+            raise BadRequestError("缺少遊戲 ID")
+        if "/" in raw_id:
+            self._send_json(
+                HTTPStatus.NOT_FOUND,
+                {"error": "not_found", "message": f"無效的遊戲路徑：{raw_path}"},
+                send_body=send_body,
+            )
+            return
+
+        game_id = unquote(raw_id).strip()
+        if not game_id:
+            raise BadRequestError("遊戲 ID 不可為空白")
+
+        with open_db(self.server.db_path) as conn:
+            detail = get_game_detail(conn, game_id)
+
+        if detail is None:
+            self._send_json(
+                HTTPStatus.NOT_FOUND,
+                {"error": "not_found", "message": f"找不到遊戲：{game_id}"},
+                send_body=send_body,
+            )
+            return
+
+        self._send_json(HTTPStatus.OK, detail, send_body=send_body)
+
+    def _handle_export_csv(self, query_string: str, *, send_body: bool) -> None:
+        params = parse_qs(query_string, keep_blank_values=True)
+        filters = parse_game_filters(params)
+
+        with open_db(self.server.db_path) as conn:
+            csv_bytes = build_csv_bytes(iter_export_rows(conn, **filters))
+
+        self._send_bytes(
+            HTTPStatus.OK,
+            csv_bytes,
+            "text/csv; charset=utf-8",
+            extra_headers={
+                "Cache-Control": "no-store",
+                "Content-Disposition": 'attachment; filename="indiegala_prices.csv"',
+            },
+            send_body=send_body,
+        )
+
+    def _handle_static(self, raw_path: str, *, send_body: bool) -> None:
+        target, status = resolve_static_file(raw_path, self.server.static_dir)
+        if status != HTTPStatus.OK or target is None:
+            if raw_path == "/favicon.ico" and status == HTTPStatus.NOT_FOUND:
+                self._send_bytes(HTTPStatus.NO_CONTENT, b"", "image/x-icon", send_body=False)
+                return
+            msg = "禁止存取該路徑" if status == HTTPStatus.FORBIDDEN else "找不到請求的檔案"
+            self._send_json(
+                status,
+                {"error": "forbidden" if status == HTTPStatus.FORBIDDEN else "not_found", "message": msg},
+                send_body=send_body,
+            )
+            return
+
+        content = target.read_bytes()
+        content_type = guess_content_type(target)
+        self._send_bytes(
+            HTTPStatus.OK,
+            content,
+            content_type,
+            extra_headers={"Cache-Control": "no-cache"},
+            send_body=send_body,
+        )
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="啟動 IndieGala 全球跨區比價本機 Web 伺服器",
+    )
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="監聽位址（預設：127.0.0.1）",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=8765,
+        help="監聽連接埠，設為 0 由系統自動分配（預設：8765）",
+    )
+    parser.add_argument(
+        "--db",
+        type=Path,
+        default=DEFAULT_DB_PATH,
+        help=f"SQLite 資料庫路徑（預設：{DEFAULT_DB_PATH}）",
+    )
+    parser.add_argument(
+        "--no-open",
+        action="store_true",
+        help="啟動後不自動開啟預設瀏覽器",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+
+    db_path = Path(args.db).resolve()
+    if not db_path.is_file():
+        print(
+            f"[錯誤] 找不到資料庫檔案：{db_path}\n"
+            "請先執行以下命令抓取 IndieGala 全站商品與即時匯率以建立本機資料庫：\n"
+            "    python fetch_data.py\n"
+            "建庫完成後，再重新執行 python server.py（或雙擊 start.bat）。",
+            file=sys.stderr,
+        )
+        return 1
+
+    if not STATIC_DIR.is_dir():
+        print(
+            f"[警告] 找不到靜態檔案目錄：{STATIC_DIR}（仍將提供 /api/* 端點服務）",
+            file=sys.stderr,
+        )
+
+    try:
+        httpd = PriceCompareHTTPServer((args.host, args.port), db_path=db_path)
+    except OSError as exc:
+        print(
+            f"[錯誤] 無法綁定 {args.host}:{args.port}：{exc}\n"
+            "請確認連接埠未被佔用，或改用 --port 指定其他埠號（例如 python server.py --port 8766）。",
+            file=sys.stderr,
+        )
+        return 1
+
+    bound_host, bound_port = httpd.server_address[:2]
+    display_host = "127.0.0.1" if bound_host in {"0.0.0.0", ""} else bound_host
+    url = f"http://{display_host}:{bound_port}/"
+
+    print(f"IndieGala 跨區比價伺服器已啟動：{url}", flush=True)
+    print(f"使用資料庫：{db_path}", flush=True)
+    print("按 Ctrl+C 停止伺服器。", flush=True)
+
+    timer: threading.Timer | None = None
+    if not args.no_open:
+        timer = threading.Timer(0.4, webbrowser.open, args=(url,))
+        timer.daemon = True
+        timer.start()
+
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\n正在關閉伺服器...", flush=True)
+    finally:
+        if timer is not None:
+            timer.cancel()
+        httpd.server_close()
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

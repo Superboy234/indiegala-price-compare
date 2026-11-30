@@ -1,0 +1,21 @@
+# Runtime data, caches, and databases
+data/
+*.db
+*.db-shm
+*.db-wal
+*.csv
+*.log
+
+# Python bytecode and virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Environment secrets
+.env
+.env.*
+
+# OS metadata
+.DS_Store
+Thumbs.db
