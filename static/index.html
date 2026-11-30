@@ -4,44 +4,584 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>IndieGala 跨區比價儀表板</title>
+  <title>IndieGala 跨區比價儀表板 v2.1</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <!-- 低耗能純 SVG 動態幾何背景層（零 filter、零每幀 JS 重繪、純 GPU transform/opacity 合成） -->
+  <div class="bg-geo-layer" aria-hidden="true">
+    <!-- 等距菱形／六邊形幾何底紋網格（無縫 80px 對角平移） -->
+    <svg class="bg-geo-grid-svg" focusable="false">
+      <defs>
+        <pattern id="bg-geo-iso-grid" width="80" height="80" patternUnits="userSpaceOnUse">
+          <path d="M40 0 L80 40 L40 80 L0 40 Z" fill="none" stroke="var(--geo-stroke-a)" stroke-width="1"/>
+          <path d="M0 0 L80 80 M80 0 L0 80" fill="none" stroke="var(--geo-stroke-b)" stroke-opacity="0.35" stroke-width="0.7" stroke-dasharray="3 7"/>
+          <circle cx="40" cy="40" r="1.6" fill="var(--geo-stroke-c)" fill-opacity="0.65"/>
+        </pattern>
+      </defs>
+      <rect width="100%" height="100%" fill="url(#bg-geo-iso-grid)"/>
+    </svg>
+
+    <!-- 15 個立體幾何純 SVG 元件（覆蓋中央玻璃透視區與螢幕四週，1.6-2.4px 清晰描邊 + 柔和面填色） -->
+    <svg class="bg-geo-shape bg-geo-1" width="210" height="210" viewBox="0 0 210 210" focusable="false">
+      <polygon points="105,12 186,58 186,152 105,198 24,152 24,58" fill="var(--geo-stroke-a)" fill-opacity="0.11" stroke="var(--geo-stroke-a)" stroke-width="2.1"/>
+      <polygon points="105,40 162,72 162,138 105,170 48,138 48,72" fill="none" stroke="var(--geo-stroke-b)" stroke-width="1.6" stroke-dasharray="6 5"/>
+      <polyline points="24,58 105,105 186,58" fill="none" stroke="var(--geo-stroke-a)" stroke-width="1.5"/>
+      <line x1="105" y1="105" x2="105" y2="198" stroke="var(--geo-stroke-a)" stroke-width="1.5"/>
+    </svg>
+
+    <svg class="bg-geo-shape bg-geo-2" width="260" height="260" viewBox="0 0 260 260" focusable="false">
+      <circle cx="130" cy="130" r="110" fill="none" stroke="var(--geo-stroke-b)" stroke-width="1.9" stroke-dasharray="12 9"/>
+      <polygon points="130,32 215,178 45,178" fill="var(--geo-stroke-c)" fill-opacity="0.09" stroke="var(--geo-stroke-c)" stroke-width="1.8" stroke-linejoin="round"/>
+      <circle cx="130" cy="130" r="56" fill="none" stroke="var(--geo-stroke-a)" stroke-width="1.6" stroke-dasharray="5 6"/>
+      <circle cx="240" cy="130" r="4" fill="var(--geo-stroke-b)"/>
+      <circle cx="130" cy="32" r="3.5" fill="var(--geo-stroke-c)"/>
+    </svg>
+
+    <svg class="bg-geo-shape bg-geo-3" width="168" height="168" viewBox="0 0 168 168" focusable="false">
+      <polygon points="84,10 158,84 84,158 10,84" fill="var(--geo-stroke-c)" fill-opacity="0.12" stroke="var(--geo-stroke-c)" stroke-width="2.1"/>
+      <polygon points="84,36 132,84 84,132 36,84" fill="var(--geo-stroke-a)" fill-opacity="0.1" stroke="var(--geo-stroke-a)" stroke-width="1.6"/>
+      <line x1="84" y1="10" x2="84" y2="158" stroke="var(--geo-stroke-c)" stroke-width="1.2" stroke-dasharray="4 5"/>
+    </svg>
+
+    <svg class="bg-geo-shape bg-geo-4" width="142" height="142" viewBox="0 0 142 142" focusable="false">
+      <path d="M71 8 L85 57 L134 71 L85 85 L71 134 L57 85 L8 71 L57 57 Z" fill="var(--geo-stroke-a)" fill-opacity="0.13" stroke="var(--geo-stroke-a)" stroke-width="2" stroke-linejoin="round"/>
+      <circle cx="71" cy="71" r="14" fill="none" stroke="var(--geo-stroke-b)" stroke-width="1.7"/>
+    </svg>
+
+    <svg class="bg-geo-shape bg-geo-5" width="188" height="188" viewBox="0 0 188 188" focusable="false">
+      <polygon points="94,16 172,154 16,154" fill="var(--geo-stroke-b)" fill-opacity="0.11" stroke="var(--geo-stroke-b)" stroke-width="2.2" stroke-linejoin="round"/>
+      <polygon points="94,52 142,138 46,138" fill="none" stroke="var(--geo-stroke-a)" stroke-width="1.7" stroke-dasharray="6 5"/>
+      <circle cx="94" cy="16" r="3.5" fill="var(--geo-stroke-b)"/>
+    </svg>
+
+    <svg class="bg-geo-shape bg-geo-6" width="210" height="136" viewBox="0 0 210 136" focusable="false">
+      <polyline points="12,118 68,26 132,96 196,16" fill="none" stroke="var(--geo-stroke-a)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <polyline points="12,96 68,48 132,116 196,42" fill="none" stroke="var(--geo-stroke-c)" stroke-width="1.6" stroke-dasharray="6 6" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="68" cy="26" r="4" fill="var(--geo-stroke-a)"/>
+      <circle cx="132" cy="96" r="4" fill="var(--geo-stroke-b)"/>
+      <circle cx="196" cy="16" r="3.5" fill="var(--geo-stroke-c)"/>
+    </svg>
+
+    <svg class="bg-geo-shape bg-geo-7" width="240" height="216" viewBox="0 0 240 216" focusable="false">
+      <polygon points="82,18 136,48 136,108 82,138 28,108 28,48" fill="var(--geo-stroke-c)" fill-opacity="0.11" stroke="var(--geo-stroke-c)" stroke-width="2"/>
+      <polygon points="158,64 212,94 212,154 158,184 104,154 104,94" fill="var(--geo-stroke-a)" fill-opacity="0.1" stroke="var(--geo-stroke-a)" stroke-width="2"/>
+      <polygon points="82,112 136,142 136,196 82,208 28,178 28,128" fill="none" stroke="var(--geo-stroke-b)" stroke-width="1.6" stroke-dasharray="5 5"/>
+    </svg>
+
+    <svg class="bg-geo-shape bg-geo-8" width="196" height="196" viewBox="0 0 196 196" focusable="false">
+      <rect x="34" y="34" width="128" height="128" rx="14" fill="var(--geo-stroke-b)" fill-opacity="0.09" stroke="var(--geo-stroke-b)" stroke-width="2"/>
+      <rect x="34" y="34" width="128" height="128" rx="14" transform="rotate(45 98 98)" fill="none" stroke="var(--geo-stroke-a)" stroke-width="1.8"/>
+      <circle cx="98" cy="98" r="24" fill="none" stroke="var(--geo-stroke-c)" stroke-width="1.6"/>
+    </svg>
+
+    <svg class="bg-geo-shape bg-geo-9" width="160" height="160" viewBox="0 0 160 160" focusable="false">
+      <polygon points="80,14 144,48 144,112 80,146 16,112 16,48" fill="var(--geo-stroke-b)" fill-opacity="0.13" stroke="var(--geo-stroke-b)" stroke-width="2.1"/>
+      <polyline points="16,48 80,82 144,48" fill="none" stroke="var(--geo-stroke-a)" stroke-width="1.7"/>
+      <line x1="80" y1="82" x2="80" y2="146" stroke="var(--geo-stroke-a)" stroke-width="1.7"/>
+    </svg>
+
+    <svg class="bg-geo-shape bg-geo-10" width="176" height="176" viewBox="0 0 176 176" focusable="false">
+      <path d="M24 88 A64 64 0 0 1 146 60" fill="none" stroke="var(--geo-stroke-c)" stroke-width="2.3" stroke-linecap="round"/>
+      <path d="M152 88 A64 64 0 0 1 30 116" fill="none" stroke="var(--geo-stroke-a)" stroke-width="1.8" stroke-dasharray="7 6" stroke-linecap="round"/>
+      <polygon points="88,48 122,88 88,128 54,88" fill="var(--geo-stroke-a)" fill-opacity="0.1" stroke="var(--geo-stroke-a)" stroke-width="1.6"/>
+      <circle cx="24" cy="88" r="4" fill="var(--geo-stroke-c)"/>
+      <circle cx="146" cy="60" r="4" fill="var(--geo-stroke-c)"/>
+    </svg>
+
+    <svg class="bg-geo-shape bg-geo-11" width="164" height="164" viewBox="0 0 164 164" focusable="false">
+      <polygon points="82,14 150,132 14,132" fill="var(--geo-stroke-c)" fill-opacity="0.1" stroke="var(--geo-stroke-c)" stroke-width="1.9"/>
+      <polygon points="82,150 150,32 14,32" fill="none" stroke="var(--geo-stroke-b)" stroke-width="1.8" stroke-dasharray="5 5"/>
+    </svg>
+
+    <svg class="bg-geo-shape bg-geo-12" width="150" height="150" viewBox="0 0 150 150" focusable="false">
+      <rect x="26" y="26" width="98" height="98" rx="10" transform="rotate(24 75 75)" fill="var(--geo-stroke-a)" fill-opacity="0.12" stroke="var(--geo-stroke-a)" stroke-width="2"/>
+      <rect x="44" y="44" width="62" height="62" rx="6" transform="rotate(-18 75 75)" fill="none" stroke="var(--geo-stroke-c)" stroke-width="1.7"/>
+      <circle cx="75" cy="75" r="4" fill="var(--geo-stroke-b)"/>
+    </svg>
+
+    <svg class="bg-geo-shape bg-geo-13" width="184" height="184" viewBox="0 0 184 184" focusable="false">
+      <polygon points="62,14 122,14 170,62 170,122 122,170 62,170 14,122 14,62" fill="var(--geo-stroke-b)" fill-opacity="0.1" stroke="var(--geo-stroke-b)" stroke-width="2"/>
+      <polygon points="92,38 146,92 92,146 38,92" fill="none" stroke="var(--geo-stroke-a)" stroke-width="1.7"/>
+    </svg>
+
+    <svg class="bg-geo-shape bg-geo-14" width="136" height="136" viewBox="0 0 136 136" focusable="false">
+      <polygon points="68,12 122,50 102,116 34,116 14,50" fill="var(--geo-stroke-a)" fill-opacity="0.12" stroke="var(--geo-stroke-a)" stroke-width="2" stroke-linejoin="round"/>
+      <polygon points="68,34 100,57 88,96 48,96 36,57" fill="none" stroke="var(--geo-stroke-c)" stroke-width="1.5"/>
+    </svg>
+
+    <svg class="bg-geo-shape bg-geo-15" width="204" height="204" viewBox="0 0 204 204" focusable="false">
+      <circle cx="102" cy="102" r="84" fill="none" stroke="var(--geo-stroke-a)" stroke-width="1.8" stroke-dasharray="14 10"/>
+      <circle cx="102" cy="102" r="54" fill="var(--geo-stroke-c)" fill-opacity="0.1" stroke="var(--geo-stroke-c)" stroke-width="1.8"/>
+      <line x1="18" y1="102" x2="186" y2="102" stroke="var(--geo-stroke-b)" stroke-width="1.3" stroke-dasharray="4 6"/>
+      <line x1="102" y1="18" x2="102" y2="186" stroke="var(--geo-stroke-b)" stroke-width="1.3" stroke-dasharray="4 6"/>
+    </svg>
+  </div>
+
+  <!-- 全站統一純 SVG 圖示精靈庫（零外部圖片 / 零 CDN / 零 emoji 替代美術） -->
+  <svg class="svg-sprite" aria-hidden="true" focusable="false">
+    <defs>
+      <linearGradient id="ig-logo-grad" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#2563eb"/>
+        <stop offset="55%" stop-color="#0ea5e9"/>
+        <stop offset="100%" stop-color="#10b981"/>
+      </linearGradient>
+      <linearGradient id="ig-gold-grad" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#f59e0b"/>
+        <stop offset="100%" stop-color="#fbbf24"/>
+      </linearGradient>
+    </defs>
+
+    <!-- 品牌 Logo：跨區價格盾牌與地球經緯 -->
+    <symbol id="ig-icon-logo" viewBox="0 0 36 36">
+      <rect x="2" y="2" width="32" height="32" rx="9" fill="url(#ig-logo-grad)"/>
+      <circle cx="18" cy="18" r="10.5" fill="none" stroke="#ffffff" stroke-opacity="0.32" stroke-width="1.4"/>
+      <ellipse cx="18" cy="18" rx="5.2" ry="10.5" fill="none" stroke="#ffffff" stroke-opacity="0.38" stroke-width="1.2"/>
+      <path d="M8.5 18h19" stroke="#ffffff" stroke-opacity="0.34" stroke-width="1.2"/>
+      <path d="M11 22.5l4.8-5.2 3.6 3.1 5.8-7.4" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M21.2 13h4v4" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="11" cy="22.5" r="2" fill="#ffffff"/>
+    </symbol>
+
+    <!-- 通用 UI 圖示 -->
+    <symbol id="ig-icon-fx" viewBox="0 0 24 24">
+      <path d="M7 7h11l-3-3m3 3-3 3M17 17H6l3 3m-3-3 3-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+
+    <symbol id="ig-icon-theme-auto" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/>
+      <path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/>
+    </symbol>
+
+    <symbol id="ig-icon-theme-light" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="2"/>
+      <path d="M12 2.5v2.4M12 19.1v2.4M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M2.5 12h2.4M19.1 12h2.4M4.9 19.1l1.7-1.7M17.4 6.6l1.7-1.7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </symbol>
+
+    <symbol id="ig-icon-theme-dark" viewBox="0 0 24 24">
+      <path d="M20 14.5A8 8 0 1 1 9.5 4a6.4 6.4 0 0 0 10.5 10.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+
+    <symbol id="ig-icon-sparkles" viewBox="0 0 24 24">
+      <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+      <path d="M19 3l.8 2.2L22 6l-2.2.8L19 9l-.8-2.2L16 6l2.2-.8L19 3zM5.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8L3 18l1.8-.7.7-1.8z" fill="currentColor"/>
+    </symbol>
+
+    <symbol id="ig-icon-clover" viewBox="0 0 24 24">
+      <path d="M12 12c-1.8-2.4-5.4-4-5.4-6.4A3.1 3.1 0 0 1 12 4.3a3.1 3.1 0 0 1 5.4 1.3C17.4 8 13.8 9.6 12 12z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M12 12c2.4-1.8 4-5.4 6.4-5.4a3.1 3.1 0 0 1 1.3 5.4 3.1 3.1 0 0 1-1.3 5.4C16 17.4 14.4 13.8 12 12z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M12 12c-2.4 1.8-4 5.4-6.4 5.4a3.1 3.1 0 0 1-1.3-5.4 3.1 3.1 0 0 1 1.3-5.4C8 6.6 9.6 10.2 12 12z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M12 12c0 4.2-.6 7.5-3.2 9.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+    </symbol>
+
+    <symbol id="ig-icon-dice" viewBox="0 0 24 24">
+      <rect x="3.5" y="3.5" width="17" height="17" rx="3.5" fill="none" stroke="currentColor" stroke-width="2"/>
+      <circle cx="8.5" cy="8.5" r="1.4" fill="currentColor"/>
+      <circle cx="15.5" cy="8.5" r="1.4" fill="currentColor"/>
+      <circle cx="12" cy="12" r="1.4" fill="currentColor"/>
+      <circle cx="8.5" cy="15.5" r="1.4" fill="currentColor"/>
+      <circle cx="15.5" cy="15.5" r="1.4" fill="currentColor"/>
+    </symbol>
+
+    <symbol id="ig-icon-crown" viewBox="0 0 24 24">
+      <path d="M3.5 17.5L5 7.5l4.5 4 2.5-6 2.5 6 4.5-4 1.5 10H3.5z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+      <path d="M4.5 20h15" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </symbol>
+
+    <symbol id="ig-icon-star" viewBox="0 0 24 24">
+      <path d="M12 2.8l2.8 5.7 6.3.9-4.55 4.44 1.07 6.26L12 17.15 6.38 20.1l1.07-6.26L2.9 9.4l6.3-.9L12 2.8z" fill="currentColor"/>
+    </symbol>
+
+    <symbol id="ig-icon-star-outline" viewBox="0 0 24 24">
+      <path d="M12 3.2l2.7 5.5 6.05.88-4.38 4.26 1.03 6.03L12 17.02l-5.4 2.85 1.03-6.03L3.25 9.58l6.05-.88L12 3.2z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+    </symbol>
+
+    <symbol id="ig-icon-flame" viewBox="0 0 24 24">
+      <path d="M12.5 2.5c.8 3.4-2.2 5.3-2.2 8.2 0 1.4 1 2.5 2.3 2.5 1.7 0 2.7-1.6 2.3-3.7 2.5 1.8 4.1 4.4 4.1 7.2A7 7 0 0 1 5 16.7c0-4.2 3.1-7.4 5.2-10.3.7-1 1.6-2.4 2.3-3.9z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+    </symbol>
+
+    <symbol id="ig-icon-tag-sale" viewBox="0 0 24 24">
+      <path d="M4 11.5V4h7.5l8.8 8.8a1.6 1.6 0 0 1 0 2.3l-5.2 5.2a1.6 1.6 0 0 1-2.3 0L4 11.5z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+      <circle cx="8.5" cy="8.5" r="1.4" fill="currentColor"/>
+    </symbol>
+
+    <symbol id="ig-icon-shield-check" viewBox="0 0 24 24">
+      <path d="M12 3l7.5 3v5.5c0 4.8-3.1 8.4-7.5 9.8-4.4-1.4-7.5-5-7.5-9.8V6L12 3z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+      <path d="M8.8 12.2l2.2 2.2 4.4-4.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+
+    <symbol id="ig-icon-puzzle-dlc" viewBox="0 0 24 24">
+      <path d="M5 10V6.5A1.5 1.5 0 0 1 6.5 5H10a2 2 0 1 1 4 0h3.5A1.5 1.5 0 0 1 19 6.5V10a2 2 0 1 1 0 4v3.5a1.5 1.5 0 0 1-1.5 1.5H14a2 2 0 1 0-4 0H6.5A1.5 1.5 0 0 1 5 17.5V14a2 2 0 1 0 0-4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+    </symbol>
+
+    <!-- SteamDB Package 鑰匙＋包裹（專看 CD Key 鎖區） -->
+    <symbol id="ig-icon-package-key" viewBox="0 0 24 24">
+      <path d="M3.5 7.5L12 3l8.5 4.5v7.5L12 19.5 3.5 15V7.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M3.5 7.5L12 12l8.5-4.5M12 12v7.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+      <circle cx="17.2" cy="17.2" r="2.6" fill="var(--bg-surface, #fff)" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M19.2 19.2l2.6 2.6M20.3 20.3l1.4-1.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+
+    <!-- Steam 幾何齒輪連桿圖示 -->
+    <symbol id="ig-icon-steam" viewBox="0 0 24 24">
+      <circle cx="15.5" cy="8.5" r="4" fill="none" stroke="currentColor" stroke-width="2"/>
+      <circle cx="15.5" cy="8.5" r="1.4" fill="currentColor"/>
+      <circle cx="8.5" cy="16.5" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/>
+      <path d="M11.1 14.5l2.5-3.2M3 13.5l4.2 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </symbol>
+
+    <symbol id="ig-icon-external" viewBox="0 0 24 24">
+      <path d="M14 4h6v6M20 4l-9.5 9.5M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+
+    <symbol id="ig-icon-search" viewBox="0 0 24 24">
+      <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/>
+      <path d="M15.4 15.4L20.5 20.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+    </symbol>
+
+    <symbol id="ig-icon-close" viewBox="0 0 24 24">
+      <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+    </symbol>
+
+    <symbol id="ig-icon-sliders" viewBox="0 0 24 24">
+      <path d="M4 7h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+      <circle cx="9" cy="7" r="2.5" fill="var(--bg-surface, #fff)" stroke="currentColor" stroke-width="2"/>
+      <circle cx="15" cy="17" r="2.5" fill="var(--bg-surface, #fff)" stroke="currentColor" stroke-width="2"/>
+    </symbol>
+
+    <symbol id="ig-icon-globe" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.9"/>
+      <ellipse cx="12" cy="12" rx="4.2" ry="9" fill="none" stroke="currentColor" stroke-width="1.6"/>
+      <path d="M3.5 9h17M3.5 15h17" fill="none" stroke="currentColor" stroke-width="1.6"/>
+    </symbol>
+
+    <symbol id="ig-icon-pin" viewBox="0 0 24 24">
+      <path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 1 1 13 0c0 5.4-6.5 11-6.5 11z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+      <circle cx="12" cy="10" r="2.3" fill="currentColor"/>
+    </symbol>
+
+    <symbol id="ig-icon-download" viewBox="0 0 24 24">
+      <path d="M12 4v11m0 0-4-4m4 4 4-4M4 19h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+
+    <symbol id="ig-icon-reset" viewBox="0 0 24 24">
+      <path d="M4 12a8 8 0 1 1 2.3 5.6M4 12V7m0 5h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+
+    <symbol id="ig-icon-copy" viewBox="0 0 24 24">
+      <rect x="9" y="9" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="2"/>
+      <path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3" fill="none" stroke="currentColor" stroke-width="2"/>
+    </symbol>
+
+    <symbol id="ig-icon-check" viewBox="0 0 24 24">
+      <path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+
+    <symbol id="ig-icon-alert" viewBox="0 0 24 24">
+      <path d="M12 3.5L21 19.5H3L12 3.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M12 9.5v4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+      <circle cx="12" cy="16.8" r="1.1" fill="currentColor"/>
+    </symbol>
+
+    <symbol id="ig-icon-info" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/>
+      <path d="M12 11v5.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+      <circle cx="12" cy="7.8" r="1.2" fill="currentColor"/>
+    </symbol>
+
+    <symbol id="ig-icon-chevron-down" viewBox="0 0 24 24">
+      <path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+
+    <symbol id="ig-icon-chevron-right" viewBox="0 0 24 24">
+      <path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+
+    <symbol id="ig-icon-sort-both" viewBox="0 0 24 24">
+      <path d="M8 9l4-4 4 4M8 15l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+
+    <symbol id="ig-icon-sort-asc" viewBox="0 0 24 24">
+      <path d="M7 15l5-6 5 6H7z" fill="currentColor"/>
+    </symbol>
+
+    <symbol id="ig-icon-sort-desc" viewBox="0 0 24 24">
+      <path d="M7 9l5 6 5-6H7z" fill="currentColor"/>
+    </symbol>
+
+    <symbol id="ig-icon-thumb-fallback" viewBox="0 0 24 24">
+      <rect x="3" y="6.5" width="18" height="11" rx="4" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M8 10v4M6 12h4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      <circle cx="15.5" cy="11" r="1.1" fill="currentColor"/>
+      <circle cx="17.8" cy="13.2" r="1.1" fill="currentColor"/>
+    </symbol>
+
+    <!-- 空狀態純 SVG 插畫 -->
+    <symbol id="ig-icon-empty-box" viewBox="0 0 120 90">
+      <rect x="20" y="22" width="66" height="50" rx="8" fill="none" stroke="currentColor" stroke-opacity="0.35" stroke-width="2.5" stroke-dasharray="5 4"/>
+      <path d="M20 35h66" stroke="currentColor" stroke-opacity="0.25" stroke-width="2"/>
+      <circle cx="30" cy="28.5" r="2" fill="currentColor" fill-opacity="0.35"/>
+      <circle cx="37" cy="28.5" r="2" fill="currentColor" fill-opacity="0.35"/>
+      <circle cx="44" cy="28.5" r="2" fill="currentColor" fill-opacity="0.35"/>
+      <path d="M34 48h26M34 57h18" stroke="currentColor" stroke-opacity="0.28" stroke-width="2.5" stroke-linecap="round"/>
+      <circle cx="84" cy="54" r="16" fill="var(--bg-surface, #fff)" stroke="currentColor" stroke-width="3"/>
+      <path d="M95.5 65.5L108 78" stroke="currentColor" stroke-width="3.6" stroke-linecap="round"/>
+      <path d="M79 49l10 10M89 49L79 59" stroke="currentColor" stroke-opacity="0.55" stroke-width="2.4" stroke-linecap="round"/>
+    </symbol>
+
+    <!-- 24 個遊戲類型分類專屬純 SVG 圖示（對齊後端 categories[].icon） -->
+    <symbol id="ig-cat-action" viewBox="0 0 24 24">
+      <path d="M13 2L4.5 13.5H11L10 22l9.5-12H13l0-8z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+    </symbol>
+
+    <symbol id="ig-cat-adventure" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.9"/>
+      <polygon points="15.8,8.2 13.6,13.6 8.2,15.8 10.4,10.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+    </symbol>
+
+    <symbol id="ig-cat-rpg" viewBox="0 0 24 24">
+      <path d="M12 3l7.5 3v5.5c0 4.8-3.1 8.4-7.5 9.8-4.4-1.4-7.5-5-7.5-9.8V6L12 3z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+      <polygon points="12,7.8 14.5,11.6 12,15.5 9.5,11.6" fill="currentColor"/>
+    </symbol>
+
+    <symbol id="ig-cat-strategy" viewBox="0 0 24 24">
+      <path d="M6 20h12M7.5 17h9l-1.2-6.5h-6.6L7.5 17zM7 6.5V4h2.5v1.8h2V4h1v1.8h2V4H17v2.5l-1.5 2h-7l-1.5-2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+    </symbol>
+
+    <symbol id="ig-cat-simulation" viewBox="0 0 24 24">
+      <circle cx="9.5" cy="14.5" r="3.2" fill="none" stroke="currentColor" stroke-width="1.9"/>
+      <path d="M9.5 9.3v1.6M9.5 18.1v1.6M4.3 14.5h1.6M13.1 14.5h1.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      <circle cx="16.5" cy="7.5" r="2.3" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M16.5 3.6v1.2M16.5 10.2v1.2M12.6 7.5h1.2M19.2 7.5h1.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+    </symbol>
+
+    <symbol id="ig-cat-casual" viewBox="0 0 24 24">
+      <path d="M4.5 9.5h11.5v5a5 5 0 0 1-5 5H9.5a5 5 0 0 1-5-5v-5z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+      <path d="M16 10.8h1.8a2.6 2.6 0 0 1 0 5.2H16M7.5 6.2c0-1 .8-1.6.8-2.4M11.5 6.2c0-1 .8-1.6.8-2.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+
+    <symbol id="ig-cat-indie" viewBox="0 0 24 24">
+      <path d="M14.5 4.2c3-.8 5.2-.5 5.3-.4.1.1.4 2.3-.4 5.3-1 3.5-4.3 6.8-7.8 7.8l-4.5-4.5c1-3.5 4.3-6.8 7.4-8.2z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+      <circle cx="14.7" cy="9.3" r="1.4" fill="currentColor"/>
+      <path d="M7.1 12.4l-2.6.8L3.5 16l3.3-.4M11.6 16.9l-.8 2.6L8 20.5l.4-3.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+    </symbol>
+
+    <symbol id="ig-cat-visual_novel" viewBox="0 0 24 24">
+      <path d="M3.5 6.5A2.5 2.5 0 0 1 6 4h5.5v15H6a2.5 2.5 0 0 0-2.5 2V6.5zM20.5 6.5A2.5 2.5 0 0 0 18 4h-5.5v15H18a2.5 2.5 0 0 1 2.5 2V6.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M6.5 8.5h2.5M15 8.5h2.5M15 12h2.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+    </symbol>
+
+    <symbol id="ig-cat-adult" viewBox="0 0 24 24">
+      <path d="M12 20.2C7 16.7 3.8 13.7 3.8 9.6A4.4 4.4 0 0 1 12 7.2a4.4 4.4 0 0 1 8.2 2.4c0 4.1-3.2 7.1-8.2 10.6z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+      <path d="M12 9.2l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2z" fill="currentColor"/>
+    </symbol>
+
+    <symbol id="ig-cat-puzzle" viewBox="0 0 24 24">
+      <path d="M5 10V6.5A1.5 1.5 0 0 1 6.5 5H10a2 2 0 1 1 4 0h3.5A1.5 1.5 0 0 1 19 6.5V10a2 2 0 1 1 0 4v3.5a1.5 1.5 0 0 1-1.5 1.5H14a2 2 0 1 0-4 0H6.5A1.5 1.5 0 0 1 5 17.5V14a2 2 0 1 0 0-4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+    </symbol>
+
+    <symbol id="ig-cat-horror" viewBox="0 0 24 24">
+      <path d="M5.5 19.5V11a6.5 6.5 0 1 1 13 0v8.5l-2.6-2-2.2 2-1.7-2-1.7 2-2.2-2-2.6 2z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+      <circle cx="9.6" cy="10.8" r="1.2" fill="currentColor"/>
+      <circle cx="14.4" cy="10.8" r="1.2" fill="currentColor"/>
+    </symbol>
+
+    <symbol id="ig-cat-shooter" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="1.9"/>
+      <circle cx="12" cy="12" r="2.2" fill="currentColor"/>
+      <path d="M12 2.5v3.2M12 18.3v3.2M2.5 12h3.2M18.3 12h3.2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+    </symbol>
+
+    <symbol id="ig-cat-roguelike" viewBox="0 0 24 24">
+      <polygon points="12,2.8 20,7.4 20,16.6 12,21.2 4,16.6 4,7.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+      <polygon points="12,6.5 16.6,14.8 7.4,14.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+    </symbol>
+
+    <symbol id="ig-cat-multiplayer" viewBox="0 0 24 24">
+      <circle cx="9" cy="8.5" r="3" fill="none" stroke="currentColor" stroke-width="1.9"/>
+      <path d="M3.5 19a5.5 5.5 0 0 1 11 0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+      <circle cx="16.2" cy="9.5" r="2.4" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M15.8 14.5a4.5 4.5 0 0 1 4.7 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+
+    <symbol id="ig-cat-coop" viewBox="0 0 24 24">
+      <path d="M8.5 14.5l-2 2a3.5 3.5 0 0 1-5-5l3-3a3.5 3.5 0 0 1 5 0M15.5 9.5l2-2a3.5 3.5 0 1 1 5 5l-3 3a3.5 3.5 0 0 1-5 0M9 15l6-6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+
+    <symbol id="ig-cat-story" viewBox="0 0 24 24">
+      <path d="M19.5 4.5C14 4.5 9 8.5 7 15.5L4.5 19.5l4-2.5c7-2 11-7 11-12.5z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+      <path d="M7.5 16.5L14 10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+    </symbol>
+
+    <symbol id="ig-cat-open_world" viewBox="0 0 24 24">
+      <path d="M3 18.5l5.8-9.2 4.2 6.2 2.8-3.8 5.2 6.8H3z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+      <circle cx="17.2" cy="6.8" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+    </symbol>
+
+    <symbol id="ig-cat-anime" viewBox="0 0 24 24">
+      <path d="M12 3.2l2.1 6.1 6.4.4-5 3.9 1.7 6.2L12 16.2l-5.2 3.6 1.7-6.2-5-3.9 6.4-.4L12 3.2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+      <circle cx="12" cy="12" r="1.6" fill="currentColor"/>
+    </symbol>
+
+    <symbol id="ig-cat-racing" viewBox="0 0 24 24">
+      <path d="M5.5 20V4.5M5.5 5h13l-2.4 4.2L18.5 13h-13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="8.5" y="6.8" width="2.4" height="2.4" fill="currentColor"/>
+      <rect x="11" y="9.2" width="2.4" height="2.4" fill="currentColor"/>
+    </symbol>
+
+    <symbol id="ig-cat-sports" viewBox="0 0 24 24">
+      <path d="M7 4.5h10v4.8a5 5 0 0 1-10 0V4.5zM7 6.5H4.5v2a3 3 0 0 0 2.5 3M17 6.5h2.5v2a3 3 0 0 1-2.5 3M12 14.3V19M8.5 19.5h7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+
+    <symbol id="ig-cat-platformer" viewBox="0 0 24 24">
+      <path d="M3.5 19h5.5v-4.5h5.5V10H20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M6.5 12c1.5-3.2 4-5.2 7.5-5.8m0 0-2.5-1.5m2.5 1.5-1.8 2.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+
+    <symbol id="ig-cat-turn_based" viewBox="0 0 24 24">
+      <path d="M6.5 3.5h11M6.5 20.5h11M8 3.5v3.2a4 4 0 0 0 4 4 4 4 0 0 0 4-4V3.5M8 20.5v-3.2a4 4 0 0 1 4-4 4 4 0 0 1 4 4v3.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+
+    <symbol id="ig-cat-survival" viewBox="0 0 24 24">
+      <path d="M12 3.5c1.2 2.8-1.4 4.7-1.4 7a2.1 2.1 0 0 0 4.2 0c1.4 1.3 2.2 3 2.2 4.7a5 5 0 0 1-10 0c0-3 2.6-5.7 5-11.7z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+      <path d="M5.5 20.5l13-2M18.5 20.5l-13-2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+
+    <symbol id="ig-cat-tag" viewBox="0 0 24 24">
+      <path d="M4 11.5V4h7.5l8.8 8.8a1.6 1.6 0 0 1 0 2.3l-5.2 5.2a1.6 1.6 0 0 1-2.3 0L4 11.5z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+      <circle cx="8.5" cy="8.5" r="1.4" fill="currentColor"/>
+    </symbol>
+  </svg>
+
+  <!-- 全站互動視覺特效覆蓋層（純 SVG 纖細星塵拖尾、點擊粒子池、經典箭頭/小手游標） -->
+  <div id="fx-overlay" class="fx-overlay" aria-hidden="true">
+    <svg id="fx-trail-svg" class="fx-layer-svg" viewBox="0 0 100 100" preserveAspectRatio="none">
+      <defs>
+        <linearGradient id="fx-trail-grad" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stop-color="currentColor" stop-opacity="0"/>
+          <stop offset="100%" stop-color="currentColor" stop-opacity="0.65"/>
+        </linearGradient>
+      </defs>
+      <polyline id="fx-trail-line" fill="none" stroke="url(#fx-trail-grad)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" points=""/>
+      <g id="fx-trail-dots"></g>
+    </svg>
+
+    <svg id="fx-burst-svg" class="fx-layer-svg" viewBox="0 0 100 100" preserveAspectRatio="none">
+      <g id="fx-burst-pool"></g>
+    </svg>
+
+    <svg id="fx-cursor-svg" class="fx-cursor-svg" width="32" height="32" viewBox="0 0 32 32">
+      <defs>
+        <linearGradient id="fx-arrow-grad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="var(--fx-cursor-top)"/>
+          <stop offset="100%" stop-color="var(--fx-cursor-bottom)"/>
+        </linearGradient>
+      </defs>
+      <!-- 經典 macOS 質感純 SVG 箭頭指針（尖端熱點精準鎖定於 (2, 2)） -->
+      <g class="fx-cursor-arrow">
+        <path
+          d="M2.2 2.2 L2.2 22.8 L7.7 17.5 L11.1 25.1 C11.6 26.2 12.9 26.7 14.0 26.2 C15.1 25.7 15.6 24.4 15.1 23.3 L11.7 15.8 L19.1 15.1 Z"
+          fill="url(#fx-arrow-grad)"
+          stroke="var(--fx-cursor-outline)"
+          stroke-width="1.8"
+          stroke-linejoin="round"
+        />
+        <path
+          d="M4.2 5.9 L4.2 17.8"
+          fill="none"
+          stroke="#ffffff"
+          stroke-opacity="0.45"
+          stroke-width="1.1"
+          stroke-linecap="round"
+        />
+      </g>
+      <!-- Hover 互動元素時切換為精緻純 SVG 指向小手（食指尖端精準對齊 (2, 2) 熱點） -->
+      <g class="fx-cursor-hand" transform="translate(-8 -0.6)">
+        <circle class="fx-hand-spark" cx="10.2" cy="2.8" r="2.2" fill="currentColor" fill-opacity="0.32"/>
+        <path
+          d="M8.5 13.6 L8.5 4.4 C8.5 3.1 9.3 2.2 10.3 2.2 C11.3 2.2 12.1 3.1 12.1 4.4 L12.1 10.8 C12.4 9.8 13.2 9.3 14.1 9.4 C15.0 9.5 15.6 10.2 15.7 11.2 C16.0 10.3 16.8 9.9 17.6 10.1 C18.5 10.3 19.0 11.0 19.1 12.0 C19.5 11.4 20.2 11.2 20.9 11.5 C21.7 11.8 22.1 12.6 22.1 13.6 L22.1 17.5 C22.1 20.6 20.5 23.0 18.8 24.8 L11.2 24.8 C9.8 23.2 7.2 19.6 5.2 17.0 C4.5 16.0 4.7 14.7 5.6 14.2 C6.4 13.7 7.4 14.0 8.5 15.2 Z"
+          fill="var(--fx-hand-fill)"
+          stroke="currentColor"
+          stroke-width="1.75"
+          stroke-linejoin="round"
+        />
+        <path
+          d="M12.1 11.4 L12.1 14.8 M15.7 11.8 L15.7 15.0 M19.1 12.5 L19.1 15.3"
+          fill="none"
+          stroke="currentColor"
+          stroke-opacity="0.45"
+          stroke-width="1.2"
+          stroke-linecap="round"
+        />
+      </g>
+    </svg>
+  </div>
+
+  <!-- 全局 Apple 26 Liquid Glass 氣泡 Tooltip（支援 popover top-layer，全面取代原生醜黑框） -->
+  <div id="glass-tooltip" class="glass-tooltip" role="tooltip" popover="manual" data-placement="top">
+    <div id="glass-tooltip-body" class="glass-tooltip-body"></div>
+    <span class="glass-tooltip-arrow" aria-hidden="true"></span>
+  </div>
+
   <a class="skip-link" href="#main-content">跳至主要比價表格</a>
 
   <header class="topbar">
     <div class="container topbar-inner">
       <div class="brand">
-        <div class="brand-mark" aria-hidden="true">IG</div>
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="36" height="36" aria-hidden="true" focusable="false"><use href="#ig-icon-logo"/></svg>
+        </div>
         <div class="brand-text">
-          <h1 class="brand-title">IndieGala 跨區比價儀表板</h1>
+          <div class="brand-title-row">
+            <h1 class="brand-title">IndieGala 跨區比價儀表板</h1>
+            <span class="version-pill">v2.1</span>
+          </div>
           <p class="brand-meta" id="meta-timestamps">載入資料更新時間中…</p>
         </div>
       </div>
 
       <div class="topbar-actions">
-        <div class="fx-pill" id="fx-rate-badge" title="即時匯率參考">
+        <button type="button" class="btn btn-lucky btn-sm" id="topbar-lucky-btn" data-tooltip="從目前篩選池中隨機抽選一款跨區神價遊戲">
+          <svg width="15" height="15" aria-hidden="true" focusable="false"><use href="#ig-icon-clover"/></svg>
+          <span>幸運挑選</span>
+        </button>
+
+        <div class="fx-pill" id="fx-rate-badge" data-tooltip="即時美元兌新台幣參考匯率（實際扣款依發卡行或 GalaCredit 為準）">
+          <svg width="14" height="14" class="fx-pill-icon" aria-hidden="true" focusable="false"><use href="#ig-icon-fx"/></svg>
           <span class="fx-pill-label">匯率</span>
           <span class="fx-pill-value num" id="fx-rate-value">1 USD ≈ — TWD</span>
         </div>
 
+        <button type="button" class="btn btn-fx-toggle btn-sm" id="fx-toggle-btn" aria-pressed="true" data-tooltip="切換純 SVG 動態幾何背景、經典指針游標與點擊粒子特效">
+          <svg width="15" height="15" aria-hidden="true" focusable="false"><use href="#ig-icon-sparkles"/></svg>
+          <span>視覺特效</span>
+        </button>
+
         <div class="segmented" role="group" aria-label="基準顯示幣別">
-          <button type="button" class="seg-btn is-active" data-display-currency="USD" aria-pressed="true">USD</button>
-          <button type="button" class="seg-btn" data-display-currency="TWD" aria-pressed="false">TWD</button>
+          <button type="button" class="seg-btn is-active" data-display-currency="USD" aria-pressed="true" data-tooltip="表格基準價以美元（USD）顯示">USD</button>
+          <button type="button" class="seg-btn" data-display-currency="TWD" aria-pressed="false" data-tooltip="表格基準價即時換算為新台幣（TWD）顯示">TWD</button>
         </div>
 
         <div class="segmented" role="group" aria-label="顯示主題">
-          <button type="button" class="seg-btn is-active" data-theme-choice="auto" aria-pressed="true" title="跟隨系統主題">系統</button>
-          <button type="button" class="seg-btn" data-theme-choice="light" aria-pressed="false" title="切換為淺色主題">淺色</button>
-          <button type="button" class="seg-btn" data-theme-choice="dark" aria-pressed="false" title="切換為深色主題">深色</button>
+          <button type="button" class="seg-btn is-active" data-theme-choice="auto" aria-pressed="true" aria-label="跟隨系統主題" data-tooltip="自動跟隨作業系統淺色／深色外觀">
+            <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-theme-auto"/></svg>
+            <span>系統</span>
+          </button>
+          <button type="button" class="seg-btn" data-theme-choice="light" aria-pressed="false" aria-label="切換為淺色主題" data-tooltip="切換為淺色 Liquid Glass 主題">
+            <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-theme-light"/></svg>
+            <span>淺色</span>
+          </button>
+          <button type="button" class="seg-btn" data-theme-choice="dark" aria-pressed="false" aria-label="切換為深色主題" data-tooltip="切換為深色 Liquid Glass 主題">
+            <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-theme-dark"/></svg>
+            <span>深色</span>
+          </button>
         </div>
       </div>
     </div>
   </header>
 
   <main id="main-content" class="container main-layout">
-    <!-- 頂部統計狀態列 -->
+    <!-- 頂部統計狀態列（5 卡玻璃格線，含本體/DLC 與高評價快篩卡） -->
     <section class="stats-grid" aria-label="資料庫統計摘要">
       <article class="stat-card">
         <span class="stat-label">總商品數</span>
@@ -58,6 +598,14 @@
         <strong class="stat-value num stat-accent-amber" id="stat-on-sale">—</strong>
         <span class="stat-sub">以美區實價低於原價計</span>
       </article>
+      <button type="button" class="stat-card stat-card-action" id="stat-high-rated-card" data-tooltip="點擊一鍵切換篩選高評價好作（好評 ≥85%、評論 ≥100）">
+        <span class="stat-label stat-label-inline">
+          <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-crown"/></svg>
+          <span>高評價好作</span>
+        </span>
+        <strong class="stat-value num stat-accent-emerald" id="stat-high-rated">—</strong>
+        <span class="stat-sub" id="stat-steam-enriched">Steam 補齊 — 款</span>
+      </button>
       <article class="stat-card stat-card-highlight">
         <span class="stat-label">目前條件命中</span>
         <strong class="stat-value num stat-accent-brand" id="stat-matched">—</strong>
@@ -65,162 +613,391 @@
       </article>
     </section>
 
-    <!-- 雙模式比價控制區 -->
-    <section class="panel mode-panel" aria-labelledby="mode-panel-heading">
-      <div class="panel-header mode-header">
-        <div class="mode-title-group">
-          <h2 id="mode-panel-heading" class="panel-title">比價模式</h2>
-          <div class="mode-tabs" role="tablist" aria-label="比價模式切換">
-            <button type="button" role="tab" id="tab-multi" class="mode-tab is-active" aria-selected="true" aria-controls="panel-multi" data-mode="multi">
-              多區自動找最低價（Multi）
-            </button>
-            <button type="button" role="tab" id="tab-single" class="mode-tab" aria-selected="false" aria-controls="panel-single" data-mode="single">
-              單一區域檢視（Single）
+    <!-- 極簡兩層控制與篩選面板（第一層永遠整齊俐落；第二層進階篩選預設收折） -->
+    <section class="panel control-hub" aria-label="比價模式與條件篩選">
+      <!-- 第一層 A：搜尋框 + 模式分段器（單區時緊鄰幣別下拉）+ 內容類型分段器（全部/僅本體/僅DLC） -->
+      <div class="hub-row hub-row-top">
+        <div class="hub-search-wrap">
+          <label for="filter-q" class="sr-only">搜尋遊戲名稱、繁中譯名、發行商、開發商、標籤或 ID</label>
+          <div class="input-with-clear input-with-leading">
+            <svg class="input-leading-icon" width="15" height="15" aria-hidden="true" focusable="false"><use href="#ig-icon-search"/></svg>
+            <input type="search" id="filter-q" class="input" placeholder="搜尋遊戲名、繁中譯名、發行商（如 Shiravune / SEGA）、標籤或 ID（按 / 聚焦）…" autocomplete="off">
+            <button type="button" class="clear-input-btn" id="clear-q-btn" aria-label="清除搜尋關鍵字" data-tooltip="清除搜尋關鍵字" hidden>
+              <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-close"/></svg>
             </button>
           </div>
         </div>
 
-        <div class="mode-summary-bar" id="multi-summary-bar">
-          <span class="selection-summary" id="currency-selection-summary">預設主力區（不含 RUB）</span>
-          <button type="button" class="btn btn-secondary btn-sm" id="toggle-vpn-panel" aria-expanded="false" aria-controls="vpn-drawer">
-            自訂 VPN 國家面板
+        <div class="hub-mode-group">
+          <div class="mode-tabs" role="tablist" aria-label="比價模式切換">
+            <button type="button" role="tab" id="tab-multi" class="mode-tab is-active" aria-selected="true" data-mode="multi" data-tooltip="自動在已勾選的多國 VPN 區中尋找最低有庫存神價">
+              <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-globe"/></svg>
+              <span>多區最低價</span>
+            </button>
+            <button type="button" role="tab" id="tab-single" class="mode-tab" aria-selected="false" data-mode="single" data-tooltip="鎖定單一區域幣別檢視當地定價與佔美區比例">
+              <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-pin"/></svg>
+              <span>單區檢視</span>
+            </button>
+          </div>
+
+          <div class="hub-single-picker" id="single-currency-wrap" hidden>
+            <label for="single-currency-select" class="sr-only">選擇單一檢視區域幣別</label>
+            <select id="single-currency-select" class="select select-sm" data-tooltip="切換單一區域檢視的目標幣別"></select>
+          </div>
+        </div>
+
+        <div class="segmented hub-content-type" role="group" aria-label="內容類型篩選">
+          <button type="button" class="seg-btn is-active" data-content-type="all" aria-pressed="true" data-tooltip="顯示所有商品（含遊戲本體與 DLC 擴充內容）">全部</button>
+          <button type="button" class="seg-btn" data-content-type="game" aria-pressed="false" data-tooltip="僅顯示遊戲本體，排除季票與 DLC 擴充內容">僅本體</button>
+          <button type="button" class="seg-btn" data-content-type="dlc" aria-pressed="false" data-tooltip="僅顯示 DLC 擴充內容、季票與原聲帶">僅 DLC</button>
+        </div>
+      </div>
+
+      <!-- 第一層 B：4 顆最常用快捷膠囊開關 + 右側 3 顆主動作按鈕（進階篩選[N] / 幸運挑選 / 匯出 CSV） -->
+      <div class="hub-row hub-row-quick">
+        <div class="hub-quick-switches" role="group" aria-label="常用快速過濾條件">
+          <button type="button" class="quick-pill quick-pill-emerald" id="filter-high-rated-btn" aria-pressed="false" data-tooltip="一鍵篩選 Steam 好評率 ≥ 85% 且評論數 ≥ 100 的高評價佳作">
+            <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-crown"/></svg>
+            <span>高評價推薦</span>
+          </button>
+
+          <label class="toggle-chip" data-tooltip="僅顯示目前處於特價折扣期間的商品">
+            <input type="checkbox" id="filter-on-sale">
+            <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-tag-sale"/></svg>
+            <span>特價中</span>
+          </label>
+
+          <label class="toggle-chip" data-tooltip="僅顯示發放 Steam CD Key 的遊戲商品">
+            <input type="checkbox" id="filter-steam-only">
+            <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-steam"/></svg>
+            <span>Steam</span>
+          </label>
+
+          <label class="toggle-chip" data-tooltip="僅顯示台灣地區（TW）有庫存且未被禁售的商品">
+            <input type="checkbox" id="filter-tw-only">
+            <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-shield-check"/></svg>
+            <span>台灣可售</span>
+          </label>
+
+          <button type="button" class="quick-pill quick-pill-amber" id="sort-value-score-btn" aria-pressed="false" data-tooltip="依 Steam 好評率、評論規模與跨區低價折數綜合推薦分排序">
+            <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-flame"/></svg>
+            <span>神價推薦序</span>
+          </button>
+        </div>
+
+        <div class="hub-primary-actions">
+          <button type="button" class="btn btn-secondary btn-sm btn-advanced-toggle" id="toggle-advanced-btn" aria-expanded="false" aria-controls="advanced-drawer" data-tooltip="展開或收合 4 組雙向拉桿、28 類遊戲分類與 VPN 國家面板">
+            <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-sliders"/></svg>
+            <span>進階篩選</span>
+            <span class="adv-count-badge num" id="advanced-count-badge" hidden>0</span>
+            <svg width="13" height="13" class="chevron-icon" aria-hidden="true" focusable="false"><use href="#ig-icon-chevron-down"/></svg>
+          </button>
+
+          <button type="button" class="btn btn-lucky btn-sm" id="filter-lucky-btn" data-tooltip="從目前篩選條件中隨機挑選一款跨區神價遊戲">
+            <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-dice"/></svg>
+            <span>幸運挑選</span>
+          </button>
+
+          <button type="button" class="btn btn-primary btn-sm" id="export-csv-btn" data-tooltip="匯出目前符合條件的完整比價結果為 UTF-8 CSV 試算表">
+            <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-download"/></svg>
+            <span>匯出 CSV</span>
           </button>
         </div>
       </div>
 
-      <!-- 多區模式：可展開 VPN 國家勾選面板 -->
-      <div id="panel-multi" role="tabpanel" aria-labelledby="tab-multi">
-        <div id="vpn-drawer" class="vpn-drawer" hidden>
-          <div class="vpn-toolbar">
-            <div class="vpn-presets" role="group" aria-label="幣別快速預設">
-              <button type="button" class="btn btn-sm btn-secondary" id="preset-default-major">預設主力（不含 RUB）</button>
-              <button type="button" class="btn btn-sm btn-secondary" id="preset-add-rub">加入 RUB</button>
-              <button type="button" class="btn btn-sm btn-secondary" id="preset-all-valid">全選 109 幣別（不含異常匯率）</button>
-              <button type="button" class="btn btn-sm btn-ghost" id="preset-clear">清空</button>
-            </div>
-            <div class="vpn-search-wrap">
-              <label for="vpn-currency-filter" class="sr-only">篩選幣別或國家名稱</label>
-              <input type="search" id="vpn-currency-filter" class="input input-sm" placeholder="快速篩選幣別代碼或名稱（如 UAH、土耳其）…">
-            </div>
-          </div>
+      <!-- 第一層 C：已啟用條件膠囊列（Active Filter Chips，有生效條件時才顯示） -->
+      <div class="active-filters-bar" id="active-filters-bar" hidden>
+        <span class="active-filters-label">已套用</span>
+        <div class="active-filters-list" id="active-filters-list" role="group" aria-label="目前生效的篩選條件"></div>
+        <button type="button" class="btn btn-ghost btn-xs active-reset-btn" id="reset-filters-btn" data-tooltip="一次清空所有搜尋、雙向拉桿、類型與開關條件">
+          <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-reset"/></svg>
+          <span>一鍵重設</span>
+        </button>
+      </div>
 
-          <div class="vpn-notice" id="vpn-empty-warning" hidden role="alert">
-            尚未勾選任何目標幣別，請至少勾選 1 個幣別或點選「預設主力（不含 RUB）」。
-          </div>
-
-          <div class="vpn-groups">
-            <div class="vpn-group">
-              <div class="vpn-group-header">
-                <h3 class="vpn-group-title">主力 VPN 區</h3>
-                <span class="vpn-group-count num" id="vpn-major-count">0 / 0</span>
+      <!-- 第二層：可收折的「進階篩選面板」（預設收合並記憶於 localStorage） -->
+      <div class="advanced-drawer" id="advanced-drawer" hidden>
+        <!-- 2x2 等高卡片網格：4 組原生雙頭區間拉桿 -->
+        <div class="sliders-grid-2x2">
+          <!-- 1. 佔美區比例 (%) 雙頭拉桿 -->
+          <div class="slider-card" id="ratio-slider-card">
+            <div class="slider-card-header">
+              <span class="field-label slider-title">佔美區比例（%）</span>
+              <output class="slider-readout num" id="ratio-range-readout" for="ratio-min-range ratio-max-range">0% — 不限</output>
+            </div>
+            <div class="dual-range" id="ratio-dual-range" style="--range-start: 0%; --range-end: 100%;">
+              <div class="dual-range-track" aria-hidden="true">
+                <div class="dual-range-fill"></div>
               </div>
-              <div class="currency-grid" id="vpn-major-grid"></div>
+              <input
+                type="range"
+                id="ratio-min-range"
+                class="dual-range-input dual-range-min"
+                min="0"
+                max="150"
+                step="1"
+                value="0"
+                aria-label="佔美區比例下限"
+                aria-valuetext="0%"
+              >
+              <input
+                type="range"
+                id="ratio-max-range"
+                class="dual-range-input dual-range-max"
+                min="0"
+                max="150"
+                step="1"
+                value="150"
+                aria-label="佔美區比例上限"
+                aria-valuetext="不限"
+              >
             </div>
-
-            <div class="vpn-group">
-              <div class="vpn-group-header">
-                <h3 class="vpn-group-title">其他地區幣別</h3>
-                <span class="vpn-group-count num" id="vpn-other-count">0 / 0</span>
+            <div class="slider-card-footer">
+              <div class="quick-chips" id="ratio-chips" role="group" aria-label="佔美區比例快捷預設">
+                <button type="button" class="chip" data-ratio-preset="0,35">≤35%</button>
+                <button type="button" class="chip" data-ratio-preset="0,50">≤50%</button>
+                <button type="button" class="chip" data-ratio-preset="0,70">≤70%</button>
+                <button type="button" class="chip is-active" data-ratio-preset="0,150">全部</button>
               </div>
-              <div class="currency-grid" id="vpn-other-grid"></div>
+              <span class="slider-scale-hint num" aria-hidden="true">0% · 75% · 不限</span>
+            </div>
+          </div>
+
+          <!-- 2. 美區實價 (USD) 雙頭拉桿 -->
+          <div class="slider-card" id="usd-slider-card">
+            <div class="slider-card-header">
+              <span class="field-label slider-title">美區實價（USD）</span>
+              <output class="slider-readout num" id="usd-range-readout" for="usd-min-range usd-max-range">$0 — 不限</output>
+            </div>
+            <div class="dual-range" id="usd-dual-range" style="--range-start: 0%; --range-end: 100%;">
+              <div class="dual-range-track" aria-hidden="true">
+                <div class="dual-range-fill"></div>
+              </div>
+              <input
+                type="range"
+                id="usd-min-range"
+                class="dual-range-input dual-range-min"
+                min="0"
+                max="100"
+                step="1"
+                value="0"
+                aria-label="美區實價下限"
+                aria-valuetext="$0"
+              >
+              <input
+                type="range"
+                id="usd-max-range"
+                class="dual-range-input dual-range-max"
+                min="0"
+                max="100"
+                step="1"
+                value="100"
+                aria-label="美區實價上限"
+                aria-valuetext="不限"
+              >
+            </div>
+            <div class="slider-card-footer">
+              <div class="quick-chips" id="usd-chips" role="group" aria-label="美區實價快捷預設">
+                <button type="button" class="chip is-active" data-usd-preset="0,100">全部</button>
+                <button type="button" class="chip" data-usd-preset="5,100">$5+</button>
+                <button type="button" class="chip" data-usd-preset="10,100">$10+</button>
+                <button type="button" class="chip" data-usd-preset="20,100">$20+</button>
+              </div>
+              <span class="slider-scale-hint num" aria-hidden="true">$0 · $50 · 不限</span>
+            </div>
+          </div>
+
+          <!-- 3. Steam 好評率 (%) 雙頭拉桿 -->
+          <div class="slider-card" id="positive-slider-card">
+            <div class="slider-card-header">
+              <span class="field-label slider-title">Steam 好評率（%）</span>
+              <output class="slider-readout num" id="positive-range-readout" for="positive-min-range positive-max-range">0% — 100%</output>
+            </div>
+            <div class="dual-range" id="positive-dual-range" style="--range-start: 0%; --range-end: 100%;">
+              <div class="dual-range-track" aria-hidden="true">
+                <div class="dual-range-fill"></div>
+              </div>
+              <input
+                type="range"
+                id="positive-min-range"
+                class="dual-range-input dual-range-min"
+                min="0"
+                max="100"
+                step="1"
+                value="0"
+                aria-label="Steam 好評率下限"
+                aria-valuetext="0%"
+              >
+              <input
+                type="range"
+                id="positive-max-range"
+                class="dual-range-input dual-range-max"
+                min="0"
+                max="100"
+                step="1"
+                value="100"
+                aria-label="Steam 好評率上限"
+                aria-valuetext="100%"
+              >
+            </div>
+            <div class="slider-card-footer">
+              <div class="quick-chips" id="positive-chips" role="group" aria-label="Steam 好評率快捷預設">
+                <button type="button" class="chip is-active" data-positive-preset="0,100">全部</button>
+                <button type="button" class="chip" data-positive-preset="70,100">≥70%</button>
+                <button type="button" class="chip" data-positive-preset="85,100">≥85%</button>
+                <button type="button" class="chip" data-positive-preset="95,100">≥95%</button>
+              </div>
+              <span class="slider-scale-hint num" aria-hidden="true">0% · 50% · 100%</span>
+            </div>
+          </div>
+
+          <!-- 4. Steam 評論數（15 檔非線性分段刻度雙頭拉桿） -->
+          <div class="slider-card" id="reviews-slider-card">
+            <div class="slider-card-header">
+              <span class="field-label slider-title">Steam 評論數</span>
+              <output class="slider-readout num" id="reviews-range-readout" for="reviews-min-range reviews-max-range">0 — 不限</output>
+            </div>
+            <div class="dual-range" id="reviews-dual-range" style="--range-start: 0%; --range-end: 100%;">
+              <div class="dual-range-track" aria-hidden="true">
+                <div class="dual-range-fill"></div>
+              </div>
+              <input
+                type="range"
+                id="reviews-min-range"
+                class="dual-range-input dual-range-min"
+                min="0"
+                max="14"
+                step="1"
+                value="0"
+                aria-label="Steam 評論數下限"
+                aria-valuetext="0 則評論"
+              >
+              <input
+                type="range"
+                id="reviews-max-range"
+                class="dual-range-input dual-range-max"
+                min="0"
+                max="14"
+                step="1"
+                value="14"
+                aria-label="Steam 評論數上限"
+                aria-valuetext="不限"
+              >
+            </div>
+            <div class="slider-card-footer">
+              <div class="quick-chips" id="reviews-chips" role="group" aria-label="Steam 評論數快捷預設">
+                <button type="button" class="chip is-active" data-reviews-preset="0,14">全部</button>
+                <button type="button" class="chip" data-reviews-preset="3,14">50+</button>
+                <button type="button" class="chip" data-reviews-preset="4,14">100+</button>
+                <button type="button" class="chip" data-reviews-preset="7,14">1k+</button>
+              </div>
+              <span class="slider-scale-hint num" aria-hidden="true">0 · 1k · 100k+</span>
             </div>
           </div>
         </div>
-      </div>
 
-      <!-- 單區模式：幣別選擇器 -->
-      <div id="panel-single" class="single-mode-bar" role="tabpanel" aria-labelledby="tab-single" hidden>
-        <div class="field-inline">
-          <label for="single-currency-select" class="field-label">檢視區域幣別</label>
-          <select id="single-currency-select" class="select"></select>
-        </div>
-        <div class="quick-chips" id="single-quick-chips" role="group" aria-label="熱門單區快捷切換">
-          <button type="button" class="chip" data-single-currency="UAH">UAH 烏克蘭</button>
-          <button type="button" class="chip" data-single-currency="TRY">TRY 土耳其</button>
-          <button type="button" class="chip" data-single-currency="ARS">ARS 阿根廷</button>
-          <button type="button" class="chip" data-single-currency="BRL">BRL 巴西</button>
-          <button type="button" class="chip" data-single-currency="INR">INR 印度</button>
-          <button type="button" class="chip" data-single-currency="JPY">JPY 日本</button>
-          <button type="button" class="chip" data-single-currency="TWD">TWD 台灣</button>
-          <button type="button" class="chip" data-single-currency="RUB">RUB 俄羅斯</button>
-        </div>
-      </div>
-    </section>
+        <!-- 進階開關列 + 分頁切換（類型分類 / 自訂 VPN 國家面板） -->
+        <div class="adv-subbar">
+          <div class="checkbox-group" role="group" aria-label="進階排除條件">
+            <label class="toggle-chip" data-tooltip="排除標題或 SKU 標記為 US/EU/LATAM/JP/RU 等特定鎖區版本">
+              <input type="checkbox" id="filter-exclude-locked">
+              <span>排除鎖區 SKU</span>
+            </label>
+            <label class="toggle-chip" data-tooltip="排除僅收錄 USD/EUR/GBP 3 種基準幣別、無獨立區價的商品">
+              <input type="checkbox" id="filter-exclude-three">
+              <span>排除純 3 幣別商品</span>
+            </label>
+          </div>
 
-    <!-- 篩選工具列 -->
-    <section class="panel filter-panel" aria-label="篩選與匯出工具列">
-      <div class="filter-row filter-row-primary">
-        <div class="search-box">
-          <label for="filter-q" class="field-label">關鍵字搜尋</label>
-          <div class="input-with-clear">
-            <input type="search" id="filter-q" class="input" placeholder="搜尋遊戲名稱、發行商或 ID（按 / 快速聚焦）…" autocomplete="off">
-            <button type="button" class="clear-input-btn" id="clear-q-btn" aria-label="清除搜尋關鍵字" hidden>×</button>
+          <div class="adv-tab-bar" role="tablist" aria-label="進階子面板切換">
+            <button type="button" role="tab" id="adv-tab-categories" class="adv-tab is-active" aria-selected="true" aria-controls="adv-panel-categories" data-adv-tab="categories">
+              <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-cat-tag"/></svg>
+              <span>類型分類</span>
+              <span class="category-selected-badge num" id="category-selected-badge" hidden>0</span>
+            </button>
+            <button type="button" role="tab" id="adv-tab-vpn" class="adv-tab" aria-selected="false" aria-controls="adv-panel-vpn" data-adv-tab="vpn">
+              <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-globe"/></svg>
+              <span id="adv-tab-vpn-label">自訂 VPN 國家</span>
+            </button>
           </div>
         </div>
 
-        <div class="ratio-control">
-          <span class="field-label">佔美區比例上限</span>
-          <div class="control-inline-group">
-            <div class="quick-chips" id="ratio-chips" role="group" aria-label="佔美區比例上限快捷">
-              <button type="button" class="chip" data-max-ratio="0.35">≤35%</button>
-              <button type="button" class="chip" data-max-ratio="0.50">≤50%</button>
-              <button type="button" class="chip" data-max-ratio="0.70">≤70%</button>
-              <button type="button" class="chip is-active" data-max-ratio="">全部</button>
+        <!-- 子面板 1：類型分類（28 類純 SVG 膠囊） -->
+        <div id="adv-panel-categories" class="adv-subpanel" role="tabpanel" aria-labelledby="adv-tab-categories">
+          <div class="category-bar-section" id="category-bar-section">
+            <div class="category-bar-header">
+              <span class="field-label category-bar-title">Steam 類型多選（同時命中所有已選標籤）</span>
+              <div class="category-bar-actions">
+                <button type="button" class="btn btn-ghost btn-xs" id="clear-categories-btn" hidden>
+                  <svg width="12" height="12" aria-hidden="true" focusable="false"><use href="#ig-icon-close"/></svg>
+                  <span>清除類型</span>
+                </button>
+                <button type="button" class="btn btn-ghost btn-xs" id="toggle-more-categories-btn" aria-expanded="false" hidden>
+                  <span id="toggle-more-categories-label">展開更多分類</span>
+                  <svg width="13" height="13" class="chevron-icon" aria-hidden="true" focusable="false"><use href="#ig-icon-chevron-down"/></svg>
+                </button>
+              </div>
             </div>
-            <div class="custom-pct-wrap">
-              <label for="filter-max-ratio-pct" class="sr-only">自訂佔美區比例上限百分比</label>
-              <input type="number" id="filter-max-ratio-pct" class="input input-num" min="1" max="500" step="1" placeholder="自訂">
-              <span class="input-unit" aria-hidden="true">%</span>
-            </div>
+            <div class="category-pills" id="category-pills" role="group" aria-label="遊戲類型多選篩選"></div>
           </div>
         </div>
 
-        <div class="usd-range-control">
-          <span class="field-label">美區實價（USD）</span>
-          <div class="control-inline-group">
-            <div class="range-inputs">
-              <label for="filter-min-usd" class="sr-only">美區實價下限</label>
-              <input type="number" id="filter-min-usd" class="input input-num" min="0" step="0.5" placeholder="最低 $">
-              <span class="range-sep" aria-hidden="true">–</span>
-              <label for="filter-max-usd" class="sr-only">美區實價上限</label>
-              <input type="number" id="filter-max-usd" class="input input-num" min="0" step="0.5" placeholder="最高 $">
+        <!-- 子面板 2：自訂 VPN 國家面板（多區模式）與單區快捷晶片 -->
+        <div id="adv-panel-vpn" class="adv-subpanel" role="tabpanel" aria-labelledby="adv-tab-vpn" hidden>
+          <!-- 多區 VPN 勾選區 -->
+          <div id="panel-multi">
+            <div class="vpn-toolbar">
+              <div class="vpn-presets" role="group" aria-label="幣別快速預設">
+                <span class="selection-summary" id="currency-selection-summary">預設主力區（不含 RUB）</span>
+                <button type="button" class="btn btn-xs btn-secondary" id="preset-default-major">預設主力（不含 RUB）</button>
+                <button type="button" class="btn btn-xs btn-secondary" id="preset-add-rub">加入 RUB</button>
+                <button type="button" class="btn btn-xs btn-secondary" id="preset-all-valid">全選 109 幣別</button>
+                <button type="button" class="btn btn-xs btn-ghost" id="preset-clear">清空</button>
+              </div>
+              <div class="vpn-search-wrap">
+                <label for="vpn-currency-filter" class="sr-only">篩選幣別或國家名稱</label>
+                <input type="search" id="vpn-currency-filter" class="input input-sm" placeholder="快速篩選幣別代碼或名稱（如 UAH、土耳其）…">
+              </div>
             </div>
-            <div class="quick-chips" id="usd-chips" role="group" aria-label="美區實價下限快捷">
-              <button type="button" class="chip" data-min-usd="5">$5+</button>
-              <button type="button" class="chip" data-min-usd="10">$10+</button>
-              <button type="button" class="chip is-active" data-min-usd="">不限</button>
+
+            <div class="vpn-notice" id="vpn-empty-warning" hidden role="alert">
+              <svg width="15" height="15" aria-hidden="true" focusable="false"><use href="#ig-icon-alert"/></svg>
+              <span>尚未勾選任何目標幣別，請至少勾選 1 個幣別或點選「預設主力（不含 RUB）」。</span>
+            </div>
+
+            <div class="vpn-groups">
+              <div class="vpn-group">
+                <div class="vpn-group-header">
+                  <h3 class="vpn-group-title">主力 VPN 區</h3>
+                  <span class="vpn-group-count num" id="vpn-major-count">0 / 0</span>
+                </div>
+                <div class="currency-grid" id="vpn-major-grid"></div>
+              </div>
+
+              <div class="vpn-group">
+                <div class="vpn-group-header">
+                  <h3 class="vpn-group-title">其他地區幣別</h3>
+                  <span class="vpn-group-count num" id="vpn-other-count">0 / 0</span>
+                </div>
+                <div class="currency-grid" id="vpn-other-grid"></div>
+              </div>
             </div>
           </div>
-        </div>
-      </div>
 
-      <div class="filter-row filter-row-secondary">
-        <div class="checkbox-group" role="group" aria-label="進階過濾條件">
-          <label class="toggle-chip">
-            <input type="checkbox" id="filter-on-sale">
-            <span>僅特價中</span>
-          </label>
-          <label class="toggle-chip">
-            <input type="checkbox" id="filter-steam-only">
-            <span>僅 Steam Key</span>
-          </label>
-          <label class="toggle-chip">
-            <input type="checkbox" id="filter-tw-only">
-            <span>台灣可售</span>
-          </label>
-          <label class="toggle-chip">
-            <input type="checkbox" id="filter-exclude-locked">
-            <span>排除鎖區 SKU</span>
-          </label>
-          <label class="toggle-chip">
-            <input type="checkbox" id="filter-exclude-three">
-            <span>排除純 3 幣別商品</span>
-          </label>
-        </div>
-
-        <div class="filter-actions">
-          <button type="button" class="btn btn-ghost btn-sm" id="reset-filters-btn">重設篩選</button>
-          <button type="button" class="btn btn-primary btn-sm" id="export-csv-btn">匯出目前結果 CSV</button>
+          <!-- 單區熱門快捷區 -->
+          <div id="panel-single" class="single-mode-bar" hidden>
+            <span class="field-label-inline">單區熱門快捷切換：</span>
+            <div class="quick-chips" id="single-quick-chips" role="group" aria-label="熱門單區快捷切換">
+              <button type="button" class="chip" data-single-currency="UAH">UAH 烏克蘭</button>
+              <button type="button" class="chip" data-single-currency="TRY">TRY 土耳其</button>
+              <button type="button" class="chip" data-single-currency="ARS">ARS 阿根廷</button>
+              <button type="button" class="chip" data-single-currency="BRL">BRL 巴西</button>
+              <button type="button" class="chip" data-single-currency="INR">INR 印度</button>
+              <button type="button" class="chip" data-single-currency="JPY">JPY 日本</button>
+              <button type="button" class="chip" data-single-currency="TWD">TWD 台灣</button>
+              <button type="button" class="chip" data-single-currency="RUB">RUB 俄羅斯</button>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -231,9 +1008,27 @@
         <div class="pagination-info">
           <span id="result-range-text" class="num">載入中…</span>
           <span class="loading-pill" id="table-loading-pill" hidden>更新中…</span>
+          <span class="sort-mode-pill" id="value-sort-pill" hidden>
+            <svg width="12" height="12" aria-hidden="true" focusable="false"><use href="#ig-icon-flame"/></svg>
+            <span>目前依神價綜合推薦分排序</span>
+          </span>
         </div>
 
         <div class="pagination-controls">
+          <label for="quick-sort-select" class="field-label-inline">排序</label>
+          <select id="quick-sort-select" class="select select-sm" aria-label="快速切換排序依據">
+            <option value="ratio:asc">佔美區 %（低→高）</option>
+            <option value="value_score:desc">神價綜合推薦（高→低）</option>
+            <option value="review_pct:desc">Steam 好評率（高→低）</option>
+            <option value="review_count:desc">Steam 評論數（高→低）</option>
+            <option value="save_usd:desc">省下金額（高→低）</option>
+            <option value="target_usd:asc">折合最低價（低→高）</option>
+            <option value="usd_discount_pct:desc">美區折扣（高→低）</option>
+            <option value="usd_final:asc">美區實價（低→高）</option>
+            <option value="twd_final:asc">台區實價（低→高）</option>
+            <option value="title:asc">遊戲名稱（A→Z）</option>
+          </select>
+
           <label for="page-size-select" class="field-label-inline">每頁</label>
           <select id="page-size-select" class="select select-sm">
             <option value="50" selected>50 筆</option>
@@ -245,7 +1040,10 @@
       </div>
 
       <div id="error-banner" class="error-banner" role="alert" hidden>
-        <span id="error-banner-text"></span>
+        <div class="error-banner-msg">
+          <svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#ig-icon-alert"/></svg>
+          <span id="error-banner-text"></span>
+        </div>
         <button type="button" class="btn btn-sm btn-secondary" id="retry-fetch-btn">重試</button>
       </div>
 
@@ -262,19 +1060,41 @@
               <th scope="col" class="col-game" data-sort="title">
                 <button type="button" class="sort-btn" commandfor="price-table" command="--sort" data-sort-key="title">
                   <span>遊戲資訊</span>
-                  <span class="sort-indicator" aria-hidden="true"></span>
+                  <span class="sort-indicator" aria-hidden="true">
+                    <svg class="sort-ico sort-ico-both" width="12" height="12"><use href="#ig-icon-sort-both"/></svg>
+                    <svg class="sort-ico sort-ico-asc" width="12" height="12"><use href="#ig-icon-sort-asc"/></svg>
+                    <svg class="sort-ico sort-ico-desc" width="12" height="12"><use href="#ig-icon-sort-desc"/></svg>
+                  </span>
+                </button>
+              </th>
+              <th scope="col" class="col-num col-review" data-sort="review_pct">
+                <button type="button" class="sort-btn sort-btn-right" commandfor="price-table" command="--sort" data-sort-key="review_pct">
+                  <span>Steam 評價</span>
+                  <span class="sort-indicator" aria-hidden="true">
+                    <svg class="sort-ico sort-ico-both" width="12" height="12"><use href="#ig-icon-sort-both"/></svg>
+                    <svg class="sort-ico sort-ico-asc" width="12" height="12"><use href="#ig-icon-sort-asc"/></svg>
+                    <svg class="sort-ico sort-ico-desc" width="12" height="12"><use href="#ig-icon-sort-desc"/></svg>
+                  </span>
                 </button>
               </th>
               <th scope="col" class="col-num col-usd" data-sort="usd_final">
                 <button type="button" class="sort-btn sort-btn-right" commandfor="price-table" command="--sort" data-sort-key="usd_final">
                   <span>美區實價</span>
-                  <span class="sort-indicator" aria-hidden="true"></span>
+                  <span class="sort-indicator" aria-hidden="true">
+                    <svg class="sort-ico sort-ico-both" width="12" height="12"><use href="#ig-icon-sort-both"/></svg>
+                    <svg class="sort-ico sort-ico-asc" width="12" height="12"><use href="#ig-icon-sort-asc"/></svg>
+                    <svg class="sort-ico sort-ico-desc" width="12" height="12"><use href="#ig-icon-sort-desc"/></svg>
+                  </span>
                 </button>
               </th>
               <th scope="col" class="col-num col-discount" data-sort="usd_discount_pct">
                 <button type="button" class="sort-btn sort-btn-right" commandfor="price-table" command="--sort" data-sort-key="usd_discount_pct">
                   <span>美區折扣</span>
-                  <span class="sort-indicator" aria-hidden="true"></span>
+                  <span class="sort-indicator" aria-hidden="true">
+                    <svg class="sort-ico sort-ico-both" width="12" height="12"><use href="#ig-icon-sort-both"/></svg>
+                    <svg class="sort-ico sort-ico-asc" width="12" height="12"><use href="#ig-icon-sort-asc"/></svg>
+                    <svg class="sort-ico sort-ico-desc" width="12" height="12"><use href="#ig-icon-sort-desc"/></svg>
+                  </span>
                 </button>
               </th>
               <th scope="col" class="col-target">
@@ -283,25 +1103,41 @@
               <th scope="col" class="col-num col-base" data-sort="target_usd">
                 <button type="button" class="sort-btn sort-btn-right" commandfor="price-table" command="--sort" data-sort-key="target_usd">
                   <span id="base-col-label">折合 USD</span>
-                  <span class="sort-indicator" aria-hidden="true"></span>
+                  <span class="sort-indicator" aria-hidden="true">
+                    <svg class="sort-ico sort-ico-both" width="12" height="12"><use href="#ig-icon-sort-both"/></svg>
+                    <svg class="sort-ico sort-ico-asc" width="12" height="12"><use href="#ig-icon-sort-asc"/></svg>
+                    <svg class="sort-ico sort-ico-desc" width="12" height="12"><use href="#ig-icon-sort-desc"/></svg>
+                  </span>
                 </button>
               </th>
               <th scope="col" class="col-num col-ratio" data-sort="ratio" aria-sort="ascending">
                 <button type="button" class="sort-btn sort-btn-right" commandfor="price-table" command="--sort" data-sort-key="ratio">
                   <span>佔美區 %</span>
-                  <span class="sort-indicator" aria-hidden="true"></span>
+                  <span class="sort-indicator" aria-hidden="true">
+                    <svg class="sort-ico sort-ico-both" width="12" height="12"><use href="#ig-icon-sort-both"/></svg>
+                    <svg class="sort-ico sort-ico-asc" width="12" height="12"><use href="#ig-icon-sort-asc"/></svg>
+                    <svg class="sort-ico sort-ico-desc" width="12" height="12"><use href="#ig-icon-sort-desc"/></svg>
+                  </span>
                 </button>
               </th>
               <th scope="col" class="col-num col-save" data-sort="save_usd">
                 <button type="button" class="sort-btn sort-btn-right" commandfor="price-table" command="--sort" data-sort-key="save_usd">
                   <span>省下金額</span>
-                  <span class="sort-indicator" aria-hidden="true"></span>
+                  <span class="sort-indicator" aria-hidden="true">
+                    <svg class="sort-ico sort-ico-both" width="12" height="12"><use href="#ig-icon-sort-both"/></svg>
+                    <svg class="sort-ico sort-ico-asc" width="12" height="12"><use href="#ig-icon-sort-asc"/></svg>
+                    <svg class="sort-ico sort-ico-desc" width="12" height="12"><use href="#ig-icon-sort-desc"/></svg>
+                  </span>
                 </button>
               </th>
               <th scope="col" class="col-num col-twd" data-sort="twd_final">
                 <button type="button" class="sort-btn sort-btn-right" commandfor="price-table" command="--sort" data-sort-key="twd_final">
                   <span>台區實價</span>
-                  <span class="sort-indicator" aria-hidden="true"></span>
+                  <span class="sort-indicator" aria-hidden="true">
+                    <svg class="sort-ico sort-ico-both" width="12" height="12"><use href="#ig-icon-sort-both"/></svg>
+                    <svg class="sort-ico sort-ico-asc" width="12" height="12"><use href="#ig-icon-sort-asc"/></svg>
+                    <svg class="sort-ico sort-ico-desc" width="12" height="12"><use href="#ig-icon-sort-desc"/></svg>
+                  </span>
                 </button>
               </th>
               <th scope="col" class="col-actions">操作</th>
@@ -309,7 +1145,7 @@
           </thead>
           <tbody id="price-tbody">
             <tr class="state-row">
-              <td colspan="9">正在載入比價資料…</td>
+              <td colspan="10">正在載入比價資料…</td>
             </tr>
           </tbody>
         </table>
@@ -328,7 +1164,7 @@
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <span>IndieGala 本地跨區比價系統 · 匯率僅供參考，結帳金額以實際發卡行或 GalaCredit 為準</span>
+      <span>IndieGala 本地跨區比價系統 v2.1 · 匯率與 Steam 評價僅供參考，結帳與鎖區請以 SteamDB Packages 及實際結帳頁為準</span>
       <span id="footer-build-info" class="num"></span>
     </div>
   </footer>
@@ -343,10 +1179,20 @@
             <h2 id="detail-title" class="dialog-title">載入遊戲詳情…</h2>
             <p class="dialog-subtitle" id="detail-subtitle"></p>
             <div class="badge-row" id="detail-badges"></div>
+            <div class="detail-top-links" id="detail-top-links">
+              <a id="detail-steamdb-link" class="btn btn-steamdb btn-xs" href="#" target="_blank" rel="noopener noreferrer" data-tooltip="前往 SteamDB Packages 查看 CD Key 鎖區規則" hidden>
+                <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-package-key"/></svg>
+                <span>SteamDB Packages（看鎖區）</span>
+              </a>
+              <a id="detail-steam-store-link" class="btn btn-steam-store btn-xs" href="#" target="_blank" rel="noopener noreferrer" data-tooltip="開啟 Steam 官方商店頁檢視詳情與玩家評論" hidden>
+                <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-steam"/></svg>
+                <span>Steam 商店</span>
+              </a>
+            </div>
           </div>
         </div>
-        <button type="button" class="dialog-close-btn" id="detail-close-btn" commandfor="detail-dialog" command="close" aria-label="關閉詳情視窗">
-          <span aria-hidden="true">×</span>
+        <button type="button" class="dialog-close-btn" id="detail-close-btn" commandfor="detail-dialog" command="close" aria-label="關閉詳情視窗" data-tooltip="關閉視窗（Esc）">
+          <svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#ig-icon-close"/></svg>
         </button>
       </header>
 
@@ -355,6 +1201,15 @@
 
         <div id="detail-content" hidden>
           <div class="detail-alerts" id="detail-alerts"></div>
+
+          <!-- Steam 評價、繁中簡介與全部類型標籤 -->
+          <section class="detail-steam-box" id="detail-steam-box" hidden aria-label="Steam 評價與類型資訊">
+            <div class="detail-steam-head">
+              <div class="detail-steam-review" id="detail-steam-review"></div>
+              <div class="detail-steam-tags" id="detail-steam-tags"></div>
+            </div>
+            <p class="detail-steam-desc" id="detail-steam-desc" hidden></p>
+          </section>
 
           <section class="detail-kpi-grid" aria-label="重點價格與販售資訊">
             <div class="detail-kpi">
@@ -417,6 +1272,7 @@
           <section class="regions-details-wrap" aria-label="地區販售限制明細">
             <details class="region-details" id="banned-regions-details">
               <summary class="region-details-summary">
+                <svg width="14" height="14" class="details-chevron" aria-hidden="true" focusable="false"><use href="#ig-icon-chevron-right"/></svg>
                 <span>禁售國家／地區代碼清單</span>
                 <span class="badge badge-neutral num" id="banned-regions-count">0</span>
               </summary>
@@ -425,6 +1281,7 @@
 
             <details class="region-details" id="stock-regions-details">
               <summary class="region-details-summary">
+                <svg width="14" height="14" class="details-chevron" aria-hidden="true" focusable="false"><use href="#ig-icon-chevron-right"/></svg>
                 <span>有庫存可售國家／地區代碼清單</span>
                 <span class="badge badge-neutral num" id="stock-regions-count">0</span>
               </summary>
@@ -436,12 +1293,121 @@
 
       <footer class="dialog-footer">
         <div class="dialog-footer-left">
-          <button type="button" class="btn btn-ghost btn-sm" id="detail-copy-id-btn">複製遊戲 ID</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="detail-copy-id-btn" data-tooltip="將商品 ID 複製到剪貼簿">
+            <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-copy"/></svg>
+            <span>複製遊戲 ID</span>
+          </button>
           <span class="copy-feedback" id="detail-copy-feedback" role="status" aria-live="polite"></span>
         </div>
         <div class="dialog-footer-right">
-          <a id="detail-store-link" class="btn btn-primary btn-sm" href="#" target="_blank" rel="noopener noreferrer" hidden>前往 IndieGala 商店頁 ↗</a>
+          <a id="detail-store-link" class="btn btn-primary btn-sm" href="#" target="_blank" rel="noopener noreferrer" hidden>
+            <span>前往 IndieGala 商店頁</span>
+            <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-external"/></svg>
+          </a>
           <button type="button" class="btn btn-secondary btn-sm" id="detail-close-footer-btn" commandfor="detail-dialog" command="close">關閉</button>
+        </div>
+      </footer>
+    </div>
+  </dialog>
+
+  <!-- 幸運挑選彈窗（原生 light-dismiss closedby="any" + 輪盤動畫 + 內部純 SVG 慶祝星芒層） -->
+  <dialog id="lucky-dialog" class="lucky-dialog" closedby="any" aria-labelledby="lucky-dialog-title">
+    <div class="dialog-surface lucky-surface">
+      <svg id="lucky-confetti-svg" class="lucky-confetti-svg" viewBox="0 0 600 420" preserveAspectRatio="xMidYMid slice" aria-hidden="true"></svg>
+
+      <header class="dialog-header lucky-header">
+        <div class="lucky-header-title">
+          <span class="lucky-icon-badge" aria-hidden="true">
+            <svg width="20" height="20" focusable="false"><use href="#ig-icon-clover"/></svg>
+          </span>
+          <div>
+            <h2 id="lucky-dialog-title" class="dialog-title">幸運挑選</h2>
+            <p class="dialog-subtitle" id="lucky-pool-info">依目前篩選條件隨機抽取一款神價遊戲</p>
+          </div>
+        </div>
+        <button type="button" class="dialog-close-btn" id="lucky-close-btn" commandfor="lucky-dialog" command="close" aria-label="關閉幸運挑選視窗" data-tooltip="關閉視窗（Esc）">
+          <svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#ig-icon-close"/></svg>
+        </button>
+      </header>
+
+      <div class="dialog-body lucky-body">
+        <!-- 載入／輪盤滾動動畫區 -->
+        <div class="lucky-reel-stage" id="lucky-reel-stage" hidden>
+          <div class="lucky-reel-frame">
+            <span class="lucky-reel-tag">
+              <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-dice"/></svg>
+              <span>幸運輪盤轉動中…</span>
+            </span>
+            <div class="lucky-reel-title" id="lucky-reel-title">正在為您抽選神價遊戲…</div>
+            <div class="lucky-reel-meta num" id="lucky-reel-meta">—</div>
+          </div>
+        </div>
+
+        <!-- 空池／錯誤狀態 -->
+        <div class="lucky-empty-state" id="lucky-empty-state" hidden>
+          <svg width="108" height="81" class="empty-illustration" aria-hidden="true" focusable="false"><use href="#ig-icon-empty-box"/></svg>
+          <p class="lucky-empty-msg" id="lucky-empty-msg">目前篩選池沒有符合條件的遊戲。</p>
+        </div>
+
+        <!-- 中獎結果卡 -->
+        <article class="lucky-result-card" id="lucky-result-card" hidden>
+          <div class="lucky-hero">
+            <div class="lucky-thumb-wrap" id="lucky-thumb-wrap"></div>
+            <div class="lucky-hero-info">
+              <h3 class="lucky-game-title" id="lucky-game-title">—</h3>
+              <p class="lucky-game-orig" id="lucky-game-orig" hidden></p>
+              <p class="lucky-game-pub" id="lucky-game-pub"></p>
+              <div class="badge-row" id="lucky-badges"></div>
+            </div>
+          </div>
+
+          <p class="lucky-desc" id="lucky-desc" hidden></p>
+
+          <div class="lucky-price-grid">
+            <div class="lucky-price-tile lucky-price-tile-main">
+              <span class="lucky-tile-label">最低神價區</span>
+              <div class="lucky-tile-main-row">
+                <span class="badge badge-currency" id="lucky-target-currency">—</span>
+                <strong class="lucky-tile-value num" id="lucky-target-local">—</strong>
+              </div>
+              <span class="lucky-tile-sub num" id="lucky-target-base">—</span>
+            </div>
+
+            <div class="lucky-price-tile">
+              <span class="lucky-tile-label">佔美區比例</span>
+              <div id="lucky-ratio-wrap"></div>
+              <span class="lucky-tile-sub num" id="lucky-usd-ref">美區實價 —</span>
+            </div>
+
+            <div class="lucky-price-tile">
+              <span class="lucky-tile-label">跨區現省</span>
+              <strong class="lucky-tile-value save-positive num" id="lucky-save-amount">—</strong>
+              <span class="lucky-tile-sub" id="lucky-review-summary">—</span>
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <footer class="dialog-footer lucky-footer">
+        <div class="dialog-footer-left">
+          <button type="button" class="btn btn-lucky btn-sm" id="lucky-reroll-btn" data-tooltip="以相同篩選條件再隨機抽一次">
+            <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-dice"/></svg>
+            <span>再抽一次</span>
+          </button>
+        </div>
+        <div class="dialog-footer-right lucky-action-group">
+          <button type="button" class="btn btn-secondary btn-sm" id="lucky-open-detail-btn" hidden>
+            <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-info"/></svg>
+            <span>查看跨區詳情</span>
+          </button>
+          <a id="lucky-steamdb-link" class="btn btn-steamdb btn-sm" href="#" target="_blank" rel="noopener noreferrer" data-tooltip="前往 SteamDB Packages 查看 CD Key 鎖區規則" hidden>
+            <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-package-key"/></svg>
+            <span>SteamDB Packages</span>
+          </a>
+          <a id="lucky-store-link" class="btn btn-primary btn-sm" href="#" target="_blank" rel="noopener noreferrer" hidden>
+            <span>前往 IndieGala</span>
+            <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-external"/></svg>
+          </a>
         </div>
       </footer>
     </div>

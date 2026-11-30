@@ -19,8 +19,21 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from catalog_sync import (
+    CATALOG_REGIONS_DIR,
+    load_catalog_snapshots,
+    sync_catalog_region,
+)
 from currency_map import CURRENCY_MAP, get_currency_info, is_currency_available
 from db import DEFAULT_DB_PATH, get_connection, init_schema
+from steam_enrich import (
+    STEAM_META_CACHE_PATH,
+    STEAM_TAGS_CACHE_PATH,
+    enrich_steam_metadata,
+    extract_candidate_appid,
+    extract_candidate_appids_from_items,
+    load_steam_tags,
+)
 
 BASE_DIR: Path = Path(__file__).resolve().parent
 DATA_DIR: Path = BASE_DIR / "data"
@@ -471,6 +484,241 @@ def fetch_all_rss_pages(
     }
 
 
+_WORD_TOKEN_RE = re.compile(r"[a-z0-9]{2,}")
+_STOP_WORDS = frozenset(
+    {
+        "the",
+        "of",
+        "and",
+        "in",
+        "to",
+        "for",
+        "with",
+        "edition",
+        "deluxe",
+        "gold",
+        "ultimate",
+        "complete",
+        "bundle",
+        "pack",
+        "collection",
+        "digital",
+        "game",
+        "games",
+        "dlc",
+        "steam",
+    }
+)
+_NON_GAME_STEAM_SUFFIX_RE = re.compile(
+    r"(?:\btrailer(?:\s+\d+)?|\bteaser(?:\s+\d+)?|\bwebisode(?:\s+\d+)?|\bdemo|\bsoundtrack)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _has_cjk(text: str) -> bool:
+    return any("\u4e00" <= ch <= "\u9fff" or "\u3040" <= ch <= "\u30ff" or "\uac00" <= ch <= "\ud7af" for ch in text)
+
+
+def _content_words(text: str) -> set[str]:
+    return {w for w in _WORD_TOKEN_RE.findall((text or "").lower()) if w not in _STOP_WORDS}
+
+
+def _is_plausible_steam_match(
+    ig_title: str,
+    ig_publisher: str,
+    steam_rec: dict[str, Any],
+) -> bool:
+    """防呆過濾 IndieGala BundleID/SubID 意外撞上無關 Steam AppID 或預告片/佔位項。"""
+    if not steam_rec.get("valid", True):
+        return False
+    st_name = str(steam_rec.get("name_zh") or "").strip()
+    if not st_name or st_name.lower() in {"none", "null"}:
+        return False
+
+    # 若 Steam 項目是 Trailer / Teaser / Webisode / Demo / Soundtrack，但 IG 標題未提及則為撞號
+    m_suffix = _NON_GAME_STEAM_SUFFIX_RE.search(st_name)
+    if m_suffix:
+        kind = m_suffix.group(0).strip().split()[0].lower()
+        low_ig = (ig_title or "").lower()
+        if kind == "soundtrack":
+            if "soundtrack" not in low_ig and "ost" not in low_ig:
+                return False
+        elif kind not in low_ig:
+            return False
+
+    # 若雙方皆為純拉丁標題（無 CJK），標題有效詞與發行商詞皆完全零交集時視為 SubID/BundleID 撞號
+    if not _has_cjk(ig_title) and not _has_cjk(st_name):
+        w_ig = _content_words(ig_title)
+        w_st = _content_words(st_name)
+        if w_ig and w_st and not (w_ig & w_st):
+            st_pubs = " ".join(str(p) for p in (steam_rec.get("publishers") or []))
+            p_ig = _content_words(ig_publisher) if not (ig_publisher or "").isdigit() else set()
+            p_st = _content_words(st_pubs)
+            if not (p_ig & p_st):
+                return False
+    return True
+
+
+def merge_catalog_items(
+    rss_items: list[dict[str, Any]],
+    catalog_snapshots: list[dict[str, Any]],
+    fx_data: dict[str, Any],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """將多個地區的 /games/ajax/all 商店目錄快照合併到 RSS 商品清單中。
+
+    - 已存在於 RSS 的商品：完全保留 RSS 的 109 幣別、精確禁售清單與折扣規則（data_source='rss'）。
+    - 僅存在於商店目錄的商品（如 Persona / SEGA 等非 RSS 商品）：建立 data_source='catalog'
+      商品紀錄並疊加全部已掃描地區快照之可售價格。
+    """
+    rates: dict[str, Any] = fx_data.get("rates") or {}
+    merged: list[dict[str, Any]] = []
+    rss_ids: set[str] = set()
+    for item in rss_items:
+        copied = dict(item)
+        copied.setdefault("data_source", "rss")
+        merged.append(copied)
+        rss_ids.add(copied["id"])
+
+    catalog_regions: list[str] = []
+    seen_regions: set[str] = set()
+    catalog_only: dict[str, dict[str, Any]] = {}
+
+    for snap in catalog_snapshots:
+        country = str(snap.get("country") or "").strip().upper()
+        currency = str(snap.get("currency") or "").strip().upper()
+        snap_symbol = str(snap.get("symbol") or "").strip()
+        if not currency:
+            continue
+
+        region_label = f"{country}/{currency}" if country else currency
+        if region_label not in seen_regions:
+            seen_regions.add(region_label)
+            catalog_regions.append(region_label)
+
+        cinfo = get_currency_info(currency)
+        symbol = snap_symbol or cinfo["symbol"]
+        decimals = int(cinfo["decimals"])
+
+        for raw in snap.get("items") or []:
+            if not isinstance(raw, dict):
+                continue
+            gid = str(raw.get("id") or "").strip()
+            if not gid or gid in rss_ids:
+                continue
+
+            base_val = raw.get("base_price")
+            final_val = raw.get("final_price")
+            try:
+                base_f = float(base_val)
+                final_f = float(final_val)
+            except (TypeError, ValueError):
+                continue
+            if base_f < 0 or final_f < 0:
+                continue
+
+            if base_f > 0 and final_f < base_f:
+                disc_pct = round((1.0 - final_f / base_f) * 100.0, 1)
+            else:
+                disc_pct = 0.0
+                base_f = max(base_f, final_f)
+
+            entry = catalog_only.get(gid)
+            if entry is None:
+                title = html.unescape(str(raw.get("title") or gid)).strip()
+                slug = str(raw.get("slug") or "").strip()
+                link = str(raw.get("link") or "").strip()
+                image_url = normalize_image_url(raw.get("image_url"))
+                drm = str(raw.get("drm") or "Other").strip() or "Other"
+                platforms = [
+                    str(p).strip()
+                    for p in (raw.get("platforms") or [])
+                    if str(p).strip()
+                ]
+                entry = {
+                    "id": gid,
+                    "sku": slug,
+                    "title": title,
+                    "publisher": "",
+                    "link": link,
+                    "image_url": image_url,
+                    "image_small_url": image_url,
+                    "drm": drm,
+                    "platforms": platforms,
+                    "is_dlc": "",
+                    "state": "",
+                    "release_date": "",
+                    "on_sale": 0,
+                    "discount_start": "",
+                    "discount_end": "",
+                    "usd_base": None,
+                    "usd_final": None,
+                    "usd_discount_pct": 0.0,
+                    "banned_regions": set(),
+                    "stock_regions": set(),
+                    "region_lock_hint": detect_region_lock_hint(gid, title, set()),
+                    "prices": {},
+                    "data_source": "catalog",
+                }
+                catalog_only[gid] = entry
+            else:
+                if entry["drm"] != "Steam key" and raw.get("drm") == "Steam key":
+                    entry["drm"] = "Steam key"
+                for p in raw.get("platforms") or []:
+                    p_str = str(p).strip()
+                    if p_str and p_str not in entry["platforms"]:
+                        entry["platforms"].append(p_str)
+                if not entry["image_url"] and raw.get("image_url"):
+                    img = normalize_image_url(raw.get("image_url"))
+                    entry["image_url"] = img
+                    entry["image_small_url"] = img
+
+            if country:
+                entry["stock_regions"].add(country)
+            for cc in cinfo["country_codes"][:1]:
+                if not country:
+                    entry["stock_regions"].add(cc)
+
+            entry["prices"][currency] = {
+                "currency": currency,
+                "symbol": symbol,
+                "decimals": decimals,
+                "base_price": base_f,
+                "final_price": final_f,
+                "discount_pct": disc_pct,
+                "force_stock_available": True,
+            }
+
+    # 為 catalog 商品計算美區基準價（有 USD 快照直接取 USD，否則以首個已掃區折算 USD 參考價）
+    for entry in catalog_only.values():
+        pdict = entry["prices"]
+        if "USD" in pdict:
+            up = pdict["USD"]
+            entry["usd_base"] = up["base_price"]
+            entry["usd_final"] = up["final_price"]
+            if up["base_price"] > 0 and up["final_price"] < up["base_price"]:
+                entry["on_sale"] = 1
+                entry["usd_discount_pct"] = up["discount_pct"]
+        else:
+            for code, pinfo in pdict.items():
+                raw_rate = rates.get(code)
+                try:
+                    rate = float(raw_rate) if raw_rate is not None else 0.0
+                except (TypeError, ValueError):
+                    rate = 0.0
+                if rate > 0:
+                    ref_base = round(pinfo["base_price"] / rate, 2)
+                    ref_final = round(pinfo["final_price"] / rate, 2)
+                    entry["usd_base"] = ref_base
+                    entry["usd_final"] = ref_final
+                    if pinfo["base_price"] > 0 and pinfo["final_price"] < pinfo["base_price"]:
+                        entry["on_sale"] = 1
+                        entry["usd_discount_pct"] = pinfo["discount_pct"]
+                    break
+        merged.append(entry)
+
+    return merged, catalog_regions
+
+
 def populate_database(
     conn: sqlite3.Connection,
     games_items: list[dict[str, Any]],
@@ -478,11 +726,16 @@ def populate_database(
     *,
     rss_build_date: str = "",
     fetched_at: str | None = None,
+    steam_meta: dict[str, dict[str, Any]] | None = None,
+    steam_tags: dict[str, str] | None = None,
+    steam_updated_at: str = "",
+    catalog_regions: list[str] | None = None,
 ) -> dict[str, Any]:
-    """將已解析的遊戲清單與匯率寫入指定的 SQLite 連線（支援 :memory: 與測試）。"""
+    """將已解析的遊戲清單、匯率與 Steam 元資料寫入指定的 SQLite 連線（支援 :memory: 與測試）。"""
     init_schema(conn)
 
     # 清空舊資料確保全量重建乾淨
+    conn.execute("DELETE FROM game_tags;")
     conn.execute("DELETE FROM prices;")
     conn.execute("DELETE FROM games_fts;")
     conn.execute("DELETE FROM games;")
@@ -491,6 +744,13 @@ def populate_database(
 
     rates: dict[str, Any] = fx_data.get("rates") or {}
     fx_updated_at: str = str(fx_data.get("time_last_update_utc") or "")
+    steam_meta_map: dict[str, dict[str, Any]] = steam_meta or {}
+    if steam_tags is not None:
+        steam_tags_map: dict[str, str] = {str(k): str(v) for k, v in steam_tags.items()}
+    elif steam_meta_map:
+        steam_tags_map = load_steam_tags(STEAM_TAGS_CACHE_PATH)
+    else:
+        steam_tags_map = {}
 
     # 依 game_id 去重並蒐集 RSS 中實際觀測到的幣別符號與小數位
     dedup_games: dict[str, dict[str, Any]] = {}
@@ -550,13 +810,22 @@ def populate_database(
 
     game_rows: list[tuple[Any, ...]] = []
     price_rows: list[tuple[Any, ...]] = []
-    fts_rows: list[tuple[str, str, str, str]] = []
+    game_tag_rows: list[tuple[str, int, str]] = []
+    fts_rows: list[tuple[str, str, str, str, str, str, str, str]] = []
 
     multi_currency_games = 0
     on_sale_games = 0
+    steam_enriched_games = 0
+    high_rated_games = 0
+    publisher_fixed_games = 0
+    catalog_only_games = 0
+    dlc_games_count = 0
 
     for item in dedup_games.values():
         gid = item["id"]
+        data_source = str(item.get("data_source") or "rss")
+        if data_source == "catalog":
+            catalog_only_games += 1
         usd_final = item["usd_final"]
         stock_regions: set[str] = item["stock_regions"]
         banned_regions: set[str] = item["banned_regions"]
@@ -568,6 +837,8 @@ def populate_database(
 
         # 預計算 best_major_*（只從 default_selected=True 且 stock_available=1 且 final_usd 非空取最低）
         best_candidate: tuple[float, int, str, dict[str, Any]] | None = None
+        # catalog 商品若僅掃描非主力幣別時之安全備援（仍排除 RUB 除非僅有 RUB）
+        catalog_fallback: tuple[int, float, str, dict[str, Any]] | None = None
 
         item_prices = item["prices"]
         currency_count = len(item_prices)
@@ -598,14 +869,19 @@ def populate_database(
             else:
                 save_usd = None
 
-            stock_avail = (
-                1 if is_currency_available(code, stock_regions, banned_regions) else 0
-            )
+            if pinfo.get("force_stock_available"):
+                stock_avail = 1
+            else:
+                stock_avail = (
+                    1 if is_currency_available(code, stock_regions, banned_regions) else 0
+                )
 
             if code == "TWD":
                 twd_base = base_price
                 twd_final = final_price
                 twd_usd = final_usd
+                if stock_avail == 1:
+                    tw_available = 1
 
             price_rows.append(
                 (
@@ -621,39 +897,133 @@ def populate_database(
                 )
             )
 
-            if cmeta["default_selected"] and stock_avail == 1 and final_usd is not None:
-                cand_key = (final_usd, 0 if code == "USD" else 1, code)
-                if best_candidate is None or cand_key < best_candidate[:3]:
-                    best_candidate = (
-                        cand_key[0],
-                        cand_key[1],
-                        cand_key[2],
-                        {
-                            "currency": code,
-                            "symbol": cmeta["symbol"],
-                            "decimals": cmeta["decimals"],
-                            "base_price": base_price,
-                            "final_price": final_price,
-                            "final_usd": final_usd,
-                            "ratio_to_usd": ratio_to_usd,
-                            "save_usd": save_usd,
-                        },
-                    )
+            if stock_avail == 1 and final_usd is not None:
+                price_obj = {
+                    "currency": code,
+                    "symbol": cmeta["symbol"],
+                    "decimals": cmeta["decimals"],
+                    "base_price": base_price,
+                    "final_price": final_price,
+                    "final_usd": final_usd,
+                    "ratio_to_usd": ratio_to_usd,
+                    "save_usd": save_usd,
+                }
+                if cmeta["default_selected"]:
+                    cand_key = (final_usd, 0 if code == "USD" else 1, code)
+                    if best_candidate is None or cand_key < best_candidate[:3]:
+                        best_candidate = (cand_key[0], cand_key[1], cand_key[2], price_obj)
+                elif data_source == "catalog":
+                    fb_key = (1 if code == "RUB" else 0, final_usd, code)
+                    if catalog_fallback is None or fb_key < catalog_fallback[:3]:
+                        catalog_fallback = (fb_key[0], fb_key[1], fb_key[2], price_obj)
 
-        best = best_candidate[3] if best_candidate is not None else None
+        if best_candidate is not None:
+            best = best_candidate[3]
+        elif data_source == "catalog" and catalog_fallback is not None:
+            best = catalog_fallback[3]
+        else:
+            best = None
+
+        # 整合 Steam 元資料、修復純數字發行商 ID 與寫入類型標籤
+        steam_appid: int | None = None
+        steam_app_type: int | None = None
+        title_zh = ""
+        developer = ""
+        steam_publisher = ""
+        short_desc_zh = ""
+        steam_review_count = 0
+        steam_positive_pct: int | None = None
+        steam_review_score = 0
+        steam_review_label = ""
+        tag_objects: list[dict[str, Any]] = []
+
+        cand_appid = extract_candidate_appid(gid, item["drm"])
+        srec = steam_meta_map.get(str(cand_appid)) if cand_appid is not None else None
+        if isinstance(srec, dict) and _is_plausible_steam_match(
+            item["title"], item["publisher"], srec
+        ):
+            steam_appid = int(srec.get("appid") or cand_appid)
+            raw_app_type = srec.get("app_type")
+            if raw_app_type is not None:
+                try:
+                    steam_app_type = int(raw_app_type)
+                except (TypeError, ValueError):
+                    steam_app_type = None
+            raw_name_zh = str(srec.get("name_zh") or "").strip()
+            if raw_name_zh and raw_name_zh.casefold() != item["title"].strip().casefold():
+                title_zh = raw_name_zh
+
+            pubs = [str(p).strip() for p in (srec.get("publishers") or []) if str(p).strip()]
+            devs = [str(d).strip() for d in (srec.get("developers") or []) if str(d).strip()]
+            steam_publisher = ", ".join(pubs)
+            developer = ", ".join(devs)
+            short_desc_zh = str(srec.get("short_desc_zh") or "").strip()
+
+            steam_review_count = int(srec.get("review_count") or 0)
+            raw_pct = srec.get("positive_pct")
+            if steam_review_count > 0 and raw_pct is not None:
+                steam_positive_pct = max(0, min(100, int(raw_pct)))
+            steam_review_score = int(srec.get("review_score") or 0)
+            steam_review_label = str(srec.get("review_label") or "").strip()
+
+            seen_tag_ids: set[int] = set()
+            for raw_tid in srec.get("tagids") or []:
+                try:
+                    tid = int(raw_tid)
+                except (TypeError, ValueError):
+                    continue
+                if tid in seen_tag_ids:
+                    continue
+                tname = steam_tags_map.get(str(tid), "").strip()
+                if not tname:
+                    continue
+                seen_tag_ids.add(tid)
+                tag_objects.append({"id": tid, "name": tname})
+                game_tag_rows.append((gid, tid, tname))
+                if len(tag_objects) >= 8:
+                    break
+
+            steam_enriched_games += 1
+            if (
+                steam_positive_pct is not None
+                and steam_positive_pct >= 85
+                and steam_review_count >= 100
+            ):
+                high_rated_games += 1
+
+        rss_publisher = item["publisher"].strip()
+        if (not rss_publisher or rss_publisher.isdigit()) and steam_publisher:
+            effective_publisher = steam_publisher
+            publisher_fixed_games += 1
+        else:
+            effective_publisher = rss_publisher
+
+        tags_json = json.dumps(tag_objects, ensure_ascii=False)
+        tags_text = " ".join(t["name"] for t in tag_objects)
+
+        raw_is_dlc = str(item.get("is_dlc") or "").strip()
+        parent_game_id = (
+            ""
+            if raw_is_dlc.lower() in {"", "none", "0", "false"}
+            else raw_is_dlc
+        )
+        is_dlc_flag = 1 if (bool(parent_game_id) or steam_app_type == 4) else 0
+        if is_dlc_flag == 1:
+            dlc_games_count += 1
 
         game_rows.append(
             (
                 gid,
                 item["sku"],
                 item["title"],
-                item["publisher"],
+                effective_publisher,
                 item["link"],
                 item["image_url"],
                 item["image_small_url"],
                 item["drm"],
                 json.dumps(item["platforms"], ensure_ascii=False),
-                item["is_dlc"],
+                is_dlc_flag,
+                parent_game_id,
                 item["state"],
                 item["release_date"],
                 item["on_sale"],
@@ -678,16 +1048,39 @@ def populate_database(
                 best["final_usd"] if best else None,
                 best["ratio_to_usd"] if best else None,
                 best["save_usd"] if best else None,
+                steam_appid,
+                title_zh,
+                developer,
+                steam_publisher,
+                short_desc_zh,
+                steam_review_count,
+                steam_positive_pct,
+                steam_review_score,
+                steam_review_label,
+                tags_json,
+                tags_text,
+                data_source,
             )
         )
 
-        fts_rows.append((gid, item["title"], item["publisher"], item["sku"]))
+        fts_rows.append(
+            (
+                gid,
+                item["title"],
+                title_zh,
+                effective_publisher,
+                steam_publisher,
+                developer,
+                item["sku"],
+                tags_text,
+            )
+        )
 
     conn.executemany(
         """
         INSERT INTO games (
             id, sku, title, publisher, link, image_url, image_small_url,
-            drm, platforms, is_dlc, state, release_date,
+            drm, platforms, is_dlc, parent_game_id, state, release_date,
             on_sale, discount_start, discount_end,
             usd_base, usd_final, usd_discount_pct,
             twd_base, twd_final, twd_usd, tw_available,
@@ -695,10 +1088,13 @@ def populate_database(
             not_available_regions, region_stock_available,
             best_major_currency, best_major_symbol, best_major_decimals,
             best_major_base, best_major_local, best_major_usd,
-            best_major_ratio, best_major_save_usd
+            best_major_ratio, best_major_save_usd,
+            steam_appid, title_zh, developer, steam_publisher, short_desc_zh,
+            steam_review_count, steam_positive_pct, steam_review_score,
+            steam_review_label, tags_json, tags_text, data_source
         ) VALUES (
             ?, ?, ?, ?, ?, ?, ?,
-            ?, ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?,
             ?, ?, ?,
             ?, ?, ?,
             ?, ?, ?, ?,
@@ -706,7 +1102,10 @@ def populate_database(
             ?, ?,
             ?, ?, ?,
             ?, ?, ?,
-            ?, ?
+            ?, ?,
+            ?, ?, ?, ?, ?,
+            ?, ?, ?,
+            ?, ?, ?, ?
         )
         """,
         game_rows,
@@ -722,23 +1121,42 @@ def populate_database(
         price_rows,
     )
 
+    if game_tag_rows:
+        conn.executemany(
+            "INSERT INTO game_tags (game_id, tag_id, tag_name) VALUES (?, ?, ?)",
+            game_tag_rows,
+        )
+
     conn.executemany(
-        "INSERT INTO games_fts (id, title, publisher, sku) VALUES (?, ?, ?, ?)",
+        """
+        INSERT INTO games_fts (
+            id, title, title_zh, publisher, steam_publisher, developer, sku, tags_text
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
         fts_rows,
     )
 
     now_iso = fetched_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     twd_rate = currency_meta_lookup.get("TWD", {}).get("usd_rate")
+    norm_catalog_regions = list(catalog_regions or [])
+    base_games_count = len(game_rows) - dlc_games_count
 
     meta_pairs = [
         ("fetched_at", now_iso),
         ("rss_build_date", rss_build_date),
         ("fx_updated_at", fx_updated_at),
         ("total_games", str(len(game_rows))),
+        ("base_games_count", str(base_games_count)),
+        ("dlc_games_count", str(dlc_games_count)),
         ("multi_currency_games", str(multi_currency_games)),
         ("on_sale_games", str(on_sale_games)),
         ("total_prices", str(len(price_rows))),
         ("twd_rate", "" if twd_rate is None else str(twd_rate)),
+        ("steam_enriched_games", str(steam_enriched_games)),
+        ("high_rated_games", str(high_rated_games)),
+        ("steam_updated_at", steam_updated_at),
+        ("catalog_only_games", str(catalog_only_games)),
+        ("catalog_regions", json.dumps(norm_catalog_regions, ensure_ascii=False)),
     ]
     conn.executemany("INSERT INTO meta (key, value) VALUES (?, ?)", meta_pairs)
     conn.execute("ANALYZE;")
@@ -749,11 +1167,20 @@ def populate_database(
         "rss_build_date": rss_build_date,
         "fx_updated_at": fx_updated_at,
         "total_games": len(game_rows),
+        "base_games_count": base_games_count,
+        "dlc_games_count": dlc_games_count,
         "multi_currency_games": multi_currency_games,
         "on_sale_games": on_sale_games,
         "total_prices": len(price_rows),
         "total_currencies": len(currency_rows),
         "twd_rate": twd_rate,
+        "steam_enriched_games": steam_enriched_games,
+        "high_rated_games": high_rated_games,
+        "publisher_fixed_games": publisher_fixed_games,
+        "total_game_tags": len(game_tag_rows),
+        "steam_updated_at": steam_updated_at,
+        "catalog_only_games": catalog_only_games,
+        "catalog_regions": norm_catalog_regions,
     }
 
 
@@ -763,22 +1190,39 @@ def build_database(
     *,
     db_path: Path = DEFAULT_DB_PATH,
     rss_build_date: str = "",
+    steam_meta: dict[str, dict[str, Any]] | None = None,
+    steam_tags: dict[str, str] | None = None,
+    steam_updated_at: str = "",
+    parsed_items: list[dict[str, Any]] | None = None,
+    catalog_snapshots: list[dict[str, Any]] | None = None,
+    catalog_regions: list[str] | None = None,
 ) -> dict[str, Any]:
     """解析全部 XML 頁面並以原子替換方式建立 SQLite 資料庫。"""
     t0 = time.perf_counter()
-    all_items: list[dict[str, Any]] = []
     detected_build_date = rss_build_date
+    eff_catalog_regions: list[str] = list(catalog_regions or [])
 
-    for xp in xml_paths:
-        parsed = parse_rss_xml(xp)
-        if not detected_build_date and parsed["last_build_date"]:
-            detected_build_date = parsed["last_build_date"]
-        all_items.extend(parsed["items"])
+    if parsed_items is not None:
+        all_items = parsed_items
+    else:
+        all_items = []
+        for xp in xml_paths:
+            parsed = parse_rss_xml(xp)
+            if not detected_build_date and parsed["last_build_date"]:
+                detected_build_date = parsed["last_build_date"]
+            all_items.extend(parsed["items"])
 
-    print(
-        f"XML 解析完成：{len(xml_paths)} 頁共 {len(all_items)} 筆項目"
-        f"（耗時 {time.perf_counter() - t0:.1f}s）"
-    )
+        print(
+            f"XML 解析完成：{len(xml_paths)} 頁共 {len(all_items)} 筆項目"
+            f"（耗時 {time.perf_counter() - t0:.1f}s）"
+        )
+
+    if catalog_snapshots:
+        all_items, detected_regions = merge_catalog_items(
+            all_items, catalog_snapshots, fx_data
+        )
+        if not eff_catalog_regions:
+            eff_catalog_regions = detected_regions
 
     t1 = time.perf_counter()
     db_path = Path(db_path)
@@ -796,6 +1240,10 @@ def build_database(
             all_items,
             fx_data,
             rss_build_date=detected_build_date,
+            steam_meta=steam_meta,
+            steam_tags=steam_tags,
+            steam_updated_at=steam_updated_at,
+            catalog_regions=eff_catalog_regions,
         )
         # 在替換檔案前將 WAL 刷回主檔並關閉連線，確保單檔乾淨替換
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
@@ -826,6 +1274,10 @@ def build_database(
                 all_items,
                 fx_data,
                 rss_build_date=detected_build_date,
+                steam_meta=steam_meta,
+                steam_tags=steam_tags,
+                steam_updated_at=steam_updated_at,
+                catalog_regions=eff_catalog_regions,
             )
         finally:
             live_conn.close()
@@ -835,8 +1287,11 @@ def build_database(
         final_conn.close()
 
     print(
-        f"SQLite 建庫完成：{db_path}（{stats['total_games']} 款遊戲、"
+        f"SQLite 建庫完成：{db_path}（{stats['total_games']} 款遊戲"
+        f"（含 {stats['catalog_only_games']} 款商店補錄）、"
         f"{stats['multi_currency_games']} 款多幣別、{stats['on_sale_games']} 款特價中、"
+        f"{stats['steam_enriched_games']} 款已補齊 Steam、{stats['high_rated_games']} 款高評價、"
+        f"{stats['publisher_fixed_games']} 款修復數字發行商、"
         f"{stats['total_prices']} 筆價格、{stats['total_currencies']} 種幣別，"
         f"寫入耗時 {time.perf_counter() - t1:.1f}s）"
     )
@@ -845,7 +1300,7 @@ def build_database(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="抓取 IndieGala 全站 RSS 與即時匯率並建立 SQLite 比價資料庫"
+        description="抓取 IndieGala 全站 RSS、商店全目錄、即時匯率與 Steam 元資料並建立 SQLite 比價資料庫"
     )
     parser.add_argument(
         "--use-cache",
@@ -855,7 +1310,38 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--rebuild-only",
         action="store_true",
-        help="不發任何網路請求，僅依現有快取檔重建 data/indiegala.db",
+        help="不發任何網路請求，僅依現有快取檔（含商店目錄快照與 data/steam_meta.json）重建 data/indiegala.db",
+    )
+    parser.add_argument(
+        "--skip-steam",
+        action="store_true",
+        help="跳過 Steam 網路抓取（若本機已有 data/steam_meta.json 則離線沿用）",
+    )
+    parser.add_argument(
+        "--steam-only",
+        action="store_true",
+        help="沿用現有 RSS、商店目錄與匯率快取，僅增量抓取 Steam 元資料並重建 data/indiegala.db",
+    )
+    parser.add_argument(
+        "--refresh-steam",
+        action="store_true",
+        help="忽略既有 data/steam_meta.json，強制重新抓取全部 Steam 元資料",
+    )
+    parser.add_argument(
+        "--catalog-region",
+        action="store_true",
+        help="針對目前出口 IP/VPN 掃描 IndieGala 全站商店目錄存至 data/catalog_regions/、補齊新 Steam 元資料並重建資料庫",
+    )
+    parser.add_argument(
+        "--skip-catalog",
+        action="store_true",
+        help="跳過商店全目錄補齊（不掃描也不併入 data/catalog_regions/*.json）",
+    )
+    parser.add_argument(
+        "--catalog-workers",
+        type=int,
+        default=6,
+        help="掃描全站商店目錄的併發執行緒數（預設 6）",
     )
     parser.add_argument(
         "--pages",
@@ -870,6 +1356,12 @@ def main(argv: list[str] | None = None) -> int:
         help="下載 RSS 的併發執行緒數（預設 2）",
     )
     parser.add_argument(
+        "--steam-workers",
+        type=int,
+        default=4,
+        help="抓取 Steam API 的併發執行緒數（預設 4）",
+    )
+    parser.add_argument(
         "--db",
         type=Path,
         default=DEFAULT_DB_PATH,
@@ -878,28 +1370,94 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     t_start = time.perf_counter()
+    rss_offline = args.rebuild_only or args.steam_only or args.catalog_region
+    steam_offline = args.skip_steam or (
+        args.rebuild_only and not args.steam_only and not args.catalog_region
+    )
+
     fx_data = fetch_fx_rates(
         FX_CACHE_PATH,
         use_cache=args.use_cache,
-        rebuild_only=args.rebuild_only,
+        rebuild_only=rss_offline,
     )
     xml_paths, header = fetch_all_rss_pages(
         RAW_RSS_DIR,
         use_cache=args.use_cache,
-        rebuild_only=args.rebuild_only,
+        rebuild_only=rss_offline,
         max_pages=args.pages,
         workers=args.workers,
     )
+
+    t_xml = time.perf_counter()
+    rss_items: list[dict[str, Any]] = []
+    detected_build_date = header["last_build_date"]
+    for xp in xml_paths:
+        parsed = parse_rss_xml(xp)
+        if not detected_build_date and parsed["last_build_date"]:
+            detected_build_date = parsed["last_build_date"]
+        rss_items.extend(parsed["items"])
+    print(
+        f"XML 解析完成：{len(xml_paths)} 頁共 {len(rss_items)} 筆 RSS 項目"
+        f"（耗時 {time.perf_counter() - t_xml:.1f}s）"
+    )
+
+    catalog_snapshots: list[dict[str, Any]] = []
+    catalog_regions: list[str] = []
+    if not args.skip_catalog:
+        if args.catalog_region:
+            sync_catalog_region(
+                out_dir=CATALOG_REGIONS_DIR,
+                workers=args.catalog_workers,
+                max_pages=args.pages,
+            )
+            catalog_snapshots = load_catalog_snapshots(CATALOG_REGIONS_DIR)
+        else:
+            catalog_snapshots = load_catalog_snapshots(CATALOG_REGIONS_DIR)
+            if not catalog_snapshots and not args.rebuild_only and not args.steam_only:
+                sync_catalog_region(
+                    out_dir=CATALOG_REGIONS_DIR,
+                    workers=args.catalog_workers,
+                    max_pages=args.pages,
+                )
+                catalog_snapshots = load_catalog_snapshots(CATALOG_REGIONS_DIR)
+
+    if catalog_snapshots:
+        all_items, catalog_regions = merge_catalog_items(
+            rss_items, catalog_snapshots, fx_data
+        )
+        print(
+            f"商店目錄合併完成：已載入地區 {catalog_regions}，"
+            f"新增 {len(all_items) - len(rss_items)} 款非 RSS 商品（合計 {len(all_items)} 款）"
+        )
+    else:
+        all_items = rss_items
+
+    candidate_appids = extract_candidate_appids_from_items(all_items)
+    steam_meta, steam_tags, steam_updated_at = enrich_steam_metadata(
+        candidate_appids,
+        meta_cache_path=STEAM_META_CACHE_PATH,
+        tags_cache_path=STEAM_TAGS_CACHE_PATH,
+        workers=args.steam_workers,
+        refresh=args.refresh_steam,
+        skip_network=steam_offline,
+    )
+
     stats = build_database(
         xml_paths,
         fx_data,
         db_path=args.db,
-        rss_build_date=header["last_build_date"],
+        rss_build_date=detected_build_date,
+        steam_meta=steam_meta,
+        steam_tags=steam_tags,
+        steam_updated_at=steam_updated_at,
+        parsed_items=all_items,
+        catalog_regions=catalog_regions,
     )
     print(f"全部完成，總耗時 {time.perf_counter() - t_start:.1f}s。")
     if args.pages is None and header["total_games"]:
         print(
             f"RSS 宣告 totalGames={header['total_games']}，實際入庫 total_games={stats['total_games']}"
+            f"（含 {stats['catalog_only_games']} 款商店補錄）"
         )
     return 0
 

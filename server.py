@@ -35,10 +35,12 @@ from db import (  # noqa: E402
     get_game_detail,
     get_meta,
     iter_export_rows,
+    pick_lucky_game,
     query_games,
 )
 
 ALLOWED_MODES = frozenset({"multi", "single"})
+ALLOWED_CONTENT_TYPES = frozenset({"all", "game", "dlc"})
 ALLOWED_SORTS = frozenset(
     {
         "ratio",
@@ -48,6 +50,9 @@ ALLOWED_SORTS = frozenset(
         "usd_discount_pct",
         "twd_final",
         "title",
+        "review_pct",
+        "review_count",
+        "value_score",
     }
 )
 ALLOWED_ORDERS = frozenset({"asc", "desc"})
@@ -76,7 +81,14 @@ STATIC_MIME_TYPES: dict[str, str] = {
 CSV_COLUMNS: tuple[tuple[str, str], ...] = (
     ("id", "商品ID"),
     ("title", "遊戲名稱"),
+    ("title_zh", "繁中譯名"),
     ("publisher", "發行商"),
+    ("developer", "開發商"),
+    ("steam_positive_pct", "Steam好評率(%)"),
+    ("steam_review_count", "Steam評論數"),
+    ("steam_review_label", "Steam評價"),
+    ("tags", "類型標籤"),
+    ("is_dlc", "內容類型"),
     ("drm", "DRM"),
     ("platforms", "平台"),
     ("on_sale", "特價中"),
@@ -95,6 +107,8 @@ CSV_COLUMNS: tuple[tuple[str, str], ...] = (
     ("tw_available", "台灣可售"),
     ("currency_count", "計價幣別數"),
     ("region_lock_hint", "鎖區提示"),
+    ("data_source", "資料來源"),
+    ("steamdb_packages_url", "SteamDB Packages連結"),
     ("link", "IndieGala連結"),
 )
 
@@ -164,6 +178,27 @@ def _parse_int(
     return val
 
 
+def _parse_optional_int(
+    params: dict[str, list[str]],
+    name: str,
+    *,
+    minimum: int | None = None,
+    maximum: int | None = None,
+) -> int | None:
+    raw = _first_param(params, name, "").strip()
+    if raw == "":
+        return None
+    try:
+        val = int(raw)
+    except ValueError as exc:
+        raise BadRequestError(f"參數 {name} 必須為整數：{raw!r}") from exc
+    if minimum is not None and val < minimum:
+        raise BadRequestError(f"參數 {name} 不可小於 {minimum}：{val}")
+    if maximum is not None and val > maximum:
+        raise BadRequestError(f"參數 {name} 不可大於 {maximum}：{val}")
+    return val
+
+
 def _parse_currencies(params: dict[str, list[str]]) -> list[str] | None:
     raw_values = params.get("currencies")
     if not raw_values:
@@ -179,8 +214,31 @@ def _parse_currencies(params: dict[str, list[str]]) -> list[str] | None:
     return result or None
 
 
-def parse_game_filters(params: dict[str, list[str]]) -> dict[str, Any]:
-    """解析 /api/games 與 /api/export.csv 共用的查詢篩選參數。"""
+def _parse_tags(params: dict[str, list[str]]) -> list[int] | None:
+    raw_values = params.get("tags")
+    if not raw_values:
+        return None
+    seen: set[int] = set()
+    result: list[int] = []
+    for chunk in raw_values:
+        for item in chunk.split(","):
+            token = item.strip()
+            if not token:
+                continue
+            try:
+                tag_id = int(token)
+            except ValueError as exc:
+                raise BadRequestError(f"參數 tags 包含無效整數：{token!r}") from exc
+            if tag_id <= 0:
+                raise BadRequestError(f"參數 tags 的 tag_id 必須為正整數：{tag_id}")
+            if tag_id not in seen:
+                seen.add(tag_id)
+                result.append(tag_id)
+    return result or None
+
+
+def parse_common_filters(params: dict[str, list[str]]) -> dict[str, Any]:
+    """解析 /api/games、/api/export.csv 與 /api/lucky 共用的篩選參數。"""
     mode = _first_param(params, "mode", "multi").strip().lower() or "multi"
     if mode not in ALLOWED_MODES:
         raise BadRequestError(f"參數 mode 必須為 multi 或 single：{mode!r}")
@@ -189,9 +247,15 @@ def parse_game_filters(params: dict[str, list[str]]) -> dict[str, Any]:
     currencies = _parse_currencies(params)
     q = _first_param(params, "q", "").strip()
 
+    min_ratio = _parse_optional_float(params, "min_ratio")
     max_ratio = _parse_optional_float(params, "max_ratio")
+    if min_ratio is not None and max_ratio is not None and min_ratio > max_ratio:
+        min_ratio, max_ratio = max_ratio, min_ratio
+
     min_usd = _parse_optional_float(params, "min_usd")
     max_usd = _parse_optional_float(params, "max_usd")
+    if min_usd is not None and max_usd is not None and min_usd > max_usd:
+        min_usd, max_usd = max_usd, min_usd
 
     on_sale = _parse_bool(params, "on_sale")
     steam_only = _parse_bool(params, "steam_only")
@@ -199,7 +263,66 @@ def parse_game_filters(params: dict[str, list[str]]) -> dict[str, Any]:
     exclude_locked_sku = _parse_bool(params, "exclude_locked_sku")
     exclude_three_currency = _parse_bool(params, "exclude_three_currency")
 
-    sort = _first_param(params, "sort", "ratio").strip() or "ratio"
+    min_positive_pct = _parse_optional_int(
+        params, "min_positive_pct", minimum=0, maximum=100
+    )
+    max_positive_pct = _parse_optional_int(
+        params, "max_positive_pct", minimum=0, maximum=100
+    )
+    if (
+        min_positive_pct is not None
+        and max_positive_pct is not None
+        and min_positive_pct > max_positive_pct
+    ):
+        min_positive_pct, max_positive_pct = max_positive_pct, min_positive_pct
+
+    min_reviews = _parse_optional_int(params, "min_reviews", minimum=0)
+    max_reviews = _parse_optional_int(params, "max_reviews", minimum=0)
+    if (
+        min_reviews is not None
+        and max_reviews is not None
+        and min_reviews > max_reviews
+    ):
+        min_reviews, max_reviews = max_reviews, min_reviews
+
+    content_type = _first_param(params, "content_type", "all").strip().lower() or "all"
+    if content_type not in ALLOWED_CONTENT_TYPES:
+        raise BadRequestError(
+            f"參數 content_type 必須為 all、game 或 dlc：{content_type!r}"
+        )
+
+    high_rated = _parse_bool(params, "high_rated")
+    tags = _parse_tags(params)
+
+    return {
+        "mode": mode,
+        "currency": currency,
+        "currencies": currencies,
+        "q": q,
+        "min_ratio": min_ratio,
+        "max_ratio": max_ratio,
+        "min_usd": min_usd,
+        "max_usd": max_usd,
+        "on_sale": on_sale,
+        "steam_only": steam_only,
+        "tw_only": tw_only,
+        "exclude_locked_sku": exclude_locked_sku,
+        "exclude_three_currency": exclude_three_currency,
+        "min_positive_pct": min_positive_pct,
+        "max_positive_pct": max_positive_pct,
+        "min_reviews": min_reviews,
+        "max_reviews": max_reviews,
+        "content_type": content_type,
+        "high_rated": high_rated,
+        "tags": tags,
+    }
+
+
+def parse_game_filters(params: dict[str, list[str]]) -> dict[str, Any]:
+    """解析 /api/games 與 /api/export.csv 共用的查詢與排序參數。"""
+    filters = parse_common_filters(params)
+
+    sort = _first_param(params, "sort", "ratio").strip().lower() or "ratio"
     if sort not in ALLOWED_SORTS:
         raise BadRequestError(
             f"參數 sort 不在允許清單中：{sort!r}（允許：{', '.join(sorted(ALLOWED_SORTS))}）"
@@ -209,22 +332,9 @@ def parse_game_filters(params: dict[str, list[str]]) -> dict[str, Any]:
     if order not in ALLOWED_ORDERS:
         raise BadRequestError(f"參數 order 必須為 asc 或 desc：{order!r}")
 
-    return {
-        "mode": mode,
-        "currency": currency,
-        "currencies": currencies,
-        "q": q,
-        "max_ratio": max_ratio,
-        "min_usd": min_usd,
-        "max_usd": max_usd,
-        "on_sale": on_sale,
-        "steam_only": steam_only,
-        "tw_only": tw_only,
-        "exclude_locked_sku": exclude_locked_sku,
-        "exclude_three_currency": exclude_three_currency,
-        "sort": sort,
-        "order": order,
-    }
+    filters["sort"] = sort
+    filters["order"] = order
+    return filters
 
 
 def _format_csv_cell(key: str, value: Any) -> Any:
@@ -232,6 +342,26 @@ def _format_csv_cell(key: str, value: Any) -> Any:
         return ""
     if key in {"on_sale", "tw_available"}:
         return "是" if bool(value) else "否"
+    if key == "is_dlc":
+        if isinstance(value, str):
+            low = value.strip().lower()
+            return "DLC" if low not in {"", "0", "false", "none"} else "本體"
+        return "DLC" if bool(value) else "本體"
+    if key == "tags":
+        if isinstance(value, str):
+            return value
+        if isinstance(value, (list, tuple)):
+            names: list[str] = []
+            for item in value:
+                if isinstance(item, dict):
+                    name = str(item.get("name") or "").strip()
+                    if name:
+                        names.append(name)
+                elif item is not None:
+                    text = str(item).strip()
+                    if text:
+                        names.append(text)
+            return "/".join(names)
     if isinstance(value, (list, tuple)):
         return "/".join(str(v) for v in value)
     return value
@@ -374,6 +504,8 @@ class PriceCompareHandler(BaseHTTPRequestHandler):
                 self._handle_games(parsed.query, send_body=send_body)
             elif raw_path.startswith("/api/games/"):
                 self._handle_game_detail(raw_path, send_body=send_body)
+            elif raw_path == "/api/lucky":
+                self._handle_lucky(parsed.query, send_body=send_body)
             elif raw_path == "/api/export.csv":
                 self._handle_export_csv(parsed.query, send_body=send_body)
             elif raw_path.startswith("/api/"):
@@ -444,6 +576,23 @@ class PriceCompareHandler(BaseHTTPRequestHandler):
             return
 
         self._send_json(HTTPStatus.OK, detail, send_body=send_body)
+
+    def _handle_lucky(self, query_string: str, *, send_body: bool) -> None:
+        params = parse_qs(query_string, keep_blank_values=True)
+        filters = parse_common_filters(params)
+
+        with open_db(self.server.db_path) as conn:
+            result = pick_lucky_game(conn, **filters)
+
+        if not result:
+            payload: dict[str, Any] = {"pool_size": 0, "picked": None, "reel": []}
+        else:
+            payload = {
+                "pool_size": int(result.get("pool_size", 0)),
+                "picked": result.get("picked"),
+                "reel": result.get("reel") or [],
+            }
+        self._send_json(HTTPStatus.OK, payload, send_body=send_body)
 
     def _handle_export_csv(self, query_string: str, *, send_body: bool) -> None:
         params = parse_qs(query_string, keep_blank_values=True)

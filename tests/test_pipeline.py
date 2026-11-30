@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""IndieGala 全站區域比價系統：單元測試、整合測試與端到端驗收測試。
+"""IndieGala 全站區域比價系統 v2.0：單元測試、整合測試與端到端驗收測試。
 
 僅使用 Python 3.12 標準庫 unittest，涵蓋：
 1. currency_map 規則驗證（109 幣別、RUB default_selected=False、異常匯率、區域可用判斷）
-2. 模擬 RSS XML 解析與建庫單元測試（過期折扣、國碼正規化與禁售、RUB 預設排除、ZMK 缺匯率、HTML entity）
-3. 真實 data/indiegala.db 整合驗證（總筆數、109 幣別、FTS5 延遲、Port Royale 4、烏克蘭檢核組）
-4. server.py 端到端 HTTP API / CSV BOM / 靜態資源 / 路徑穿越防護驗證
-5. 前端 static/* 現代網頁規範合規與 XSS 防護檢查
+2. 模擬 RSS XML、Steam 元資料補齊、商店全目錄補錄與 catalog_sync 解析單元測試
+3. 真實 data/indiegala.db 整合驗證（全站 13,000+ 商品、商店補錄 Persona、Shiravune 發行商修復、
+   繁中譯名搜尋、SteamDB Packages 連結、雙頭區間篩選、高評價推薦與分類、幸運挑選、烏克蘭檢核組與防呆）
+4. server.py 端到端 HTTP API（/api/meta, /api/games, /api/games/<id>, /api/lucky, /api/export.csv）與資安防護驗證
+5. 前端 static/* v2.0 現代網頁規範、純 SVG Sprite、雙頭拉桿、Apple 26 Liquid Glass、幾何背景、
+   自訂游標 <dialog open> 防隱形保護與 XSS 防護檢查
 """
 
 from __future__ import annotations
@@ -52,6 +54,113 @@ SAMPLE_FX_DATA = {
     },
 }
 
+SAMPLE_STEAM_TAGS = {
+    "19": "動作",
+    "21": "冒險",
+    "122": "角色扮演",
+    "492": "獨立",
+    "1625": "平台",
+    "3799": "視覺小說",
+    "12095": "色情內容",
+}
+
+SAMPLE_STEAM_META = {
+    "1094720": {
+        "appid": 1094720,
+        "valid": True,
+        "name_zh": "Clive 'N' Wrench",
+        "publishers": ["Numskull Games"],
+        "developers": ["Dinosaur Bytes Studio"],
+        "short_desc_zh": "經典 3D 平台跳躍冒險遊戲。",
+        "review_count": 320,
+        "positive_pct": 88,
+        "review_score": 8,
+        "review_label": "極度好評",
+        "tagids": [1625, 21, 492],
+    },
+    "2399220": {
+        "appid": 2399220,
+        "valid": True,
+        "name_zh": "拔作島",
+        "publishers": ["Shiravune"],
+        "developers": ["Qruppo"],
+        "short_desc_zh": "青藍島反抗物語視覺小說。",
+        "review_count": 2150,
+        "positive_pct": 97,
+        "review_score": 9,
+        "review_label": "壓倒性好評",
+        "tagids": [3799, 12095],
+    },
+    "1113000": {
+        "appid": 1113000,
+        "valid": True,
+        "app_type": 0,
+        "name_zh": "女神異聞錄４ 黃金版",
+        "publishers": ["SEGA"],
+        "developers": ["ATLUS"],
+        "short_desc_zh": "人氣日系角色扮演經典名作。",
+        "review_count": 72000,
+        "positive_pct": 97,
+        "review_score": 9,
+        "review_label": "壓倒性好評",
+        "tagids": [122, 21],
+    },
+    "1067770": {
+        "appid": 1067770,
+        "valid": True,
+        "app_type": 4,
+        "name_zh": "煮過頭 2 季票",
+        "publishers": ["Team17"],
+        "developers": ["Ghost Town Games"],
+        "short_desc_zh": "擴充關卡與廚師季票 DLC。",
+        "review_count": 480,
+        "positive_pct": 78,
+        "review_score": 6,
+        "review_label": "大多好評",
+        "tagids": [19, 492],
+    },
+}
+
+SAMPLE_CATALOG_SNAPSHOTS = [
+    {
+        "country": "TW",
+        "currency": "TWD",
+        "symbol": "NT$",
+        "fetched_at": "2026-11-30T13:00:00Z",
+        "items": [
+            {
+                "id": "1113000_m",
+                "slug": "persona-4-golden",
+                "title": "Persona 4 Golden",
+                "link": "https://www.indiegala.com/store/game/persona-4-golden/1113000_m",
+                "image_url": "store-img_game/games/medium/1113000_m.jpg",
+                "drm": "Steam key",
+                "platforms": ["Windows"],
+                "is_adult": False,
+                "base_price": 590.0,
+                "final_price": 354.0,
+                "discount_pct": 40.0,
+                "on_sale": True,
+            },
+            # 刻意重複 RSS 既有商品，驗證不會覆蓋 RSS 109 幣別與禁售清單
+            {
+                "id": "1094720",
+                "slug": "clive-n-wrench",
+                "title": "Clive 'N' Wrench",
+                "link": "https://www.indiegala.com/store/game/clive-n-wrench/1094720",
+                "image_url": "store-img_game/games/medium/1094720.jpg",
+                "drm": "Steam key",
+                "platforms": ["Windows"],
+                "is_adult": False,
+                "base_price": 999.0,
+                "final_price": 999.0,
+                "discount_pct": 0.0,
+                "on_sale": False,
+            },
+        ],
+    }
+]
+
 SYNTHETIC_RSS_XML = """<?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0">
   <channel>
@@ -59,7 +168,7 @@ SYNTHETIC_RSS_XML = """<?xml version="1.0" encoding="utf-8"?>
     <lastBuildDate>Nov. 30, 2026, 3:55 a.m.</lastBuildDate>
     <currentPage>1</currentPage>
     <totalPages>1</totalPages>
-    <totalGames>5</totalGames>
+    <totalGames>6</totalGames>
     <browse>
       <item>
         <title>Expired Sale Sample</title>
@@ -180,6 +289,35 @@ SYNTHETIC_RSS_XML = """<?xml version="1.0" encoding="utf-8"?>
         <drminfo>Steam key</drminfo>
       </item>
       <item>
+        <title>NUKITASHI</title>
+        <sku>nukitashi</sku>
+        <platforms><platform>Windows</platform></platforms>
+        <link>https://www.indiegala.com/store/game/nukitashi/2399220</link>
+        <publisher>883</publisher>
+        <discountEnd>2026-12-31T23:59:00Z</discountEnd>
+        <prices>
+          <price currency="USD" symbol="$" decimals="2">
+            <base>19.99</base>
+            <discountPercent>20.0</discountPercent>
+            <final>15.99</final>
+          </price>
+          <price currency="UAH" symbol="₴" decimals="2">
+            <base>415.0</base>
+            <discountPercent>20.0</discountPercent>
+            <final>200.0</final>
+          </price>
+          <price currency="TWD" symbol="NT$" decimals="0">
+            <base>328.0</base>
+            <discountPercent>20.0</discountPercent>
+            <final>262.0</final>
+          </price>
+        </prices>
+        <notAvailableRegions>None</notAvailableRegions>
+        <regionStockAvailable>US,UA,TW</regionStockAvailable>
+        <boximg>store-img_game/games/medium/2399220.jpg</boximg>
+        <drminfo>Steam key</drminfo>
+      </item>
+      <item>
         <title>Heroes &amp; Villains (US)</title>
         <sku>heroes-villains-us</sku>
         <platforms><platform>Windows</platform></platforms>
@@ -230,6 +368,35 @@ SYNTHETIC_RSS_XML = """<?xml version="1.0" encoding="utf-8"?>
         <boximg>store-img_game/games/medium/00001_ig.jpg</boximg>
         <drminfo>Steam key</drminfo>
       </item>
+      <item>
+        <title>Overcooked! 2 - Season Pass</title>
+        <sku>overcooked-2-season-pass</sku>
+        <platforms><platform>Windows</platform></platforms>
+        <link>https://www.indiegala.com/store/game/overcooked-2-season-pass/1067770</link>
+        <publisher>Team17</publisher>
+        <isDLC>728880</isDLC>
+        <prices>
+          <price currency="USD" symbol="$" decimals="2">
+            <base>19.99</base>
+            <discountPercent>50.0</discountPercent>
+            <final>9.99</final>
+          </price>
+          <price currency="UAH" symbol="₴" decimals="2">
+            <base>279.0</base>
+            <discountPercent>50.0</discountPercent>
+            <final>139.5</final>
+          </price>
+          <price currency="TWD" symbol="NT$" decimals="0">
+            <base>318.0</base>
+            <discountPercent>50.0</discountPercent>
+            <final>159.0</final>
+          </price>
+        </prices>
+        <notAvailableRegions>None</notAvailableRegions>
+        <regionStockAvailable>US,UA,TW</regionStockAvailable>
+        <boximg>store-img_game/games/medium/1067770.jpg</boximg>
+        <drminfo>Steam key</drminfo>
+      </item>
     </browse>
   </channel>
 </rss>
@@ -260,7 +427,15 @@ def _extract_field(entry, key: str):
     return getattr(entry, key)
 
 
-def _build_temp_db_via_fetch_data(tmp_dir: Path, xml_text: str, fx_data: dict) -> Path:
+def _build_temp_db_via_fetch_data(
+    tmp_dir: Path,
+    xml_text: str,
+    fx_data: dict,
+    *,
+    steam_meta: dict | None = None,
+    steam_tags: dict | None = None,
+    catalog_snapshots: list[dict] | None = None,
+) -> Path:
     """使用 fetch_data.build_database 在隔離暫存目錄建庫（絕不觸碰正式 data/）。"""
     import fetch_data  # noqa: E402
 
@@ -270,7 +445,15 @@ def _build_temp_db_via_fetch_data(tmp_dir: Path, xml_text: str, fx_data: dict) -
     xml_path.write_text(xml_text, encoding="utf-8")
 
     db_path = tmp_dir / "test_indiegala.db"
-    fetch_data.build_database([xml_path], fx_data, db_path=db_path)
+    fetch_data.build_database(
+        [xml_path],
+        fx_data,
+        db_path=db_path,
+        steam_meta=steam_meta,
+        steam_tags=steam_tags,
+        steam_updated_at="2026-11-30T13:00:00Z" if steam_meta else "",
+        catalog_snapshots=catalog_snapshots,
+    )
     return db_path
 
 
@@ -319,21 +502,74 @@ class TestCurrencyMap(unittest.TestCase):
 
     def test_is_currency_available_logic(self) -> None:
         fn = self.cm.is_currency_available
-        # 單國幣別：在 stock 且非 banned -> True
         self.assertTrue(fn("UAH", {"UA", "US"}, set()))
-        # 單國幣別：在 banned -> False（即使同時出現在 stock）
         self.assertFalse(fn("ARS", {"AR", "US"}, {"AR"}))
-        # 單國幣別：不在 stock -> False
         self.assertFalse(fn("ARS", {"US", "UA"}, set()))
-        # 歐元區多國幣別：只要至少一個歐元國可買 -> True
         self.assertTrue(fn("EUR", {"DE", "FR"}, {"FR"}))
-        # 歐元區全數禁售 -> False
         eur_countries = set(_extract_field(self.currencies["EUR"], "country_codes"))
         self.assertFalse(fn("EUR", eur_countries, eur_countries))
 
 
+class TestCatalogSyncUnit(unittest.TestCase):
+    """驗證 catalog_sync.py 價格數字抽取與 AJAX HTML 卡片解析邏輯。"""
+
+    def setUp(self) -> None:
+        import catalog_sync  # noqa: E402
+
+        self.cs = catalog_sync
+
+    def test_parse_price_number_variants(self) -> None:
+        cases = [
+            ("NT$612", 612.0),
+            ("$19.99", 19.99),
+            ("NT$1,646", 1646.0),
+            ("€19,99", 19.99),
+            ("R$ 1.234,56", 1234.56),
+            ("US$ 1,234.56", 1234.56),
+            ("Free", 0.0),
+            ("", None),
+            (None, None),
+        ]
+        for raw, expected in cases:
+            self.assertEqual(
+                self.cs.parse_price_number(raw),
+                expected,
+                f"parse_price_number({raw!r}) 預期 {expected}",
+            )
+
+    def test_parse_catalog_page_html(self) -> None:
+        sample_html = """
+        <div class="page-link-cont">13,478 items</div>
+        <a href="/games/ajax/all/alphabetically/375">375</a>
+        <div class="main-list-results-item" data-prod-id="1113000_m"
+             data-prod-slugged="persona-4-golden" data-prod-title="Persona 4 Golden">
+          <a href="/store/game/persona-4-golden/1113000_m">
+            <img data-img-src="store-img_game/games/medium/1113000_m.jpg"/>
+          </a>
+          <div class="main-list-results-item-data-platforms">
+            <i class="fa fa-steam"></i><i class="fa fa-windows"></i>
+          </div>
+          <div class="main-list-results-item-price-old">NT$590</div>
+          <div class="main-list-results-item-price-new">NT$354</div>
+        </div>
+        """
+        items, total_pages, total_items = self.cs.parse_catalog_page_html(sample_html)
+        self.assertEqual(total_pages, 375)
+        self.assertEqual(total_items, 13478)
+        self.assertEqual(len(items), 1)
+        item = items[0]
+        self.assertEqual(item["id"], "1113000_m")
+        self.assertEqual(item["title"], "Persona 4 Golden")
+        self.assertEqual(item["drm"], "Steam key")
+        self.assertEqual(item["platforms"], ["Windows"])
+        self.assertEqual(item["base_price"], 590.0)
+        self.assertEqual(item["final_price"], 354.0)
+        self.assertTrue(item["on_sale"])
+        self.assertAlmostEqual(item["discount_pct"], 40.0, places=1)
+
+
 class TestSyntheticXmlPipeline(unittest.TestCase):
-    """使用模擬 RSS XML 驗證解析防呆與資料庫查詢邏輯。"""
+    """使用模擬 RSS XML + Steam 元資料 + 商店目錄快照驗證解析防呆與 v2.0 資料庫查詢邏輯。"""
 
     tmp_ctx: tempfile.TemporaryDirectory
     db_path: Path
@@ -345,6 +581,9 @@ class TestSyntheticXmlPipeline(unittest.TestCase):
             Path(cls.tmp_ctx.name),
             SYNTHETIC_RSS_XML,
             SAMPLE_FX_DATA,
+            steam_meta=SAMPLE_STEAM_META,
+            steam_tags=SAMPLE_STEAM_TAGS,
+            catalog_snapshots=SAMPLE_CATALOG_SNAPSHOTS,
         )
 
     @classmethod
@@ -372,7 +611,6 @@ class TestSyntheticXmlPipeline(unittest.TestCase):
         self.assertEqual(int(pr4["on_sale"]), 0)
         self.assertEqual(float(pr4["usd_discount_pct"]), 0.0)
 
-        # 對照組：真實特價商品
         clive = self.db.get_game_detail(self.conn, "1094720")
         self.assertIsNotNone(clive)
         self.assertEqual(int(clive["on_sale"]), 1)
@@ -404,7 +642,6 @@ class TestSyntheticXmlPipeline(unittest.TestCase):
         self.assertEqual(int(prices_by_cur["CNY"]["stock_available"]), 0)
         self.assertEqual(int(prices_by_cur["UAH"]["stock_available"]), 1)
 
-        # 預設 multi 查詢中，1024650 絕不能推薦 ARS 或 CNY，應為 UAH
         res = self.db.query_games(self.conn, mode="multi", q="Port Royale 4")
         self.assertEqual(res["total"], 1)
         item = res["items"][0]
@@ -417,7 +654,6 @@ class TestSyntheticXmlPipeline(unittest.TestCase):
         cur_map = {c["currency"]: c for c in meta["currencies"]}
         self.assertFalse(bool(cur_map["RUB"]["default_selected"]))
 
-        # 1094720 的 RUB ($1.27) 比 UAH ($1.71) 低且有庫存，但預設多區查詢必排除 RUB
         default_multi = self.db.query_games(self.conn, mode="multi", page_size=50)
         for item in default_multi["items"]:
             self.assertNotEqual(item["target_currency"], "RUB")
@@ -425,7 +661,6 @@ class TestSyntheticXmlPipeline(unittest.TestCase):
         clive_default = next(i for i in default_multi["items"] if i["id"] == "1094720")
         self.assertEqual(clive_default["target_currency"], "UAH")
 
-        # 手動指定包含 RUB 時應可選到 RUB
         with_rub = self.db.query_games(self.conn, mode="multi", currencies=["RUB", "UAH"])
         clive_rub = next(i for i in with_rub["items"] if i["id"] == "1094720")
         self.assertEqual(clive_rub["target_currency"], "RUB")
@@ -445,59 +680,136 @@ class TestSyntheticXmlPipeline(unittest.TestCase):
         self.assertIsNone(zmk_row["final_usd"])
         self.assertIsNone(zmk_row["ratio_to_usd"])
 
-        # 依 ratio 升冪排序時不拋錯、不出現 ZMK，且比例嚴格非遞減
         res = self.db.query_games(self.conn, mode="multi", sort="ratio", order="asc")
         ratios = [i["ratio"] for i in res["items"]]
         self.assertTrue(all(r is not None for r in ratios))
         self.assertEqual(ratios, sorted(ratios))
         self.assertTrue(all(i["target_currency"] != "ZMK" for i in res["items"]))
 
-        # 單區查 ZMK 不拋錯且因無有效 USD 換算價不回傳汙染結果
         zmk_single = self.db.query_games(self.conn, mode="single", currency="ZMK")
         self.assertEqual(zmk_single["total"], 0)
 
-    def test_html_entity_boximg_and_sku_filters(self) -> None:
-        """e) HTML entity 解碼、boximg 相對路徑補全、鎖區與三幣別篩選。"""
+    def test_v2_steam_enrichment_catalog_merge_and_lucky(self) -> None:
+        """e) v2.0/v2.1 單元驗收：發行商修復、商店補錄、雙源 DLC、雙向評價/評論區間與幸運挑選。"""
+        meta_payload = self.db.get_meta(self.conn)
+        meta = meta_payload["meta"]
+        self.assertEqual(int(meta["total_games"]), 8)
+        self.assertEqual(int(meta["base_games_count"]), 7)
+        self.assertEqual(int(meta["dlc_games_count"]), 1)
+        self.assertEqual(int(meta["catalog_only_games"]), 1)
+        self.assertEqual(meta["catalog_regions"], ["TW/TWD"])
+        self.assertEqual(int(meta["steam_enriched_games"]), 4)
+        self.assertEqual(int(meta["high_rated_games"]), 3)
+        self.assertGreater(len(meta_payload["categories"]), 0)
+
+        # 驗證 DLC 與本體區分
+        dlc_item = self.db.get_game_detail(self.conn, "1067770")
+        self.assertIsNotNone(dlc_item)
+        self.assertTrue(dlc_item["is_dlc"])
+        self.assertEqual(dlc_item["parent_game_id"], "728880")
+
+        only_dlc = self.db.query_games(self.conn, mode="multi", content_type="dlc")
+        self.assertEqual([i["id"] for i in only_dlc["items"]], ["1067770"])
+        self.assertTrue(only_dlc["items"][0]["is_dlc"])
+
+        only_base = self.db.query_games(self.conn, mode="multi", content_type="game")
+        self.assertEqual(only_base["total"], 7)
+        self.assertTrue(all(not i["is_dlc"] for i in only_base["items"]))
+
+        # 好評率雙向區間與評論數雙向區間（含反向自動交換）
+        pct_range = self.db.query_games(
+            self.conn, mode="multi", min_positive_pct=75, max_positive_pct=90
+        )
+        self.assertEqual({i["id"] for i in pct_range["items"]}, {"1067770", "1094720"})
+        pct_swapped = self.db.query_games(
+            self.conn, mode="multi", min_positive_pct=90, max_positive_pct=75
+        )
+        self.assertEqual(pct_swapped["total"], pct_range["total"])
+
+        rev_range = self.db.query_games(self.conn, mode="multi", min_reviews=300, max_reviews=500)
+        self.assertEqual({i["id"] for i in rev_range["items"]}, {"1067770", "1094720"})
+        rev_swapped = self.db.query_games(self.conn, mode="multi", min_reviews=500, max_reviews=300)
+        self.assertEqual(rev_swapped["total"], rev_range["total"])
+
+        # 發行商 '883' 修復為 'Shiravune'，且搜尋 Shiravune 與 拔作島 皆命中
+        nukitashi = self.db.get_game_detail(self.conn, "2399220")
+        self.assertIsNotNone(nukitashi)
+        self.assertEqual(nukitashi["publisher"], "Shiravune")
+        self.assertEqual(nukitashi["title_zh"], "拔作島")
+        self.assertEqual(nukitashi["data_source"], "rss")
+        self.assertEqual(
+            nukitashi["steamdb_packages_url"], "https://steamdb.info/app/2399220/subs/"
+        )
+        self.assertEqual(
+            nukitashi["steam_store_url"], "https://store.steampowered.com/app/2399220/"
+        )
+
+        shira_res = self.db.query_games(self.conn, mode="multi", q="Shiravune")
+        self.assertEqual([i["id"] for i in shira_res["items"]], ["2399220"])
+        zh_res = self.db.query_games(self.conn, mode="multi", q="拔作島")
+        self.assertEqual([i["id"] for i in zh_res["items"]], ["2399220"])
+
+        # 商店目錄補錄 Persona 4 Golden：data_source='catalog' 且保留 RSS 1094720 不被覆蓋
+        p4g = self.db.get_game_detail(self.conn, "1113000_m")
+        self.assertIsNotNone(p4g)
+        self.assertEqual(p4g["data_source"], "catalog")
+        self.assertFalse(p4g["is_dlc"])
+        self.assertEqual(p4g["publisher"], "SEGA")
+        self.assertEqual(p4g["developer"], "ATLUS")
+        self.assertEqual(p4g["title_zh"], "女神異聞錄４ 黃金版")
+        self.assertEqual(p4g["steamdb_packages_url"], "https://steamdb.info/app/1113000/subs/")
+
         clive = self.db.get_game_detail(self.conn, "1094720")
+        self.assertEqual(clive["data_source"], "rss")
+        self.assertFalse(clive["is_dlc"])
         self.assertEqual(clive["title"], "Clive 'N' Wrench")
         self.assertEqual(
             clive["image_url"],
             "https://www.indiegalacdn.com/store-img_game/games/medium/1094720.jpg",
         )
 
-        locked = self.db.get_game_detail(self.conn, "99001_us")
-        self.assertEqual(locked["title"], "Heroes & Villains (US)")
-        self.assertEqual(locked["region_lock_hint"], "US_SKU")
-        self.assertEqual(locked["image_url"], "https://cdn.example.com/custom.jpg")
+        # 非 Steam / 無有效 AppID 安全連結退回搜尋頁
+        epic_game = self.db.get_game_detail(self.conn, "99001_us")
+        self.assertIsNone(epic_game["steam_appid"])
+        self.assertIsNone(epic_game["steam_store_url"])
+        self.assertTrue(
+            epic_game["steamdb_packages_url"].startswith("https://steamdb.info/search/?a=sub&q=")
+        )
+        self.assertEqual(epic_game["title"], "Heroes & Villains (US)")
+        self.assertEqual(epic_game["region_lock_hint"], "US_SKU")
+        self.assertEqual(epic_game["image_url"], "https://cdn.example.com/custom.jpg")
 
+        # 排除鎖區與三幣別
         no_locked = self.db.query_games(self.conn, mode="multi", exclude_locked_sku=True)
         self.assertNotIn("99001_us", [i["id"] for i in no_locked["items"]])
-
         no_three = self.db.query_games(self.conn, mode="multi", exclude_three_currency=True)
         self.assertNotIn("00001_ig", [i["id"] for i in no_three["items"]])
 
-        # 驗證所有允許排序鍵與 iter_export_rows 不拋例外
-        for sort_key in (
-            "ratio",
-            "target_usd",
-            "save_usd",
-            "usd_final",
-            "usd_discount_pct",
-            "twd_final",
-            "title",
-        ):
+        # 全部 10 種排序鍵皆可正常執行不報錯
+        for sort_key in self.db.ALLOWED_SORTS:
             for order in ("asc", "desc"):
                 sorted_res = self.db.query_games(
                     self.conn, mode="multi", sort=sort_key, order=order
                 )
                 self.assertGreater(sorted_res["total"], 0)
 
+        # 幸運挑選（命中與空池）
+        lucky = self.db.pick_lucky_game(self.conn, mode="multi", high_rated=True)
+        self.assertIsNotNone(lucky)
+        self.assertEqual(lucky["pool_size"], 3)
+        self.assertIn(lucky["picked"]["id"], {"1094720", "2399220", "1113000_m"})
+        self.assertIn("short_desc_zh", lucky["picked"])
+        self.assertGreaterEqual(len(lucky["reel"]), 1)
+
+        empty_lucky = self.db.pick_lucky_game(self.conn, mode="multi", q="no_such_title_xyz")
+        self.assertIsNone(empty_lucky)
+
         exported = list(self.db.iter_export_rows(self.conn, mode="multi"))
-        self.assertEqual(len(exported), 5)
+        self.assertEqual(len(exported), 8)
 
 
 class TestRealDatabaseIntegration(unittest.TestCase):
-    """驗證真實建庫產出 data/indiegala.db 的完整資料、FTS5 搜尋與檢核樣本。"""
+    """驗證真實建庫產出 data/indiegala.db 的 v2.0 完整資料、搜尋、篩選與防呆回歸。"""
 
     def setUp(self) -> None:
         self.assertTrue(
@@ -512,20 +824,243 @@ class TestRealDatabaseIntegration(unittest.TestCase):
     def tearDown(self) -> None:
         self.conn.close()
 
-    def test_real_db_counts_and_meta(self) -> None:
+    def test_real_db_counts_catalog_and_meta(self) -> None:
         meta_payload = self.db.get_meta(self.conn)
         meta = meta_payload["meta"]
         currencies = meta_payload["currencies"]
+        categories = meta_payload["categories"]
 
-        self.assertGreaterEqual(int(meta["total_games"]), 9000, "真實全站商品數應約 9,387 筆")
+        self.assertGreaterEqual(int(meta["total_games"]), 13000, "含商店全目錄補錄應達 13,000+ 款")
+        self.assertGreater(int(meta["base_games_count"]), 9000, "本體遊戲應 > 9,000 款")
+        self.assertGreater(int(meta["dlc_games_count"]), 1500, "DLC 內容應 > 1,500 款")
+        self.assertEqual(
+            int(meta["base_games_count"]) + int(meta["dlc_games_count"]),
+            int(meta["total_games"]),
+            "base_games_count + dlc_games_count 必須等於 total_games",
+        )
+        self.assertGreaterEqual(int(meta["catalog_only_games"]), 3000, "商店補錄非 RSS 商品應 ≥ 3,000 款")
+        self.assertIsInstance(meta["catalog_regions"], list)
+        self.assertGreaterEqual(len(meta["catalog_regions"]), 1, "應至少有一個已掃描商店目錄地區")
         self.assertEqual(len(currencies), 109, "資料庫應包含完整 109 種幣別")
         self.assertGreater(int(meta["total_prices"]), 500000)
         self.assertGreater(float(meta["twd_rate"]), 20.0)
+        self.assertGreaterEqual(int(meta["steam_enriched_games"]), 9000)
+        self.assertGreaterEqual(int(meta["high_rated_games"]), 1500)
+
+        # 驗證 categories 精選類型結構與 SVG icon key 合法性
+        self.assertGreaterEqual(len(categories), 20)
+        valid_icons = set(self.db.TAG_ICON_MAP.values()) | {"tag"}
+        for cat in categories:
+            self.assertIsInstance(cat["tag_id"], int)
+            self.assertGreater(cat["tag_id"], 0)
+            self.assertTrue(bool(cat["name"]))
+            self.assertGreater(int(cat["count"]), 0)
+            self.assertIn(cat["icon"], valid_icons)
 
         cur_by_code = {c["currency"]: c for c in currencies}
         self.assertFalse(bool(cur_by_code["RUB"]["default_selected"]))
         self.assertIsNone(cur_by_code["ZMK"]["usd_rate"])
         self.assertTrue(bool(cur_by_code["ZMK"]["is_anomaly_fx"]))
+
+    def test_real_shiravune_publisher_fix_and_zh_search(self) -> None:
+        """驗證 Shiravune 發行商數字 ID 修復（≥ 50 款）與繁中譯名搜尋。"""
+        shira = self.db.query_games(self.conn, mode="multi", q="Shiravune", page_size=200)
+        self.assertGreaterEqual(
+            shira["total"], 50, f"q=Shiravune 應命中 ≥ 50 款，實際 {shira['total']}"
+        )
+        by_id = {i["id"]: i for i in shira["items"]}
+        for gid in ("2399220", "2614070"):
+            self.assertIn(gid, by_id, f"q=Shiravune 遺漏 {gid}")
+            self.assertNotEqual(by_id[gid]["publisher"], "883")
+            self.assertIn("shiravune", by_id[gid]["publisher"].lower())
+
+        # 全庫不得殘留 publisher='883'
+        rem_883 = self.conn.execute(
+            "SELECT COUNT(*) FROM games WHERE publisher = '883'"
+        ).fetchone()[0]
+        self.assertEqual(rem_883, 0, "全庫不應再殘留未修復的 publisher='883'")
+
+        # 繁中譯名搜尋驗證
+        bug_fables = self.db.query_games(self.conn, mode="multi", q="蟲蟲寓言", page_size=50)
+        self.assertIn("1082710", [i["id"] for i in bug_fables["items"]])
+
+        war_mongrels = self.db.query_games(self.conn, mode="multi", q="被遺忘的我們", page_size=50)
+        self.assertIn("1101790", [i["id"] for i in war_mongrels["items"]])
+
+    def test_real_catalog_persona_enrichment(self) -> None:
+        """驗證商店全目錄補齊：Persona 系列 ≥ 10 款、data_source='catalog' 與 Steam/SteamDB 欄位。"""
+        persona = self.db.query_games(self.conn, mode="multi", q="Persona", page_size=100)
+        self.assertGreaterEqual(
+            persona["total"], 10, f"q=Persona 應命中 ≥ 10 款，實際 {persona['total']}"
+        )
+        by_id = {i["id"]: i for i in persona["items"]}
+        for gid, appid in (("1113000_m", 1113000), ("1382330_m", 1382330)):
+            self.assertIn(gid, by_id, f"q=Persona 遺漏 {gid}")
+            row = by_id[gid]
+            self.assertEqual(row["data_source"], "catalog")
+            self.assertEqual(row["steam_appid"], appid)
+            self.assertIsNotNone(row["steam_positive_pct"])
+            self.assertGreater(int(row["steam_review_count"]), 0)
+            self.assertEqual(
+                row["steamdb_packages_url"], f"https://steamdb.info/app/{appid}/subs/"
+            )
+
+        zh_persona = self.db.query_games(self.conn, mode="multi", q="女神異聞錄", page_size=50)
+        self.assertGreaterEqual(zh_persona["total"], 5)
+
+    def test_real_steamdb_package_links(self) -> None:
+        """驗證有效 Steam AppID 回傳 /app/<appid>/subs/，無效/非 Steam 安全退回搜尋頁。"""
+        for gid in ("1094720", "2399220"):
+            detail = self.db.get_game_detail(self.conn, gid)
+            self.assertIsNotNone(detail)
+            self.assertEqual(detail["steam_appid"], int(gid))
+            self.assertEqual(
+                detail["steamdb_packages_url"], f"https://steamdb.info/app/{gid}/subs/"
+            )
+            self.assertEqual(
+                detail["steam_store_url"], f"https://store.steampowered.com/app/{gid}/"
+            )
+
+        non_steam_rows = self.conn.execute(
+            "SELECT id FROM games WHERE steam_appid IS NULL LIMIT 5"
+        ).fetchall()
+        self.assertGreater(len(non_steam_rows), 0)
+        for row in non_steam_rows:
+            detail = self.db.get_game_detail(self.conn, row["id"])
+            self.assertIsNotNone(detail)
+            self.assertIsNone(detail["steam_store_url"])
+            self.assertTrue(
+                detail["steamdb_packages_url"].startswith("https://steamdb.info/search/?a=sub&q="),
+                f"無有效 AppID 商品 {row['id']} 應退回安全 SteamDB 搜尋連結，實際：{detail['steamdb_packages_url']}",
+            )
+
+    def test_real_dual_range_filters_strict_bounds(self) -> None:
+        """驗證雙頭拉桿區間篩選：min_ratio/max_ratio 與 min_usd/max_usd 嚴格閉區間。"""
+        ratio_res = self.db.query_games(
+            self.conn, mode="multi", min_ratio=0.25, max_ratio=0.35, page_size=200
+        )
+        self.assertGreater(ratio_res["total"], 0)
+        for item in ratio_res["items"]:
+            self.assertGreaterEqual(float(item["ratio"]), 0.25)
+            self.assertLessEqual(float(item["ratio"]), 0.35)
+
+        usd_res = self.db.query_games(
+            self.conn, mode="multi", min_usd=10.0, max_usd=30.0, page_size=200
+        )
+        self.assertGreater(usd_res["total"], 0)
+        for item in usd_res["items"]:
+            self.assertGreaterEqual(float(item["usd_final"]), 10.0)
+            self.assertLessEqual(float(item["usd_final"]), 30.0)
+
+        # 上下限反傳應自動正規化交換
+        swapped = self.db.query_games(
+            self.conn, mode="multi", min_ratio=0.35, max_ratio=0.25, page_size=20
+        )
+        self.assertEqual(swapped["total"], ratio_res["total"])
+
+    def test_real_v21_positive_reviews_ranges_and_dlc_filter(self) -> None:
+        """驗證 v2.1 好評率雙向區間、評論數雙向區間與雙源本體/DLC 精準篩選。"""
+        # 1. 好評率雙向區間 [70, 85] 與反向交換
+        pct_res = self.db.query_games(
+            self.conn, mode="multi", min_positive_pct=70, max_positive_pct=85, page_size=100
+        )
+        self.assertGreater(pct_res["total"], 100)
+        for item in pct_res["items"]:
+            self.assertIsNotNone(item["steam_positive_pct"])
+            self.assertGreaterEqual(int(item["steam_positive_pct"]), 70)
+            self.assertLessEqual(int(item["steam_positive_pct"]), 85)
+        pct_swapped = self.db.query_games(
+            self.conn, mode="multi", min_positive_pct=85, max_positive_pct=70, page_size=10
+        )
+        self.assertEqual(pct_swapped["total"], pct_res["total"])
+
+        # 2. 評論數雙向區間 [50, 500] 與僅設 max_reviews=200（須含 steam_appid）
+        rev_res = self.db.query_games(
+            self.conn, mode="multi", min_reviews=50, max_reviews=500, page_size=100
+        )
+        self.assertGreater(rev_res["total"], 100)
+        for item in rev_res["items"]:
+            self.assertIsNotNone(item["steam_appid"])
+            self.assertGreaterEqual(int(item["steam_review_count"]), 50)
+            self.assertLessEqual(int(item["steam_review_count"]), 500)
+        rev_swapped = self.db.query_games(
+            self.conn, mode="multi", min_reviews=500, max_reviews=50, page_size=10
+        )
+        self.assertEqual(rev_swapped["total"], rev_res["total"])
+
+        max_rev_only = self.db.query_games(
+            self.conn, mode="multi", max_reviews=200, page_size=100
+        )
+        self.assertGreater(max_rev_only["total"], 100)
+        for item in max_rev_only["items"]:
+            self.assertIsNotNone(item["steam_appid"])
+            self.assertLessEqual(int(item["steam_review_count"]), 200)
+
+        # 3. 本體 / DLC 精準篩選與指定樣本驗證
+        for dlc_id in ("1067770", "1004916"):
+            detail = self.db.get_game_detail(self.conn, dlc_id)
+            self.assertIsNotNone(detail, f"實庫缺少 DLC 樣本 {dlc_id}")
+            self.assertTrue(detail["is_dlc"], f"{dlc_id} 應為 DLC (is_dlc=True)")
+        for base_id in ("1094720", "1113000_m"):
+            detail = self.db.get_game_detail(self.conn, base_id)
+            self.assertIsNotNone(detail, f"實庫缺少本體樣本 {base_id}")
+            self.assertFalse(detail["is_dlc"], f"{base_id} 應為本體 (is_dlc=False)")
+
+        dlc_res = self.db.query_games(self.conn, mode="multi", content_type="dlc", page_size=100)
+        self.assertGreater(dlc_res["total"], 1000)
+        for item in dlc_res["items"]:
+            self.assertTrue(item["is_dlc"])
+
+        game_res = self.db.query_games(self.conn, mode="multi", content_type="game", page_size=100)
+        self.assertGreater(game_res["total"], 5000)
+        for item in game_res["items"]:
+            self.assertFalse(item["is_dlc"])
+
+    def test_real_high_rated_sorts_tags_and_lucky(self) -> None:
+        """驗證高評價推薦、排序（review_pct/value_score）、類型標籤與幸運挑選。"""
+        hr_res = self.db.query_games(
+            self.conn, mode="multi", high_rated=True, sort="review_pct", order="desc", page_size=100
+        )
+        self.assertGreater(hr_res["total"], 100)
+        pcts = []
+        for item in hr_res["items"]:
+            self.assertIsNotNone(item["steam_positive_pct"])
+            self.assertGreaterEqual(int(item["steam_positive_pct"]), 85)
+            self.assertGreaterEqual(int(item["steam_review_count"]), 100)
+            pcts.append(int(item["steam_positive_pct"]))
+        self.assertEqual(pcts, sorted(pcts, reverse=True))
+
+        val_res = self.db.query_games(
+            self.conn, mode="multi", high_rated=True, sort="value_score", order="desc", page_size=50
+        )
+        self.assertGreater(val_res["total"], 0)
+        self.assertIsNotNone(val_res["items"][0]["steam_positive_pct"])
+
+        # 類型標籤單選與交集篩選
+        categories = self.db.get_meta(self.conn)["categories"]
+        tag_id = int(categories[0]["tag_id"])
+        tagged = self.db.query_games(self.conn, mode="multi", tags=[tag_id], page_size=30)
+        self.assertGreater(tagged["total"], 0)
+        for item in tagged["items"][:10]:
+            has_tag = self.conn.execute(
+                "SELECT 1 FROM game_tags WHERE game_id = ? AND tag_id = ?",
+                (item["id"], tag_id),
+            ).fetchone()
+            self.assertIsNotNone(has_tag, f"遊戲 {item['id']} 缺少篩選的 tag_id={tag_id}")
+
+        # 幸運挑選 pool_size 必須與 query_games total 一致
+        lucky = self.db.pick_lucky_game(self.conn, mode="multi", high_rated=True, max_ratio=0.5)
+        expected_pool = self.db.query_games(
+            self.conn, mode="multi", high_rated=True, max_ratio=0.5, page_size=1
+        )["total"]
+        self.assertIsNotNone(lucky)
+        self.assertEqual(lucky["pool_size"], expected_pool)
+        self.assertGreater(len(lucky["reel"]), 0)
+        self.assertLessEqual(len(lucky["reel"]), 12)
+
+        self.assertIsNone(
+            self.db.pick_lucky_game(self.conn, mode="multi", q="__nonexistent_lucky_pool_99999__")
+        )
 
     def test_real_port_royale_4_ars_ban_and_no_rub_in_default(self) -> None:
         pr4 = self.db.get_game_detail(self.conn, "1024650")
@@ -539,7 +1074,6 @@ class TestRealDatabaseIntegration(unittest.TestCase):
         self.assertNotEqual(pr4_item["target_currency"], "ARS")
         self.assertNotEqual(pr4_item["target_currency"], "RUB")
 
-        # 預設前 200 筆多區結果完全不可出現 RUB
         top_multi = self.db.query_games(self.conn, mode="multi", page_size=200)
         self.assertEqual(len(top_multi["items"]), 200)
         for item in top_multi["items"]:
@@ -567,7 +1101,6 @@ class TestRealDatabaseIntegration(unittest.TestCase):
             self.assertEqual(row["target_currency"], "UAH")
             self.assertAlmostEqual(float(row["target_local"]), expected_uah, places=2)
             self.assertLessEqual(float(row["ratio"]), 0.35)
-            # 驗證 ratio 計算精度一致
             expected_ratio = float(row["target_usd"]) / float(row["usd_final"])
             self.assertAlmostEqual(float(row["ratio"]), expected_ratio, places=3)
 
@@ -592,8 +1125,7 @@ class TestRealDatabaseIntegration(unittest.TestCase):
         self.assertGreater(single_res["total"], 0)
         self.assertLess(single_ms, 500.0, f"單區 UAH 查詢過慢：{single_ms:.1f}ms")
 
-        # 特殊字元 / FTS5 保留字不得觸發語法例外
-        for tricky_q in ("Clive 'N' Wrench", "OR NOT AND", 'foo:bar', '"unclosed', "C++", "***"):
+        for tricky_q in ("Clive 'N' Wrench", "OR NOT AND", "foo:bar", '"unclosed', "C++", "***"):
             r = self.db.query_games(self.conn, mode="multi", q=tricky_q, page_size=5)
             self.assertIsInstance(r["items"], list)
 
@@ -640,7 +1172,7 @@ class TestRealDatabaseIntegration(unittest.TestCase):
 
 
 class TestServerE2E(unittest.TestCase):
-    """啟動真實 server.py 程序進行端到端 HTTP API、CSV 與資安驗證。"""
+    """啟動真實 server.py 程序進行端到端 v2.0 HTTP API、CSV 與資安驗證。"""
 
     proc: subprocess.Popen | None = None
     port: int = 0
@@ -668,7 +1200,6 @@ class TestServerE2E(unittest.TestCase):
             text=True,
         )
 
-        # 等待伺服器就緒（最長 10 秒）
         deadline = time.time() + 10.0
         last_err: Exception | None = None
         while time.time() < deadline:
@@ -730,7 +1261,7 @@ class TestServerE2E(unittest.TestCase):
         finally:
             conn.close()
 
-    def test_api_meta(self) -> None:
+    def test_api_meta_v2(self) -> None:
         status, headers, data = self._get_json("/api/meta")
         self.assertEqual(status, 200)
         self.assertIn("application/json", headers.get("content-type", ""))
@@ -738,6 +1269,22 @@ class TestServerE2E(unittest.TestCase):
         self.assertEqual(len(data["currencies"]), 109)
         rub = next(c for c in data["currencies"] if c["currency"] == "RUB")
         self.assertFalse(bool(rub["default_selected"]))
+
+        meta = data["meta"]
+        self.assertGreaterEqual(int(meta["total_games"]), 13000)
+        self.assertGreater(int(meta["base_games_count"]), 9000)
+        self.assertGreater(int(meta["dlc_games_count"]), 1500)
+        self.assertEqual(
+            int(meta["base_games_count"]) + int(meta["dlc_games_count"]),
+            int(meta["total_games"]),
+        )
+        self.assertGreaterEqual(int(meta["catalog_only_games"]), 3000)
+        self.assertIsInstance(meta["catalog_regions"], list)
+        self.assertGreaterEqual(len(meta["catalog_regions"]), 1)
+        self.assertGreaterEqual(int(meta["steam_enriched_games"]), 9000)
+        self.assertGreaterEqual(int(meta["high_rated_games"]), 1500)
+        self.assertIsInstance(data.get("categories"), list)
+        self.assertGreaterEqual(len(data["categories"]), 20)
 
     def test_api_games_ukraine_benchmark(self) -> None:
         query = urlencode(
@@ -759,26 +1306,171 @@ class TestServerE2E(unittest.TestCase):
             self.assertAlmostEqual(float(by_id[gid]["target_local"]), uah_val, places=2)
             self.assertLessEqual(float(by_id[gid]["ratio"]), 0.35)
 
+    def test_api_games_v2_search_ranges_ratings_and_tags(self) -> None:
+        # 1. Shiravune & 繁中譯名 & Persona 商店補錄
+        st, _, shira = self._get_json("/api/games?q=Shiravune&page_size=200")
+        self.assertEqual(st, 200)
+        self.assertGreaterEqual(shira["total"], 50)
+        shira_by_id = {i["id"]: i for i in shira["items"]}
+        self.assertIn("2399220", shira_by_id)
+        self.assertIn("2614070", shira_by_id)
+        self.assertNotEqual(shira_by_id["2399220"]["publisher"], "883")
+
+        st, _, zh_bug = self._get_json(f"/api/games?{urlencode({'q': '蟲蟲寓言'})}")
+        self.assertEqual(st, 200)
+        self.assertIn("1082710", [i["id"] for i in zh_bug["items"]])
+
+        st, _, persona = self._get_json("/api/games?q=Persona&page_size=100")
+        self.assertEqual(st, 200)
+        self.assertGreaterEqual(persona["total"], 10)
+        p_by_id = {i["id"]: i for i in persona["items"]}
+        self.assertIn("1113000_m", p_by_id)
+        self.assertIn("1382330_m", p_by_id)
+        self.assertEqual(p_by_id["1113000_m"]["data_source"], "catalog")
+        self.assertEqual(
+            p_by_id["1113000_m"]["steamdb_packages_url"],
+            "https://steamdb.info/app/1113000/subs/",
+        )
+
+        # 2. 雙頭拉桿區間篩選（嚴格閉區間）
+        st, _, ratio_data = self._get_json(
+            "/api/games?min_ratio=0.25&max_ratio=0.35&page_size=100"
+        )
+        self.assertEqual(st, 200)
+        self.assertGreater(ratio_data["total"], 0)
+        for item in ratio_data["items"]:
+            self.assertGreaterEqual(float(item["ratio"]), 0.25)
+            self.assertLessEqual(float(item["ratio"]), 0.35)
+
+        st, _, usd_data = self._get_json("/api/games?min_usd=10&max_usd=30&page_size=100")
+        self.assertEqual(st, 200)
+        self.assertGreater(usd_data["total"], 0)
+        for item in usd_data["items"]:
+            self.assertGreaterEqual(float(item["usd_final"]), 10.0)
+            self.assertLessEqual(float(item["usd_final"]), 30.0)
+
+        # 3. 高評價推薦與排序（review_pct / value_score）
+        st, _, hr_data = self._get_json(
+            "/api/games?high_rated=1&sort=review_pct&order=desc&page_size=50"
+        )
+        self.assertEqual(st, 200)
+        self.assertGreater(hr_data["total"], 0)
+        for item in hr_data["items"]:
+            self.assertGreaterEqual(int(item["steam_positive_pct"]), 85)
+            self.assertGreaterEqual(int(item["steam_review_count"]), 100)
+
+        st, _, val_data = self._get_json(
+            "/api/games?high_rated=1&sort=value_score&order=desc&page_size=20"
+        )
+        self.assertEqual(st, 200)
+        self.assertGreater(val_data["total"], 0)
+
+        # 4. 類型分類篩選
+        _, _, meta_data = self._get_json("/api/meta")
+        first_tag = meta_data["categories"][0]["tag_id"]
+        st, _, tag_data = self._get_json(f"/api/games?tags={first_tag}&page_size=20")
+        self.assertEqual(st, 200)
+        self.assertGreater(tag_data["total"], 0)
+
+        # 5. v2.1 好評率雙向區間、評論數雙向區間與本體/DLC 篩選
+        st, _, pct_data = self._get_json(
+            "/api/games?min_positive_pct=70&max_positive_pct=85&page_size=50"
+        )
+        self.assertEqual(st, 200)
+        self.assertGreater(pct_data["total"], 0)
+        for item in pct_data["items"]:
+            self.assertGreaterEqual(int(item["steam_positive_pct"]), 70)
+            self.assertLessEqual(int(item["steam_positive_pct"]), 85)
+
+        st, _, rev_data = self._get_json("/api/games?min_reviews=50&max_reviews=500&page_size=50")
+        self.assertEqual(st, 200)
+        self.assertGreater(rev_data["total"], 0)
+        for item in rev_data["items"]:
+            self.assertIsNotNone(item["steam_appid"])
+            self.assertGreaterEqual(int(item["steam_review_count"]), 50)
+            self.assertLessEqual(int(item["steam_review_count"]), 500)
+
+        st, _, dlc_data = self._get_json("/api/games?content_type=dlc&page_size=50")
+        self.assertEqual(st, 200)
+        self.assertGreater(dlc_data["total"], 1000)
+        self.assertTrue(all(item["is_dlc"] for item in dlc_data["items"]))
+
+        st, _, base_data = self._get_json("/api/games?content_type=game&page_size=50")
+        self.assertEqual(st, 200)
+        self.assertGreater(base_data["total"], 5000)
+        self.assertTrue(all(not item["is_dlc"] for item in base_data["items"]))
+
+    def test_api_lucky_hit_and_empty(self) -> None:
+        """驗證 GET /api/lucky 命中池（含 DLC 篩選）與空池皆正常回傳 200 OK。"""
+        st, headers, hit = self._get_json("/api/lucky?high_rated=1&max_ratio=0.5")
+        self.assertEqual(st, 200)
+        self.assertEqual(headers.get("cache-control"), "no-store")
+        self.assertGreater(int(hit["pool_size"]), 0)
+        self.assertIsInstance(hit["picked"], dict)
+        self.assertIn("steamdb_packages_url", hit["picked"])
+        self.assertIn("data_source", hit["picked"])
+        self.assertIn("is_dlc", hit["picked"])
+        self.assertIsInstance(hit["reel"], list)
+        self.assertGreater(len(hit["reel"]), 0)
+        self.assertLessEqual(len(hit["reel"]), 12)
+
+        st_dlc, _, hit_dlc = self._get_json("/api/lucky?content_type=dlc")
+        self.assertEqual(st_dlc, 200)
+        self.assertGreater(int(hit_dlc["pool_size"]), 0)
+        self.assertTrue(hit_dlc["picked"]["is_dlc"])
+
+        st_empty, _, empty = self._get_json("/api/lucky?q=__no_matching_game_999999__")
+        self.assertEqual(st_empty, 200)
+        self.assertEqual(int(empty["pool_size"]), 0)
+        self.assertIsNone(empty["picked"])
+        self.assertEqual(empty["reel"], [])
+
     def test_api_game_detail_and_error_handling(self) -> None:
         status, _, detail = self._get_json("/api/games/1094720")
         self.assertEqual(status, 200)
         self.assertEqual(detail["id"], "1094720")
         self.assertEqual(detail["title"], "Clive 'N' Wrench")
+        self.assertFalse(detail["is_dlc"])
+        self.assertEqual(detail["steamdb_packages_url"], "https://steamdb.info/app/1094720/subs/")
         self.assertIsInstance(detail["prices"], list)
         self.assertGreaterEqual(len(detail["prices"]), 100)
+
+        st_dlc, _, dlc_detail = self._get_json("/api/games/1067770")
+        self.assertEqual(st_dlc, 200)
+        self.assertTrue(dlc_detail["is_dlc"])
+
+        st_p4, _, p4_detail = self._get_json("/api/games/1113000_m")
+        self.assertEqual(st_p4, 200)
+        self.assertEqual(p4_detail["data_source"], "catalog")
+        self.assertFalse(p4_detail["is_dlc"])
+        self.assertEqual(
+            p4_detail["steamdb_packages_url"], "https://steamdb.info/app/1113000/subs/"
+        )
 
         status_404, _, err_404 = self._get_json("/api/games/__does_not_exist_999__")
         self.assertEqual(status_404, 404)
         self.assertIn("error", err_404)
 
-        status_400, _, err_400 = self._get_json("/api/games?page=not_int")
-        self.assertEqual(status_400, 400)
-        self.assertIn("error", err_400)
+        for bad_url in (
+            "/api/games?page=not_int",
+            "/api/games?sort=DROP_TABLE",
+            "/api/games?min_ratio=-0.1",
+            "/api/games?min_ratio=not_float",
+            "/api/games?min_positive_pct=101",
+            "/api/games?max_positive_pct=120",
+            "/api/games?min_reviews=-1",
+            "/api/games?max_reviews=-5",
+            "/api/games?content_type=invalid",
+            "/api/games?tags=abc",
+            "/api/games?tags=0",
+            "/api/lucky?tags=-5",
+            "/api/lucky?content_type=bad",
+        ):
+            st_bad, _, err_body = self._get_json(bad_url)
+            self.assertEqual(st_bad, 400, f"{bad_url} 應回 400，實際 {st_bad}")
+            self.assertIn("error", err_body)
 
-        status_400_sort, _, _ = self._get_json("/api/games?sort=DROP_TABLE")
-        self.assertEqual(status_400_sort, 400)
-
-    def test_api_export_csv_bom_and_columns(self) -> None:
+    def test_api_export_csv_bom_and_v2_columns(self) -> None:
         status, headers, raw = self._get_raw(
             "/api/export.csv?mode=single&currency=UAH&max_ratio=0.35"
         )
@@ -788,10 +1480,51 @@ class TestServerE2E(unittest.TestCase):
         self.assertTrue(raw.startswith(b"\xef\xbb\xbf"), "CSV 必須以 UTF-8 BOM (EF BB BF) 開頭")
 
         text = raw.decode("utf-8-sig")
-        rows = list(csv.DictReader(io.StringIO(text)))
+        reader = csv.DictReader(io.StringIO(text))
+        fieldnames = set(reader.fieldnames or [])
+        required_v2_cols = {
+            "商品ID",
+            "遊戲名稱",
+            "繁中譯名",
+            "發行商",
+            "開發商",
+            "Steam好評率(%)",
+            "Steam評論數",
+            "Steam評價",
+            "類型標籤",
+            "內容類型",
+            "SteamDB Packages連結",
+            "資料來源",
+        }
+        self.assertTrue(
+            required_v2_cols.issubset(fieldnames),
+            f"CSV 缺少 v2.0/v2.1 欄位：{required_v2_cols - fieldnames}",
+        )
+
+        rows = list(reader)
         self.assertGreaterEqual(len(rows), 3)
         ids = {r["商品ID"] for r in rows}
         self.assertTrue({"1094720", "1101790", "1082710"}.issubset(ids))
+        clive_row = next(r for r in rows if r["商品ID"] == "1094720")
+        self.assertEqual(clive_row["內容類型"], "本體")
+
+        # 驗證商店補錄商品匯出之資料來源欄位為 catalog 且內容類型為本體
+        st_p, _, raw_p = self._get_raw("/api/export.csv?q=Persona")
+        self.assertEqual(st_p, 200)
+        p_rows = list(csv.DictReader(io.StringIO(raw_p.decode("utf-8-sig"))))
+        p4_row = next(r for r in p_rows if r["商品ID"] == "1113000_m")
+        self.assertEqual(p4_row["資料來源"], "catalog")
+        self.assertEqual(p4_row["內容類型"], "本體")
+        self.assertEqual(
+            p4_row["SteamDB Packages連結"], "https://steamdb.info/app/1113000/subs/"
+        )
+
+        # 驗證 DLC 商品匯出之內容類型欄位為 DLC
+        st_d, _, raw_d = self._get_raw("/api/export.csv?q=1067770")
+        self.assertEqual(st_d, 200)
+        d_rows = list(csv.DictReader(io.StringIO(raw_d.decode("utf-8-sig"))))
+        dlc_row = next(r for r in d_rows if r["商品ID"] == "1067770")
+        self.assertEqual(dlc_row["內容類型"], "DLC")
 
     def test_static_files_and_path_traversal_protection(self) -> None:
         for path, expected_mime in (
@@ -844,7 +1577,7 @@ class TestServerE2E(unittest.TestCase):
 
 
 class TestFrontendModernWebCompliance(unittest.TestCase):
-    """驗證 static/index.html、style.css、app.js 的現代網頁標準與 XSS 防護。"""
+    """驗證 static/index.html、style.css、app.js 的 v2.0 現代規範、純 SVG 美術、Liquid Glass 與 XSS 防護。"""
 
     def setUp(self) -> None:
         self.index_path = STATIC_DIR / "index.html"
@@ -853,97 +1586,224 @@ class TestFrontendModernWebCompliance(unittest.TestCase):
         for p in (self.index_path, self.css_path, self.js_path):
             self.assertTrue(p.is_file(), f"缺少前端檔案：{p}")
         self.html = self.index_path.read_text(encoding="utf-8")
+        self.html_no_comments = re.sub(r"<!--.*?-->", "", self.html, flags=re.DOTALL)
         self.css = self.css_path.read_text(encoding="utf-8")
+        self.css_no_comments = re.sub(r"/\*.*?\*/", "", self.css, flags=re.DOTALL)
         self.js = self.js_path.read_text(encoding="utf-8")
 
-    def test_html_modern_standards_and_offline(self) -> None:
+    def test_html_modern_standards_svg_sprite_and_offline(self) -> None:
         # <meta name="color-scheme" content="light dark">
         self.assertRegex(
-            self.html,
+            self.html_no_comments,
             r'<meta\b[^>]*name=["\']color-scheme["\'][^>]*content=["\']light dark["\']',
-            "index.html 缺少 <meta name=\"color-scheme\" content=\"light dark\">",
         )
         # sortable-table 容器與語意標籤
-        self.assertIn('role="region"', self.html)
-        self.assertIn('tabindex="0"', self.html)
-        self.assertIn("<caption", self.html)
-        self.assertIn('role="status"', self.html)
-        # Invoker Commands 排序按鈕
+        self.assertIn('role="region"', self.html_no_comments)
+        self.assertIn('tabindex="0"', self.html_no_comments)
+        self.assertIn("<caption", self.html_no_comments)
+        self.assertIn('role="status"', self.html_no_comments)
+        self.assertRegex(self.html_no_comments, r'<button\b[^>]*command=["\']--sort["\']')
+        self.assertRegex(self.html_no_comments, r'<button\b[^>]*commandfor=["\'][^"\']+["\']')
+
+        # 兩個原生 dialog（詳情與幸運挑選）+ closedby="any" + aria-labelledby
+        dialogs = re.findall(r"<dialog\b[^>]*>", self.html_no_comments)
+        self.assertGreaterEqual(len(dialogs), 2, "應包含詳情與幸運挑選兩個原生 <dialog>")
+        for dlg in dialogs:
+            self.assertRegex(dlg, r'closedby=["\']any["\']')
+            self.assertRegex(dlg, r'aria-labelledby=["\'][^"\']+["\']')
+
+        # 4 組雙頭原生 <input type="range">（共 8 顆滑塊）+ aria-label + aria-valuetext
+        for rid in (
+            "ratio-min-range",
+            "ratio-max-range",
+            "usd-min-range",
+            "usd-max-range",
+            "positive-min-range",
+            "positive-max-range",
+            "reviews-min-range",
+            "reviews-max-range",
+        ):
+            m = re.search(rf"<input\b[^>]*\bid=[\"']{rid}[\"'][^>]*>", self.html_no_comments, re.DOTALL)
+            self.assertIsNotNone(m, f"缺少原生雙頭拉桿 #{rid}")
+            tag = m.group(0)
+            self.assertRegex(tag, r'type=["\']range["\']')
+            self.assertIn("aria-label=", tag)
+            self.assertIn("aria-valuetext=", tag)
+
+        # 內容類型分段器、進階篩選收折與 Active Filter Chips、全局 Apple 26 Liquid Glass Tooltip
+        self.assertIn('data-content-type="game"', self.html_no_comments)
+        self.assertIn('data-content-type="dlc"', self.html_no_comments)
         self.assertRegex(
-            self.html,
-            r'<button\b[^>]*command=["\']--sort["\']',
-            "排序欄標題應使用 <button command=\"--sort\">",
+            self.html_no_comments,
+            r'<div\b[^>]*\bid=["\']glass-tooltip["\'][^>]*role=["\']tooltip["\'][^>]*popover=["\']manual["\']',
+            "缺少全局 Liquid Glass Tooltip <div id=\"glass-tooltip\" role=\"tooltip\" popover=\"manual\">",
         )
-        self.assertRegex(
-            self.html,
-            r'<button\b[^>]*commandfor=["\'][^"\']+["\']',
-            "排序按鈕應設定 commandfor 屬性",
+        self.assertIn("data-tooltip=", self.html_no_comments)
+        self.assertEqual(
+            re.findall(r"<[a-z][^>]*\stitle=[\"']", self.html_no_comments, re.IGNORECASE),
+            [],
+            "index.html 不應殘留會彈出黑框的瀏覽器原生 title 屬性",
         )
-        # 原生 dialog + closedby="any" + aria-labelledby
-        self.assertRegex(
-            self.html,
-            r'<dialog\b[^>]*closedby=["\']any["\']',
-            "詳情彈窗應使用 <dialog closedby=\"any\">",
+
+        # 純 SVG Sprite (<symbol> / <use>) 完整一致性與 24 類分類圖示對齊 db.py
+        import db  # noqa: E402
+
+        symbols = set(re.findall(r'<symbol\b[^>]*\bid=["\']([^"\']+)["\']', self.html_no_comments))
+        self.assertGreaterEqual(len(symbols), 40, "應具備完整純 SVG Sprite 符號庫")
+        html_uses = set(re.findall(r'<use\b[^>]*\bhref=["\']#([^"\']+)["\']', self.html_no_comments))
+        js_uses = set(re.findall(r"svgIcon\(['\"](ig-[a-z0-9_-]+)['\"]", self.js))
+        missing_syms = (html_uses | js_uses) - symbols
+        self.assertEqual(missing_syms, set(), f"引用了未定義的 SVG symbol：{missing_syms}")
+
+        required_cat_syms = {f"ig-cat-{k}" for k in set(db.TAG_ICON_MAP.values()) | {"tag"}}
+        self.assertTrue(
+            required_cat_syms.issubset(symbols),
+            f"缺少分類 SVG symbol：{required_cat_syms - symbols}",
         )
-        self.assertRegex(
-            self.html,
-            r'<dialog\b[^>]*aria-labelledby=["\'][^"\']+["\']',
-            "詳情彈窗應設定 aria-labelledby",
-        )
-        # 零外部 CDN
+
+        # HTML / JS DOM ID 100% 吻合
+        html_ids = set(re.findall(r'\bid=["\']([^"\']+)["\']', self.html_no_comments))
+        js_ids = set(re.findall(r"getElementById\(['\"]([^'\"]+)['\"]\)", self.js))
+        self.assertEqual(js_ids - html_ids, set(), f"app.js 引用了不存在的 DOM ID：{js_ids - html_ids}")
+
+        # 強化低耗能純 SVG 動態幾何背景（等距網格 + ≥14 個立體幾何體、零 <filter>/feGaussianBlur）
+        self.assertIn('class="bg-geo-layer"', self.html_no_comments)
+        self.assertIn("bg-geo-grid-svg", self.html_no_comments)
+        geo_shapes = re.findall(r'class="[^"]*\bbg-geo-shape\b', self.html_no_comments)
+        self.assertGreaterEqual(len(geo_shapes), 14, f"幾何背景應具 ≥14 個純 SVG 幾何體，實際 {len(geo_shapes)}")
         self.assertNotRegex(
-            self.html,
+            self.html_no_comments,
+            r"<(?:filter|feGaussianBlur)\b",
+            "幾何背景嚴禁使用高耗能 SVG <filter> / feGaussianBlur",
+        )
+
+        # 經典指尖熱點純 SVG 箭頭／小手游標（不可殘留舊版怪異虛線大圓環）
+        self.assertIn("fx-cursor-arrow", self.html_no_comments)
+        self.assertIn("fx-cursor-hand", self.html_no_comments)
+        self.assertNotIn("fx-cursor-ring", self.html_no_comments)
+
+        # 零外部 CDN 與零 emoji 替代美術
+        self.assertNotRegex(
+            self.html_no_comments,
             r'<(?:script|link)\b[^>]*(?:src|href)=["\']https?://',
             "前端不應依賴外部 CDN 腳本或樣式表",
         )
+        emoji_re = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF]")
+        self.assertEqual(emoji_re.findall(self.html_no_comments), [], "index.html 不應以 emoji 取代純 SVG 美術")
+        self.assertEqual(emoji_re.findall(self.js), [], "app.js 不應以 emoji 取代純 SVG 美術")
 
-    def test_css_dark_mode_fallback_and_accessibility(self) -> None:
+    def test_css_liquid_glass_dual_slider_geo_bg_and_cursor_guard(self) -> None:
+        # 雙主題規範與無障礙
         self.assertRegex(self.css, r"color-scheme\s*:\s*light\s+dark")
         self.assertRegex(self.css, r"@media\s*\(\s*prefers-color-scheme\s*:\s*dark\s*\)")
         self.assertRegex(self.css, r"@supports\s*\(\s*color\s*:\s*light-dark\(")
         self.assertRegex(self.css, r"clip-path\s*:\s*inset\(\s*50%\s*\)")
         self.assertIn("tabular-nums", self.css)
 
-    def test_js_fallbacks_and_no_unsafe_innerhtml(self) -> None:
-        # Invoker command 事件與 fallback
+        # 雙頭拉桿 WebKit 與 Firefox 規則完整且嚴格分離（絕不合併選擇器）
+        self.assertIn("::-webkit-slider-runnable-track", self.css_no_comments)
+        self.assertIn("::-webkit-slider-thumb", self.css_no_comments)
+        self.assertIn("::-moz-range-track", self.css_no_comments)
+        self.assertIn("::-moz-range-thumb", self.css_no_comments)
+        for block in self.css_no_comments.split("}"):
+            sel = block.split("{")[0]
+            self.assertFalse(
+                "webkit-slider" in sel and "moz-range" in sel,
+                f"WebKit 與 Firefox slider 偽元素不可合併在同一選擇器：{sel.strip()}",
+            )
+
+        # Apple 26 Liquid Glass：backdrop-filter + -webkit 前綴 + 鏡面內高光 + 氣泡 Tooltip + 嚴禁套用於 tbody tr
+        self.assertIn("backdrop-filter:", self.css_no_comments)
+        self.assertIn("-webkit-backdrop-filter:", self.css_no_comments)
+        self.assertRegex(self.css_no_comments, r"@supports\s*\([^)]*backdrop-filter")
+        self.assertIn("inset 0 1px 0", self.css_no_comments)
+        self.assertIn(".glass-tooltip", self.css_no_comments)
+        for block in self.css_no_comments.split("}"):
+            if "{" not in block:
+                continue
+            sel, body = block.split("{", 1)
+            if "backdrop-filter" in body:
+                self.assertNotRegex(
+                    sel,
+                    r"\btr\b",
+                    f"效能紅線：絕不可對表格列 tr 套用 backdrop-filter：{sel.strip()}",
+                )
+
+        # 低耗能純 SVG 幾何背景層與降級／暫停保護
+        self.assertIn(".bg-geo-layer", self.css_no_comments)
+        self.assertIn(".bg-geo-grid-svg", self.css_no_comments)
+        self.assertIn("contain: strict", self.css_no_comments)
+        self.assertIn('html[data-fx="off"]', self.css_no_comments)
+        self.assertIn("is-tab-hidden", self.css_no_comments)
+        self.assertRegex(self.css_no_comments, r"@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)")
+        self.assertRegex(self.css_no_comments, r"@media\s*\(\s*pointer\s*:\s*coarse\s*\)")
+
+        # 經典指尖熱點 (2, 2) 游標對齊與 <dialog open> Top-Layer 指標保護
+        self.assertIn("margin-left: -2px", self.css_no_comments)
+        self.assertIn("margin-top: -2px", self.css_no_comments)
+        self.assertIn("transform-origin: 2px 2px", self.css_no_comments)
+        self.assertIn(":has(dialog[open])", self.css_no_comments)
+        self.assertIn("has-open-dialog", self.css_no_comments)
+
+    def test_js_v2_features_cursor_guard_and_no_unsafe_innerhtml(self) -> None:
+        # Invoker command & dialog closedBy fallback
         self.assertRegex(self.js, r"addEventListener\(\s*['\"]command['\"]")
         self.assertIn("commandForElement", self.js)
-        # Dialog showModal 與 closedBy fallback
         self.assertIn("showModal", self.js)
         self.assertIn("closedBy", self.js)
-        # 嚴格檢查不安全的 DOM 注入 API
+
+        # v2.0 / v2.1 核心互動邏輯與 Liquid Glass Tooltip 檢查
+        for required_token in (
+            "aria-valuetext",
+            "--range-start",
+            "--range-end",
+            "max_positive_pct",
+            "max_reviews",
+            "content_type",
+            "is_dlc",
+            "REVIEW_STOPS",
+            "/api/lucky",
+            "prefers-reduced-motion",
+            "visibilitychange",
+            "has-open-dialog",
+            "MutationObserver",
+            "createElementNS",
+            "data_source",
+            "catalog_only_games",
+            "data-tooltip",
+            "aria-describedby",
+            "showPopover",
+            "hidePopover",
+            "WORLDWIDE",
+        ):
+            self.assertIn(required_token, self.js, f"app.js 缺少必要邏輯標記：{required_token}")
+
+        # 嚴格禁止不安全 DOM 注入 API 與動態原生 title 殘留
         self.assertNotRegex(self.js, r"\bouterHTML\b", "不可使用 outerHTML")
         self.assertNotRegex(self.js, r"\binsertAdjacentHTML\b", "不可使用 insertAdjacentHTML")
         self.assertNotRegex(self.js, r"\bdocument\.write\b", "不可使用 document.write")
-        # 檢查 innerHTML：禁止任何非空字串賦值（最好完全不使用 innerHTML）
+        self.assertEqual(
+            re.findall(r"el\([^;]*?\btitle\s*:", self.js),
+            [],
+            "app.js 動態 DOM 不應再使用原生 title 屬性，應全面使用 data-tooltip",
+        )
+        self.assertEqual(
+            re.findall(r"(?:\.title\s*=|setAttribute\(\s*['\"]title['\"])", self.js),
+            [],
+            "app.js 不應透過 .title 或 setAttribute('title') 設定原生黑框提示",
+        )
         inner_matches = re.findall(r"\.innerHTML\s*=\s*([^\n;]+)", self.js)
         unsafe = [m.strip() for m in inner_matches if m.strip() not in {"''", '""', "``"}]
-        self.assertEqual(
-            unsafe,
-            [],
-            f"偵測到不安全的 innerHTML 動態賦值：{unsafe}",
+        self.assertEqual(unsafe, [], f"偵測到不安全的 innerHTML 動態賦值：{unsafe}")
+
+        # 強制以 node --check 驗證 app.js 語法零錯誤
+        proc = subprocess.run(
+            ["node", "--check", str(self.js_path)],
+            capture_output=True,
+            text=True,
+            timeout=10,
         )
-        # 驗證 region_lock_hint 正確排除 WORLDWIDE（不可對全球版遊戲誤顯示鎖區警告）
-        self.assertIn(
-            "WORLDWIDE",
-            self.js,
-            "app.js 必須對 region_lock_hint === 'WORLDWIDE' 做過濾，避免全球無禁售商品誤顯示鎖區徽章/警告",
-        )
-        # 若環境有 node，驗證 app.js 語法零錯誤
-        try:
-            proc = subprocess.run(
-                ["node", "--check", str(self.js_path)],
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-            self.assertEqual(
-                proc.returncode,
-                0,
-                f"app.js 語法檢查失敗：\n{proc.stderr}",
-            )
-        except FileNotFoundError:
-            pass
+        self.assertEqual(proc.returncode, 0, f"node --check static/app.js 失敗：\n{proc.stderr}")
 
 
 if __name__ == "__main__":

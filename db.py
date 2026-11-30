@@ -9,6 +9,7 @@ import sqlite3
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote_plus
 
 from currency_map import DEFAULT_SELECTED_CURRENCIES
 
@@ -18,7 +19,8 @@ EXPORT_MAX_ROWS: int = 20000
 
 _ALLOWED_MODES: frozenset[str] = frozenset({"multi", "single"})
 _ALLOWED_ORDERS: frozenset[str] = frozenset({"asc", "desc"})
-_ALLOWED_SORTS: frozenset[str] = frozenset(
+ALLOWED_CONTENT_TYPES: frozenset[str] = frozenset({"all", "game", "dlc"})
+ALLOWED_SORTS: frozenset[str] = frozenset(
     {
         "ratio",
         "target_usd",
@@ -27,10 +29,143 @@ _ALLOWED_SORTS: frozenset[str] = frozenset(
         "usd_discount_pct",
         "twd_final",
         "title",
+        "review_pct",
+        "review_count",
+        "value_score",
     }
 )
+_ALLOWED_SORTS: frozenset[str] = ALLOWED_SORTS
 
 _FTS_TOKEN_RE = re.compile(r"[^\W_]+", flags=re.UNICODE)
+
+# Steam TagID -> 統一前端 SVG 圖示 key 對照表
+TAG_ICON_MAP: dict[int, str] = {
+    19: "action",
+    4106: "action",
+    3955: "action",
+    1743: "action",
+    1687: "action",
+    1646: "action",
+    21: "adventure",
+    1698: "adventure",
+    122: "rpg",
+    4231: "rpg",
+    4434: "rpg",
+    4474: "rpg",
+    10695: "rpg",
+    17305: "rpg",
+    21725: "rpg",
+    9: "strategy",
+    1676: "strategy",
+    1645: "strategy",
+    599: "simulation",
+    1643: "simulation",
+    10235: "simulation",
+    87918: "simulation",
+    597: "casual",
+    492: "indie",
+    3964: "indie",
+    3799: "visual_novel",
+    9551: "visual_novel",
+    12095: "adult",
+    6650: "adult",
+    9130: "adult",
+    1664: "puzzle",
+    1667: "horror",
+    1721: "horror",
+    3978: "horror",
+    1774: "shooter",
+    1663: "shooter",
+    3814: "shooter",
+    4255: "shooter",
+    4637: "shooter",
+    1716: "roguelike",
+    3959: "roguelike",
+    42804: "roguelike",
+    3859: "multiplayer",
+    128: "multiplayer",
+    7368: "multiplayer",
+    1685: "coop",
+    3843: "coop",
+    3841: "coop",
+    1742: "story",
+    6971: "story",
+    4486: "story",
+    1695: "open_world",
+    3810: "open_world",
+    4085: "anime",
+    4726: "anime",
+    699: "racing",
+    701: "sports",
+    1625: "platformer",
+    5379: "platformer",
+    5395: "platformer",
+    5537: "platformer",
+    1677: "turn_based",
+    1741: "turn_based",
+    4325: "turn_based",
+    14139: "turn_based",
+    1666: "turn_based",
+    1662: "survival",
+}
+
+# 優先收錄於 /api/meta categories 的核心遊戲類型與熱門標籤（前 24 個為主核心大類）
+CORE_CATEGORY_TAG_IDS: tuple[int, ...] = (
+    19,     # 動作
+    21,     # 冒險
+    122,    # 角色扮演
+    9,      # 策略
+    599,    # 模擬
+    597,    # 休閒
+    492,    # 獨立
+    3799,   # 視覺小說
+    12095,  # 色情內容
+    1664,   # 解謎
+    1667,   # 恐怖
+    1774,   # 射擊
+    1716,   # 類 Rogue
+    3959,   # 輕度 Rogue
+    3859,   # 多人
+    1685,   # 合作
+    1742,   # 劇情豐富
+    1695,   # 開放世界
+    4085,   # 日本動畫
+    699,    # 競速
+    701,    # 運動
+    1625,   # 平台
+    1677,   # 回合制
+    1662,   # 生存
+)
+
+SECONDARY_CATEGORY_TAG_IDS: tuple[int, ...] = (
+    4106,   # 動作冒險
+    4231,   # 動作角色扮演
+    4434,   # 日系角色扮演
+    1663,   # 第一人稱射擊
+    3810,   # 沙盒
+    9551,   # 戀愛模擬
+    6650,   # 裸露
+    1645,   # 塔防
+    1666,   # 卡牌遊戲
+    3964,   # 像素風格
+    1643,   # 建造
+    1743,   # 格鬥
+    1687,   # 潛行
+    4726,   # 可愛
+)
+
+# 補位時略過過於籠統的技術／視角屬性標籤
+_GENERIC_SKIP_TAG_IDS: frozenset[int] = frozenset(
+    {
+        4182,  # 單人
+        3871,  # 2D
+        4191,  # 3D
+        4166,  # 氛圍
+        4305,  # 鮮豔
+        4195,  # 卡通
+        4094,  # 極簡
+    }
+)
 
 SCHEMA_SQL: str = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -60,7 +195,8 @@ CREATE TABLE IF NOT EXISTS games (
     image_small_url TEXT NOT NULL DEFAULT '',
     drm TEXT NOT NULL DEFAULT '',
     platforms TEXT NOT NULL DEFAULT '[]',
-    is_dlc TEXT NOT NULL DEFAULT '',
+    is_dlc INTEGER NOT NULL DEFAULT 0,
+    parent_game_id TEXT NOT NULL DEFAULT '',
     state TEXT NOT NULL DEFAULT '',
     release_date TEXT NOT NULL DEFAULT '',
     on_sale INTEGER NOT NULL DEFAULT 0,
@@ -84,7 +220,19 @@ CREATE TABLE IF NOT EXISTS games (
     best_major_local REAL,
     best_major_usd REAL,
     best_major_ratio REAL,
-    best_major_save_usd REAL
+    best_major_save_usd REAL,
+    steam_appid INTEGER,
+    title_zh TEXT NOT NULL DEFAULT '',
+    developer TEXT NOT NULL DEFAULT '',
+    steam_publisher TEXT NOT NULL DEFAULT '',
+    short_desc_zh TEXT NOT NULL DEFAULT '',
+    steam_review_count INTEGER NOT NULL DEFAULT 0,
+    steam_positive_pct INTEGER,
+    steam_review_score INTEGER NOT NULL DEFAULT 0,
+    steam_review_label TEXT NOT NULL DEFAULT '',
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    tags_text TEXT NOT NULL DEFAULT '',
+    data_source TEXT NOT NULL DEFAULT 'rss'
 );
 
 CREATE TABLE IF NOT EXISTS prices (
@@ -102,6 +250,14 @@ CREATE TABLE IF NOT EXISTS prices (
     FOREIGN KEY (currency) REFERENCES currencies(currency)
 );
 
+CREATE TABLE IF NOT EXISTS game_tags (
+    game_id TEXT NOT NULL,
+    tag_id INTEGER NOT NULL,
+    tag_name TEXT NOT NULL,
+    PRIMARY KEY (game_id, tag_id),
+    FOREIGN KEY (game_id) REFERENCES games(id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_games_best_ratio
     ON games(best_major_ratio, best_major_usd);
 CREATE INDEX IF NOT EXISTS idx_games_usd_final
@@ -110,6 +266,14 @@ CREATE INDEX IF NOT EXISTS idx_games_on_sale
     ON games(on_sale, best_major_ratio);
 CREATE INDEX IF NOT EXISTS idx_games_flags
     ON games(on_sale, tw_available, currency_count, region_lock_hint);
+CREATE INDEX IF NOT EXISTS idx_games_reviews
+    ON games(steam_positive_pct, steam_review_count);
+CREATE INDEX IF NOT EXISTS idx_games_is_dlc
+    ON games(is_dlc);
+CREATE INDEX IF NOT EXISTS idx_games_steam_appid
+    ON games(steam_appid);
+CREATE INDEX IF NOT EXISTS idx_game_tags_tag
+    ON game_tags(tag_id, game_id);
 CREATE INDEX IF NOT EXISTS idx_prices_cur_stock_ratio
     ON prices(currency, stock_available, ratio_to_usd, final_usd);
 CREATE INDEX IF NOT EXISTS idx_prices_cur_stock_usd
@@ -120,11 +284,54 @@ CREATE INDEX IF NOT EXISTS idx_prices_game_stock_usd
 CREATE VIRTUAL TABLE IF NOT EXISTS games_fts USING fts5(
     id UNINDEXED,
     title,
+    title_zh,
     publisher,
+    steam_publisher,
+    developer,
     sku,
+    tags_text,
     tokenize='unicode61 remove_diacritics 2'
 );
 """
+
+_V2_GAMES_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("parent_game_id", "TEXT NOT NULL DEFAULT ''"),
+    ("steam_appid", "INTEGER"),
+    ("title_zh", "TEXT NOT NULL DEFAULT ''"),
+    ("developer", "TEXT NOT NULL DEFAULT ''"),
+    ("steam_publisher", "TEXT NOT NULL DEFAULT ''"),
+    ("short_desc_zh", "TEXT NOT NULL DEFAULT ''"),
+    ("steam_review_count", "INTEGER NOT NULL DEFAULT 0"),
+    ("steam_positive_pct", "INTEGER"),
+    ("steam_review_score", "INTEGER NOT NULL DEFAULT 0"),
+    ("steam_review_label", "TEXT NOT NULL DEFAULT ''"),
+    ("tags_json", "TEXT NOT NULL DEFAULT '[]'"),
+    ("tags_text", "TEXT NOT NULL DEFAULT ''"),
+    ("data_source", "TEXT NOT NULL DEFAULT 'rss'"),
+)
+
+
+def get_tag_icon(tag_id: int) -> str:
+    """回傳 Steam TagID 對應的統一前端 SVG 圖示 key。"""
+    return TAG_ICON_MAP.get(int(tag_id), "tag")
+
+
+def build_steam_links(steam_appid: int | None, title: str) -> dict[str, str | None]:
+    """依驗證後的 Steam AppID 與遊戲標題產生 SteamDB Packages 與 Steam 商店連結。"""
+    if steam_appid is not None:
+        try:
+            aid = int(steam_appid)
+        except (TypeError, ValueError):
+            aid = 0
+        if aid > 0:
+            return {
+                "steamdb_packages_url": f"https://steamdb.info/app/{aid}/subs/",
+                "steam_store_url": f"https://store.steampowered.com/app/{aid}/",
+            }
+    return {
+        "steamdb_packages_url": f"https://steamdb.info/search/?a=sub&q={quote_plus(title or '')}",
+        "steam_store_url": None,
+    }
 
 
 def get_connection(db_path: Path | str = DEFAULT_DB_PATH) -> sqlite3.Connection:
@@ -142,13 +349,65 @@ def get_connection(db_path: Path | str = DEFAULT_DB_PATH) -> sqlite3.Connection:
     return conn
 
 
+def _ensure_v2_migrations(conn: sqlite3.Connection) -> None:
+    """確保舊版資料庫就地升級時自動補齊 v2.0 欄位與新版 games_fts。"""
+    existing_cols = {
+        row["name"]
+        for row in conn.execute("PRAGMA table_info(games)").fetchall()
+    }
+    for col_name, col_def in _V2_GAMES_COLUMNS:
+        if col_name not in existing_cols:
+            conn.execute(f"ALTER TABLE games ADD COLUMN {col_name} {col_def};")
+
+    fts_cols = {
+        row["name"]
+        for row in conn.execute("PRAGMA table_info(games_fts)").fetchall()
+    }
+    expected_fts_cols = {
+        "id",
+        "title",
+        "title_zh",
+        "publisher",
+        "steam_publisher",
+        "developer",
+        "sku",
+        "tags_text",
+    }
+    if fts_cols and not expected_fts_cols.issubset(fts_cols):
+        conn.execute("DROP TABLE games_fts;")
+        conn.execute(
+            """
+            CREATE VIRTUAL TABLE games_fts USING fts5(
+                id UNINDEXED,
+                title,
+                title_zh,
+                publisher,
+                steam_publisher,
+                developer,
+                sku,
+                tags_text,
+                tokenize='unicode61 remove_diacritics 2'
+            );
+            """
+        )
+
+
 def init_schema(conn: sqlite3.Connection) -> None:
-    """初始化所有資料表、索引與 FTS5 虛擬表。"""
+    """初始化所有資料表、索引與 FTS5 虛擬表（含舊版就地升級防呆）。"""
+    # 若為舊庫先補欄位再建索引，避免新索引參照不存在欄位而報錯
+    has_games = (
+        conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='games'"
+        ).fetchone()
+        is not None
+    )
+    if has_games:
+        _ensure_v2_migrations(conn)
     conn.executescript(SCHEMA_SQL)
     conn.commit()
 
 
-def _parse_json_list(raw: Any) -> list[str]:
+def _parse_json_list(raw: Any) -> list[Any]:
     if not raw:
         return []
     if isinstance(raw, list):
@@ -158,6 +417,24 @@ def _parse_json_list(raw: Any) -> list[str]:
         return parsed if isinstance(parsed, list) else []
     except (TypeError, ValueError):
         return []
+
+
+def _parse_tags_json(raw: Any, *, limit: int | None = None) -> list[dict[str, Any]]:
+    items = _parse_json_list(raw)
+    result: list[dict[str, Any]] = []
+    for entry in items:
+        if not isinstance(entry, dict):
+            continue
+        tid = entry.get("id")
+        name = str(entry.get("name") or "").strip()
+        if tid is not None and name:
+            try:
+                result.append({"id": int(tid), "name": name})
+            except (TypeError, ValueError):
+                continue
+        if limit is not None and len(result) >= limit:
+            break
+    return result
 
 
 def _to_int(val: Any, default: int = 0) -> int:
@@ -178,8 +455,74 @@ def _to_float_or_none(val: Any) -> float | None:
         return None
 
 
+def _build_categories(conn: sqlite3.Connection, max_items: int = 28) -> list[dict[str, Any]]:
+    """從 game_tags 建立精選熱門類型分類清單（優先核心類型，最多 28 個）。"""
+    rows = conn.execute(
+        """
+        SELECT tag_id, tag_name, COUNT(*) AS cnt
+        FROM game_tags
+        GROUP BY tag_id
+        ORDER BY cnt DESC, tag_id ASC
+        """
+    ).fetchall()
+    if not rows:
+        return []
+
+    by_id: dict[int, tuple[str, int]] = {
+        int(r["tag_id"]): (str(r["tag_name"]), int(r["cnt"])) for r in rows
+    }
+
+    selected: list[dict[str, Any]] = []
+    selected_ids: set[int] = set()
+
+    def _add_group(tag_ids: Iterable[int]) -> None:
+        present = [
+            (tid, by_id[tid][0], by_id[tid][1])
+            for tid in tag_ids
+            if tid in by_id and tid not in selected_ids and by_id[tid][1] > 0
+        ]
+        present.sort(key=lambda x: (-x[2], x[0]))
+        for tid, name, cnt in present:
+            if len(selected) >= max_items:
+                break
+            selected_ids.add(tid)
+            selected.append(
+                {
+                    "tag_id": tid,
+                    "name": name,
+                    "count": cnt,
+                    "icon": get_tag_icon(tid),
+                }
+            )
+
+    # 1. 核心遊戲大類優先
+    _add_group(CORE_CATEGORY_TAG_IDS)
+    # 2. 次核心熱門類型補位
+    if len(selected) < max_items:
+        _add_group(SECONDARY_CATEGORY_TAG_IDS)
+    # 3. 其餘高計數非籠統標籤補滿
+    if len(selected) < max_items:
+        for r in rows:
+            tid = int(r["tag_id"])
+            if tid in selected_ids or tid in _GENERIC_SKIP_TAG_IDS:
+                continue
+            selected_ids.add(tid)
+            selected.append(
+                {
+                    "tag_id": tid,
+                    "name": str(r["tag_name"]),
+                    "count": int(r["cnt"]),
+                    "icon": get_tag_icon(tid),
+                }
+            )
+            if len(selected) >= max_items:
+                break
+
+    return selected
+
+
 def get_meta(conn: sqlite3.Connection) -> dict[str, Any]:
-    """讀取資料庫中繼資料與完整幣別清單。"""
+    """讀取資料庫中繼資料、完整幣別清單與精選 Steam 遊戲類型分類。"""
     meta_rows = conn.execute("SELECT key, value FROM meta").fetchall()
     raw_meta = {row["key"]: row["value"] for row in meta_rows}
 
@@ -191,15 +534,72 @@ def get_meta(conn: sqlite3.Connection) -> dict[str, Any]:
         if twd_row is not None:
             twd_rate = twd_row["usd_rate"]
 
+    if "steam_enriched_games" in raw_meta:
+        steam_enriched_games = _to_int(raw_meta.get("steam_enriched_games"), 0)
+    else:
+        steam_enriched_games = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM games WHERE steam_appid IS NOT NULL"
+            ).fetchone()[0]
+        )
+
+    if "high_rated_games" in raw_meta:
+        high_rated_games = _to_int(raw_meta.get("high_rated_games"), 0)
+    else:
+        high_rated_games = int(
+            conn.execute(
+                """
+                SELECT COUNT(*) FROM games
+                WHERE steam_positive_pct >= 85 AND steam_review_count >= 100
+                """
+            ).fetchone()[0]
+        )
+
+    steam_updated_at = raw_meta.get("steam_updated_at") or None
+
+    if "catalog_only_games" in raw_meta:
+        catalog_only_games = _to_int(raw_meta.get("catalog_only_games"), 0)
+    else:
+        catalog_only_games = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM games WHERE data_source = 'catalog'"
+            ).fetchone()[0]
+        )
+
+    catalog_regions = [
+        str(r) for r in _parse_json_list(raw_meta.get("catalog_regions")) if str(r).strip()
+    ]
+
+    if "dlc_games_count" in raw_meta:
+        dlc_games_count = _to_int(raw_meta.get("dlc_games_count"), 0)
+    else:
+        dlc_games_count = int(
+            conn.execute("SELECT COUNT(*) FROM games WHERE is_dlc = 1").fetchone()[0]
+        )
+
+    if "base_games_count" in raw_meta:
+        base_games_count = _to_int(raw_meta.get("base_games_count"), 0)
+    else:
+        base_games_count = int(
+            conn.execute("SELECT COUNT(*) FROM games WHERE is_dlc = 0").fetchone()[0]
+        )
+
     meta_dict: dict[str, Any] = {
         "fetched_at": raw_meta.get("fetched_at"),
         "rss_build_date": raw_meta.get("rss_build_date"),
         "fx_updated_at": raw_meta.get("fx_updated_at"),
         "total_games": _to_int(raw_meta.get("total_games"), 0),
+        "base_games_count": base_games_count,
+        "dlc_games_count": dlc_games_count,
         "multi_currency_games": _to_int(raw_meta.get("multi_currency_games"), 0),
         "on_sale_games": _to_int(raw_meta.get("on_sale_games"), 0),
         "total_prices": _to_int(raw_meta.get("total_prices"), 0),
         "twd_rate": twd_rate,
+        "steam_enriched_games": steam_enriched_games,
+        "high_rated_games": high_rated_games,
+        "steam_updated_at": steam_updated_at,
+        "catalog_only_games": catalog_only_games,
+        "catalog_regions": catalog_regions,
     }
 
     cur_rows = conn.execute(
@@ -237,9 +637,12 @@ def get_meta(conn: sqlite3.Connection) -> dict[str, Any]:
         for row in cur_rows
     ]
 
+    categories = _build_categories(conn, max_items=28)
+
     return {
         "meta": meta_dict,
         "currencies": currencies,
+        "categories": categories,
     }
 
 
@@ -249,7 +652,7 @@ def _normalize_currencies_param(
     if currencies is None:
         return []
     if isinstance(currencies, str):
-        raw_items = currencies.split(",")
+        raw_items: Iterable[Any] = currencies.split(",")
     else:
         raw_items = currencies
     seen: set[str] = set()
@@ -262,6 +665,31 @@ def _normalize_currencies_param(
     return result
 
 
+def _normalize_tags_param(
+    tags: Iterable[int | str] | str | None,
+) -> list[int]:
+    if tags is None:
+        return []
+    if isinstance(tags, str):
+        raw_items: Iterable[Any] = tags.split(",")
+    else:
+        raw_items = tags
+    seen: set[int] = set()
+    result: list[int] = []
+    for item in raw_items:
+        s = str(item).strip()
+        if not s:
+            continue
+        try:
+            tid = int(s)
+        except ValueError as exc:
+            raise ValueError(f"Invalid tag id: {item!r}") from exc
+        if tid > 0 and tid not in seen:
+            seen.add(tid)
+            result.append(tid)
+    return result
+
+
 def _build_fts_match(q: str) -> str | None:
     tokens = _FTS_TOKEN_RE.findall(q)
     if not tokens:
@@ -269,15 +697,36 @@ def _build_fts_match(q: str) -> str | None:
     return " ".join(f'"{tok}"*' for tok in tokens)
 
 
-def _row_to_list_item(row: sqlite3.Row) -> dict[str, Any]:
-    return {
+def _is_dlc_bool(val: Any) -> bool:
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, int):
+        return val != 0
+    s = str(val or "").strip().lower()
+    return s not in {"", "0", "false", "none"}
+
+
+def _row_to_list_item(
+    row: sqlite3.Row,
+    *,
+    include_short_desc: bool = False,
+) -> dict[str, Any]:
+    steam_appid = (
+        int(row["steam_appid"]) if row["steam_appid"] is not None else None
+    )
+    links = build_steam_links(steam_appid, row["title"])
+    item: dict[str, Any] = {
         "id": row["id"],
         "title": row["title"],
+        "title_zh": row["title_zh"] or "",
         "publisher": row["publisher"],
+        "developer": row["developer"] or "",
         "link": row["link"],
         "image_url": row["image_url"],
         "drm": row["drm"],
         "platforms": _parse_json_list(row["platforms"]),
+        "is_dlc": _is_dlc_bool(row["is_dlc"]),
+        "parent_game_id": row["parent_game_id"] or "",
         "on_sale": bool(row["on_sale"]),
         "discount_end": row["discount_end"],
         "usd_base": row["usd_base"],
@@ -298,7 +747,23 @@ def _row_to_list_item(row: sqlite3.Row) -> dict[str, Any]:
         "target_usd": row["target_usd"],
         "ratio": row["ratio"],
         "save_usd": row["save_usd"],
+        "steam_appid": steam_appid,
+        "steam_review_count": int(row["steam_review_count"] or 0),
+        "steam_positive_pct": (
+            int(row["steam_positive_pct"])
+            if row["steam_positive_pct"] is not None
+            else None
+        ),
+        "steam_review_score": int(row["steam_review_score"] or 0),
+        "steam_review_label": row["steam_review_label"] or "",
+        "tags": _parse_tags_json(row["tags_json"], limit=4),
+        "steamdb_packages_url": links["steamdb_packages_url"],
+        "steam_store_url": links["steam_store_url"],
+        "data_source": row["data_source"] or "rss",
     }
+    if include_short_desc:
+        item["short_desc_zh"] = row["short_desc_zh"] or ""
+    return item
 
 
 def _build_games_query(
@@ -307,6 +772,7 @@ def _build_games_query(
     currency: str = "UAH",
     currencies: Iterable[str] | str | None = None,
     q: str = "",
+    min_ratio: float | None = None,
     max_ratio: float | None = None,
     min_usd: float | None = None,
     max_usd: float | None = None,
@@ -315,8 +781,16 @@ def _build_games_query(
     tw_only: bool = False,
     exclude_locked_sku: bool = False,
     exclude_three_currency: bool = False,
+    min_positive_pct: int | None = None,
+    max_positive_pct: int | None = None,
+    min_reviews: int | None = None,
+    max_reviews: int | None = None,
+    high_rated: bool = False,
+    content_type: str = "all",
+    tags: Iterable[int | str] | str | None = None,
     sort: str = "ratio",
     order: str = "asc",
+    include_short_desc: bool = False,
 ) -> tuple[str, str, str, list[Any], str]:
     """組合 (base_sql, window_sql, count_sql, params, order_by_sql)。"""
     norm_mode = (mode or "multi").strip().lower()
@@ -332,8 +806,32 @@ def _build_games_query(
         raise ValueError(f"Unsupported order: {order!r}")
     order_dir = "ASC" if norm_order == "asc" else "DESC"
 
+    norm_content_type = (content_type or "all").strip().lower()
+    if norm_content_type not in ALLOWED_CONTENT_TYPES:
+        raise ValueError(f"Unsupported content_type: {content_type!r}")
+
     norm_currency = (currency or "UAH").strip().upper()
     norm_currencies = _normalize_currencies_param(currencies)
+    norm_tags = _normalize_tags_param(tags)
+
+    # 區間上下限防呆正規化
+    eff_min_ratio = float(min_ratio) if min_ratio is not None else None
+    eff_max_ratio = float(max_ratio) if max_ratio is not None else None
+    if (
+        eff_min_ratio is not None
+        and eff_max_ratio is not None
+        and eff_min_ratio > eff_max_ratio
+    ):
+        eff_min_ratio, eff_max_ratio = eff_max_ratio, eff_min_ratio
+
+    eff_min_usd = float(min_usd) if min_usd is not None else None
+    eff_max_usd = float(max_usd) if max_usd is not None else None
+    if (
+        eff_min_usd is not None
+        and eff_max_usd is not None
+        and eff_min_usd > eff_max_usd
+    ):
+        eff_min_usd, eff_max_usd = eff_max_usd, eff_min_usd
 
     cte_sql = ""
     params: list[Any] = []
@@ -409,34 +907,71 @@ def _build_games_query(
         col_ratio = "rp.ratio_to_usd"
         col_save_usd = "rp.save_usd"
 
-    # 篩選條件
+    # 關鍵字檢索（ASCII 走 FTS5 極速路徑；含 CJK 等非 ASCII 同步支援中文字串任意子字串命中）
     q_clean = (q or "").strip()
     if q_clean:
-        fts_query = _build_fts_match(q_clean)
-        like_pat = f"%{q_clean}%"
-        if fts_query:
-            where_clauses.append(
-                "(g.id = ? OR g.id LIKE ? OR g.id IN "
-                "(SELECT id FROM games_fts WHERE games_fts MATCH ?))"
-            )
-            params.extend([q_clean, like_pat, fts_query])
+        has_non_ascii = any(ord(ch) > 127 for ch in q_clean)
+        if not has_non_ascii:
+            fts_query = _build_fts_match(q_clean)
+            like_pat = f"%{q_clean}%"
+            if fts_query:
+                where_clauses.append(
+                    "(g.id = ? OR g.id LIKE ? OR g.id IN "
+                    "(SELECT id FROM games_fts WHERE games_fts MATCH ?))"
+                )
+                params.extend([q_clean, like_pat, fts_query])
+            else:
+                where_clauses.append(
+                    "(g.id LIKE ? OR g.title LIKE ? OR g.title_zh LIKE ? "
+                    "OR g.publisher LIKE ? OR g.steam_publisher LIKE ? OR g.developer LIKE ?)"
+                )
+                params.extend([like_pat] * 6)
         else:
-            where_clauses.append(
-                "(g.id LIKE ? OR g.title LIKE ? OR g.publisher LIKE ?)"
-            )
-            params.extend([like_pat, like_pat, like_pat])
+            terms = [t for t in q_clean.split() if t][:6]
+            for term in terms:
+                like_t = f"%{term}%"
+                term_fts = _build_fts_match(term)
+                if term_fts:
+                    where_clauses.append(
+                        "(g.id = ? OR g.id IN (SELECT id FROM games_fts WHERE games_fts MATCH ?) "
+                        "OR g.title LIKE ? OR g.title_zh LIKE ? OR g.publisher LIKE ? "
+                        "OR g.steam_publisher LIKE ? OR g.developer LIKE ? OR g.tags_text LIKE ?)"
+                    )
+                    params.extend(
+                        [
+                            term,
+                            term_fts,
+                            like_t,
+                            like_t,
+                            like_t,
+                            like_t,
+                            like_t,
+                            like_t,
+                        ]
+                    )
+                else:
+                    where_clauses.append(
+                        "(g.id LIKE ? OR g.title LIKE ? OR g.title_zh LIKE ? "
+                        "OR g.publisher LIKE ? OR g.steam_publisher LIKE ? "
+                        "OR g.developer LIKE ? OR g.tags_text LIKE ?)"
+                    )
+                    params.extend([like_t] * 7)
 
-    if max_ratio is not None:
+    if eff_min_ratio is not None:
+        where_clauses.append(f"{col_ratio} IS NOT NULL AND {col_ratio} >= ?")
+        params.append(eff_min_ratio)
+
+    if eff_max_ratio is not None:
         where_clauses.append(f"{col_ratio} IS NOT NULL AND {col_ratio} <= ?")
-        params.append(float(max_ratio))
+        params.append(eff_max_ratio)
 
-    if min_usd is not None:
+    if eff_min_usd is not None:
         where_clauses.append("g.usd_final IS NOT NULL AND g.usd_final >= ?")
-        params.append(float(min_usd))
+        params.append(eff_min_usd)
 
-    if max_usd is not None:
+    if eff_max_usd is not None:
         where_clauses.append("g.usd_final IS NOT NULL AND g.usd_final <= ?")
-        params.append(float(max_usd))
+        params.append(eff_max_usd)
 
     if on_sale:
         where_clauses.append("g.on_sale = 1")
@@ -453,16 +988,70 @@ def _build_games_query(
     if exclude_three_currency:
         where_clauses.append("g.currency_count > 3")
 
+    if norm_content_type == "game":
+        where_clauses.append("g.is_dlc = 0")
+    elif norm_content_type == "dlc":
+        where_clauses.append("g.is_dlc = 1")
+
+    # 高評價推薦與 Steam 好評率／評論數雙向區間篩選
+    eff_min_pct = int(min_positive_pct) if min_positive_pct is not None else None
+    eff_max_pct = int(max_positive_pct) if max_positive_pct is not None else None
+    if eff_min_pct is not None and eff_max_pct is not None and eff_min_pct > eff_max_pct:
+        eff_min_pct, eff_max_pct = eff_max_pct, eff_min_pct
+
+    eff_min_reviews = int(min_reviews) if min_reviews is not None else None
+    eff_max_reviews = int(max_reviews) if max_reviews is not None else None
+    if (
+        eff_min_reviews is not None
+        and eff_max_reviews is not None
+        and eff_min_reviews > eff_max_reviews
+    ):
+        eff_min_reviews, eff_max_reviews = eff_max_reviews, eff_min_reviews
+
+    if high_rated:
+        eff_min_pct = max(85, eff_min_pct) if eff_min_pct is not None else 85
+        eff_min_reviews = max(100, eff_min_reviews) if eff_min_reviews is not None else 100
+
+    if eff_min_pct is not None or eff_max_pct is not None:
+        where_clauses.append("g.steam_positive_pct IS NOT NULL")
+        if eff_min_pct is not None:
+            where_clauses.append("g.steam_positive_pct >= ?")
+            params.append(eff_min_pct)
+        if eff_max_pct is not None:
+            where_clauses.append("g.steam_positive_pct <= ?")
+            params.append(eff_max_pct)
+
+    if eff_max_reviews is not None:
+        where_clauses.append("g.steam_appid IS NOT NULL")
+        where_clauses.append("g.steam_review_count <= ?")
+        params.append(eff_max_reviews)
+
+    if eff_min_reviews is not None:
+        where_clauses.append("g.steam_review_count >= ?")
+        params.append(eff_min_reviews)
+
+    # 標籤多選（AND 語意：每個選中 tag 皆符合）
+    for tid in norm_tags:
+        where_clauses.append(
+            "EXISTS (SELECT 1 FROM game_tags gt WHERE gt.game_id = g.id AND gt.tag_id = ?)"
+        )
+        params.append(tid)
+
     where_sql = "WHERE " + " AND ".join(where_clauses) if where_clauses else ""
 
+    short_desc_col = ",\n        g.short_desc_zh" if include_short_desc else ""
     select_cols = f"""
         g.id,
         g.title,
+        g.title_zh,
         g.publisher,
+        g.developer,
         g.link,
         g.image_url,
         g.drm,
         g.platforms,
+        g.is_dlc,
+        g.parent_game_id,
         g.on_sale,
         g.discount_end,
         g.usd_base,
@@ -473,6 +1062,13 @@ def _build_games_query(
         g.tw_available,
         g.currency_count,
         g.region_lock_hint,
+        g.steam_appid,
+        g.steam_review_count,
+        g.steam_positive_pct,
+        g.steam_review_score,
+        g.steam_review_label,
+        g.tags_json,
+        g.data_source{short_desc_col},
         {col_target_currency} AS target_currency,
         {col_target_symbol} AS target_symbol,
         {col_target_decimals} AS target_decimals,
@@ -483,6 +1079,21 @@ def _build_games_query(
         {col_save_usd} AS save_usd
     """
 
+    # 高評價 × 低價綜合推薦分（100% SQLite 原生純算術，跨平台免外部數學函式）
+    value_score_expr = (
+        "(CASE "
+        "WHEN g.steam_positive_pct IS NULL OR g.steam_review_count <= 0 THEN NULL "
+        "ELSE ("
+        "CASE "
+        "WHEN g.steam_review_count >= 1000 THEN 1.5 "
+        "WHEN g.steam_review_count >= 200 THEN 1.3 "
+        "WHEN g.steam_review_count >= 50 THEN 1.15 "
+        "WHEN g.steam_review_count >= 10 THEN 1.0 "
+        "ELSE 0.6 END "
+        f"* g.steam_positive_pct / MAX(COALESCE({col_ratio}, 1.0), 0.12)"
+        ") END)"
+    )
+
     sort_map = {
         "ratio": f"{col_ratio} {order_dir} NULLS LAST, {col_target_usd} ASC NULLS LAST, g.id ASC",
         "target_usd": f"{col_target_usd} {order_dir} NULLS LAST, {col_ratio} ASC NULLS LAST, g.id ASC",
@@ -491,6 +1102,9 @@ def _build_games_query(
         "usd_discount_pct": f"g.usd_discount_pct {order_dir} NULLS LAST, {col_ratio} ASC NULLS LAST, g.id ASC",
         "twd_final": f"g.twd_final {order_dir} NULLS LAST, {col_ratio} ASC NULLS LAST, g.id ASC",
         "title": f"g.title COLLATE NOCASE {order_dir}, g.id ASC",
+        "review_pct": f"g.steam_positive_pct {order_dir} NULLS LAST, g.steam_review_count DESC, {col_ratio} ASC NULLS LAST, g.id ASC",
+        "review_count": f"g.steam_review_count {order_dir}, g.steam_positive_pct DESC NULLS LAST, {col_ratio} ASC NULLS LAST, g.id ASC",
+        "value_score": f"{value_score_expr} {order_dir} NULLS LAST, g.steam_review_count DESC, {col_ratio} ASC NULLS LAST, g.id ASC",
     }
     order_by_sql = f"ORDER BY {sort_map[norm_sort]}"
 
@@ -507,6 +1121,7 @@ def query_games(
     currency: str = "UAH",
     currencies: Iterable[str] | str | None = None,
     q: str = "",
+    min_ratio: float | None = None,
     max_ratio: float | None = None,
     min_usd: float | None = None,
     max_usd: float | None = None,
@@ -515,6 +1130,13 @@ def query_games(
     tw_only: bool = False,
     exclude_locked_sku: bool = False,
     exclude_three_currency: bool = False,
+    min_positive_pct: int | None = None,
+    max_positive_pct: int | None = None,
+    min_reviews: int | None = None,
+    max_reviews: int | None = None,
+    high_rated: bool = False,
+    content_type: str = "all",
+    tags: Iterable[int | str] | str | None = None,
     sort: str = "ratio",
     order: str = "asc",
     page: int = 1,
@@ -530,6 +1152,7 @@ def query_games(
         currency=currency,
         currencies=currencies,
         q=q,
+        min_ratio=min_ratio,
         max_ratio=max_ratio,
         min_usd=min_usd,
         max_usd=max_usd,
@@ -538,6 +1161,13 @@ def query_games(
         tw_only=tw_only,
         exclude_locked_sku=exclude_locked_sku,
         exclude_three_currency=exclude_three_currency,
+        min_positive_pct=min_positive_pct,
+        max_positive_pct=max_positive_pct,
+        min_reviews=min_reviews,
+        max_reviews=max_reviews,
+        high_rated=high_rated,
+        content_type=content_type,
+        tags=tags,
         sort=sort,
         order=order,
     )
@@ -564,8 +1194,68 @@ def query_games(
     }
 
 
+def pick_lucky_game(
+    conn: sqlite3.Connection,
+    **filters: Any,
+) -> dict[str, Any] | None:
+    """從符合目前篩選條件的遊戲池中隨機抽選一款遊戲與滾輪候選列。
+
+    若篩選池為空回傳 None；否則回傳：
+    {"pool_size": int, "picked": dict, "reel": list[dict]}。
+    """
+    _, window_sql, _, params, _ = _build_games_query(
+        mode=filters.get("mode", "multi"),
+        currency=filters.get("currency", "UAH"),
+        currencies=filters.get("currencies"),
+        q=filters.get("q", ""),
+        min_ratio=filters.get("min_ratio"),
+        max_ratio=filters.get("max_ratio"),
+        min_usd=filters.get("min_usd"),
+        max_usd=filters.get("max_usd"),
+        on_sale=bool(filters.get("on_sale", False)),
+        steam_only=bool(filters.get("steam_only", False)),
+        tw_only=bool(filters.get("tw_only", False)),
+        exclude_locked_sku=bool(filters.get("exclude_locked_sku", False)),
+        exclude_three_currency=bool(filters.get("exclude_three_currency", False)),
+        min_positive_pct=filters.get("min_positive_pct"),
+        max_positive_pct=filters.get("max_positive_pct"),
+        min_reviews=filters.get("min_reviews"),
+        max_reviews=filters.get("max_reviews"),
+        high_rated=bool(filters.get("high_rated", False)),
+        content_type=filters.get("content_type", "all"),
+        tags=filters.get("tags"),
+        sort="ratio",
+        order="asc",
+        include_short_desc=True,
+    )
+
+    sql = f"{window_sql}\nORDER BY RANDOM()\nLIMIT 12"
+    rows = conn.execute(sql, params).fetchall()
+    if not rows:
+        return None
+
+    pool_size = int(rows[0]["_total"])
+    picked = _row_to_list_item(rows[0], include_short_desc=True)
+    reel = [
+        {
+            "id": r["id"],
+            "title": r["title"],
+            "title_zh": r["title_zh"] or "",
+            "target_currency": r["target_currency"],
+            "target_local": r["target_local"],
+            "ratio": r["ratio"],
+        }
+        for r in rows
+    ]
+    return {
+        "pool_size": pool_size,
+        "picked": picked,
+        "reel": reel,
+    }
+
+
 def get_game_detail(conn: sqlite3.Connection, game_id: str) -> dict[str, Any] | None:
-    """取得單一遊戲完整資料與全部幣別價格矩陣（依庫存與折合 USD 排序）。"""
+    """取得單一遊戲完整資料、Steam 評價與標籤及全部幣別價格矩陣。"""
     row = conn.execute("SELECT * FROM games WHERE id = ?", (game_id,)).fetchone()
     if row is None:
         return None
@@ -620,17 +1310,27 @@ def get_game_detail(conn: sqlite3.Connection, game_id: str) -> dict[str, Any] | 
         for pr in price_rows
     ]
 
+    steam_appid = (
+        int(row["steam_appid"]) if row["steam_appid"] is not None else None
+    )
+    links = build_steam_links(steam_appid, row["title"])
+
     return {
         "id": row["id"],
         "sku": row["sku"],
         "title": row["title"],
+        "title_zh": row["title_zh"] or "",
         "publisher": row["publisher"],
+        "steam_publisher": row["steam_publisher"] or "",
+        "developer": row["developer"] or "",
+        "short_desc_zh": row["short_desc_zh"] or "",
         "link": row["link"],
         "image_url": row["image_url"],
         "image_small_url": row["image_small_url"],
         "drm": row["drm"],
         "platforms": _parse_json_list(row["platforms"]),
-        "is_dlc": row["is_dlc"],
+        "is_dlc": _is_dlc_bool(row["is_dlc"]),
+        "parent_game_id": row["parent_game_id"] or "",
         "state": row["state"],
         "release_date": row["release_date"],
         "on_sale": bool(row["on_sale"]),
@@ -659,6 +1359,19 @@ def get_game_detail(conn: sqlite3.Connection, game_id: str) -> dict[str, Any] | 
         "best_major_usd": row["best_major_usd"],
         "best_major_ratio": row["best_major_ratio"],
         "best_major_save_usd": row["best_major_save_usd"],
+        "steam_appid": steam_appid,
+        "steam_review_count": int(row["steam_review_count"] or 0),
+        "steam_positive_pct": (
+            int(row["steam_positive_pct"])
+            if row["steam_positive_pct"] is not None
+            else None
+        ),
+        "steam_review_score": int(row["steam_review_score"] or 0),
+        "steam_review_label": row["steam_review_label"] or "",
+        "tags": _parse_tags_json(row["tags_json"], limit=8),
+        "steamdb_packages_url": links["steamdb_packages_url"],
+        "steam_store_url": links["steam_store_url"],
+        "data_source": row["data_source"] or "rss",
         "prices": prices,
     }
 
@@ -680,6 +1393,7 @@ def iter_export_rows(
         currency=filters.get("currency", "UAH"),
         currencies=filters.get("currencies"),
         q=filters.get("q", ""),
+        min_ratio=filters.get("min_ratio"),
         max_ratio=filters.get("max_ratio"),
         min_usd=filters.get("min_usd"),
         max_usd=filters.get("max_usd"),
@@ -688,6 +1402,13 @@ def iter_export_rows(
         tw_only=bool(filters.get("tw_only", False)),
         exclude_locked_sku=bool(filters.get("exclude_locked_sku", False)),
         exclude_three_currency=bool(filters.get("exclude_three_currency", False)),
+        min_positive_pct=filters.get("min_positive_pct"),
+        max_positive_pct=filters.get("max_positive_pct"),
+        min_reviews=filters.get("min_reviews"),
+        max_reviews=filters.get("max_reviews"),
+        high_rated=bool(filters.get("high_rated", False)),
+        content_type=filters.get("content_type", "all"),
+        tags=filters.get("tags"),
         sort=filters.get("sort", "ratio"),
         order=filters.get("order", "asc"),
     )

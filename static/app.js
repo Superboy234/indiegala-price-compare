@@ -1,11 +1,16 @@
 /**
- * IndieGala 跨區比價儀表板 — 前端主模組（純原生 ES Module，零外部依賴）
+ * IndieGala 跨區比價儀表板 v2.1 — 前端主模組（純原生 ES Module，零外部依賴）
  * 嚴格遵守：
- * - 無 innerHTML 拼接動態資料，全部以 createElement + textContent 建構 DOM
- * - 支援 Invoker Commands API (command="--sort") 並附 click fallback
- * - 支援 <dialog closedby="any"> 並附外圍 backdrop 點擊關閉 fallback
- * - 支援 color-scheme: light dark 與手動切換主題
+ * - 無 innerHTML 拼接動態資料，全部以 createElement / createElementNS + textContent 建構 DOM
+ * - 全站純 SVG 美術系統（Sprite <symbol>/<use>），零 emoji、零外部 CDN
+ * - 全局 Apple 26 Liquid Glass 氣泡 Tooltip（popover="manual" top-layer + fixed 降級，零原生 title 黑框）
+ * - 4 組原生雙頭 <input type="range">（比例 / USD / 好評率 / 15 檔非線性評論數，防交叉、鍵盤與 aria-valuetext）
+ * - 內容類型（全部 / 僅本體 / 僅 DLC）+ 預設收折進階抽屜 + Active Filter Chips
+ * - 經典指尖熱點 (2,2) 零延遲純 SVG 箭頭/小手游標 + 節點池星塵拖尾 + 點擊粒子 + <dialog open> 保護
+ * - 支援 Invoker Commands API (command="--sort") 與 <dialog closedby="any"> 及雙重 fallback
  */
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
 
 const STORAGE_KEYS = Object.freeze({
   theme: 'ig_price_theme',
@@ -14,10 +19,24 @@ const STORAGE_KEYS = Object.freeze({
   singleCurrency: 'ig_price_single_currency',
   selectedCurrencies: 'ig_price_selected_currencies',
   pageSize: 'ig_price_page_size',
+  fxEnabled: 'ig_price_fx_enabled',
+  advancedOpen: 'ig_price_advanced_open',
 });
+
+const RATIO_SLIDER_MAX = 150; // 150 代表上限不限
+const USD_SLIDER_MAX = 100; // 100 代表上限不限
+const POSITIVE_SLIDER_MAX = 100;
+const REVIEW_STOPS = Object.freeze([
+  0, 10, 25, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, null,
+]);
+const REVIEW_SLIDER_MAX = REVIEW_STOPS.length - 1; // 14 (null = 不限)
+const CATEGORY_COLLAPSE_LIMIT = 12;
 
 const SORT_LABELS = Object.freeze({
   title: '遊戲資訊',
+  review_pct: 'Steam 評價',
+  review_count: 'Steam 評論數',
+  value_score: '神價綜合推薦',
   usd_final: '美區實價',
   usd_discount_pct: '美區折扣',
   target_usd: '折合基準價',
@@ -26,7 +45,40 @@ const SORT_LABELS = Object.freeze({
   twd_final: '台區實價',
 });
 
-const DEFAULT_DESC_SORTS = new Set(['save_usd', 'usd_discount_pct']);
+const DEFAULT_DESC_SORTS = new Set([
+  'save_usd',
+  'usd_discount_pct',
+  'review_pct',
+  'review_count',
+  'value_score',
+]);
+
+const VALID_CATEGORY_ICONS = new Set([
+  'action',
+  'adventure',
+  'rpg',
+  'strategy',
+  'simulation',
+  'casual',
+  'indie',
+  'visual_novel',
+  'adult',
+  'puzzle',
+  'horror',
+  'shooter',
+  'roguelike',
+  'multiplayer',
+  'coop',
+  'story',
+  'open_world',
+  'anime',
+  'racing',
+  'sports',
+  'platformer',
+  'turn_based',
+  'survival',
+  'tag',
+]);
 
 const supportsInvokerCommands =
   typeof HTMLButtonElement !== 'undefined' &&
@@ -35,6 +87,20 @@ const supportsInvokerCommands =
 const supportsClosedBy =
   typeof HTMLDialogElement !== 'undefined' &&
   'closedBy' in HTMLDialogElement.prototype;
+
+const supportsPopover =
+  typeof HTMLElement !== 'undefined' &&
+  'popover' in HTMLElement.prototype;
+
+const reducedMotionQuery =
+  typeof window !== 'undefined' && window.matchMedia
+    ? window.matchMedia('(prefers-reduced-motion: reduce)')
+    : null;
+
+const coarsePointerQuery =
+  typeof window !== 'undefined' && window.matchMedia
+    ? window.matchMedia('(pointer: coarse)')
+    : null;
 
 const intFormatter = new Intl.NumberFormat('zh-TW');
 const usdFormatter = new Intl.NumberFormat('en-US', {
@@ -52,7 +118,8 @@ const twdFlexFormatter = new Intl.NumberFormat('zh-TW', {
 const numberFormattersCache = new Map();
 
 function getDecimalFormatter(decimals) {
-  const safeDecimals = Number.isInteger(decimals) && decimals >= 0 && decimals <= 6 ? decimals : 2;
+  const safeDecimals =
+    Number.isInteger(decimals) && decimals >= 0 && decimals <= 6 ? decimals : 2;
   if (!numberFormattersCache.has(safeDecimals)) {
     numberFormattersCache.set(
       safeDecimals,
@@ -66,7 +133,7 @@ function getDecimalFormatter(decimals) {
 }
 
 /* ==========================================================================
-   安全 DOM 建構與格式化工具（零 innerHTML）
+   安全 DOM / SVG 建構與格式化工具（零 innerHTML / 零原生 title 黑框）
    ========================================================================== */
 
 function el(tag, props = {}, ...children) {
@@ -108,6 +175,42 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
+function svgEl(tag, attrs = {}, ...children) {
+  const node = document.createElementNS(SVG_NS, tag);
+  if (attrs) {
+    for (const [key, value] of Object.entries(attrs)) {
+      if (value === undefined || value === null || value === false) continue;
+      node.setAttribute(key, String(value));
+    }
+  }
+  for (const child of children) {
+    if (child instanceof Node) {
+      node.append(child);
+    }
+  }
+  return node;
+}
+
+function svgIcon(symbolId, { width = 15, height = 15, className = 'svg-icon' } = {}) {
+  const useNode = svgEl('use', { href: `#${symbolId}` });
+  return svgEl(
+    'svg',
+    {
+      width,
+      height,
+      class: className,
+      'aria-hidden': 'true',
+      focusable: 'false',
+    },
+    useNode
+  );
+}
+
+function getCategorySymbolId(iconKey) {
+  const clean = String(iconKey || '').trim().toLowerCase();
+  return VALID_CATEGORY_ICONS.has(clean) ? `ig-cat-${clean}` : 'ig-cat-tag';
+}
+
 function safeHttpUrl(raw) {
   if (!raw || typeof raw !== 'string') return null;
   try {
@@ -121,6 +224,17 @@ function safeHttpUrl(raw) {
   return null;
 }
 
+function resolveSteamDbUrl(item) {
+  const direct = safeHttpUrl(item?.steamdb_packages_url);
+  if (direct) return direct;
+  const appid = toFiniteNumber(item?.steam_appid);
+  if (appid && appid > 0) {
+    return `https://steamdb.info/app/${Math.trunc(appid)}/subs/`;
+  }
+  const title = String(item?.title || item?.id || '').trim();
+  return `https://steamdb.info/search/?a=sub&q=${encodeURIComponent(title)}`;
+}
+
 function toFiniteNumber(val) {
   if (val === null || val === undefined || val === '') return null;
   const num = Number(val);
@@ -130,6 +244,23 @@ function toFiniteNumber(val) {
 function formatInt(val) {
   const num = toFiniteNumber(val);
   return num === null ? '—' : intFormatter.format(Math.round(num));
+}
+
+function formatCompactCount(val) {
+  const num = toFiniteNumber(val);
+  if (num === null || num < 0) return '0';
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (num >= 10_000) return `${Math.round(num / 1000)}k`;
+  if (num >= 1_000) return `${(num / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+  return String(Math.round(num));
+}
+
+function formatReviewStop(idx) {
+  const safeIdx = Math.max(0, Math.min(REVIEW_SLIDER_MAX, Math.round(idx)));
+  const val = REVIEW_STOPS[safeIdx];
+  if (val === null) return '不限';
+  if (val >= 1000) return `${val / 1000}k`;
+  return String(val);
 }
 
 function formatUsd(val) {
@@ -170,16 +301,37 @@ function getRatioBadgeClass(ratio) {
   const num = toFiniteNumber(ratio);
   if (num === null) return 'badge-ratio badge-ratio-neutral';
   if (num < 0.35) return 'badge-ratio badge-ratio-emerald';
-  if (num < 0.60) return 'badge-ratio badge-ratio-cyan';
+  if (num < 0.6) return 'badge-ratio badge-ratio-cyan';
   if (num < 0.85) return 'badge-ratio badge-ratio-amber';
-  if (num <= 1.00) return 'badge-ratio badge-ratio-neutral';
+  if (num <= 1.0) return 'badge-ratio badge-ratio-neutral';
   return 'badge-ratio badge-ratio-red';
+}
+
+function getReviewBadgeClass(positivePct) {
+  const num = toFiniteNumber(positivePct);
+  if (num === null) return 'badge-review badge-review-red';
+  if (num >= 90) return 'badge-review badge-review-emerald';
+  if (num >= 80) return 'badge-review badge-review-cyan';
+  if (num >= 70) return 'badge-review badge-review-amber';
+  return 'badge-review badge-review-red';
 }
 
 function formatRatioPercent(ratio) {
   const num = toFiniteNumber(ratio);
   if (num === null) return '—';
   return `${(num * 100).toFixed(1)}%`;
+}
+
+function hasDistinctZhTitle(item) {
+  const zh = String(item?.title_zh || '').trim();
+  const orig = String(item?.title || '').trim();
+  if (!zh) return false;
+  return zh.toLowerCase() !== orig.toLowerCase();
+}
+
+function formatDisplayTitle(item) {
+  if (hasDistinctZhTitle(item)) return String(item.title_zh).trim();
+  return String(item?.title || `(ID: ${item?.id || '?'})`).trim();
 }
 
 function formatTimestamp(raw) {
@@ -224,7 +376,7 @@ function parsePlatforms(raw) {
         const parsed = JSON.parse(trimmed);
         if (Array.isArray(parsed)) return parsed.filter(Boolean).map(String);
       } catch {
-        // 退回逗號切分
+        // 退回分隔符號切分
       }
     }
     return trimmed
@@ -269,15 +421,37 @@ function parseRegionLockHint(rawHint) {
     return {
       level: 'restricted',
       badgeText: '部分限區',
-      detailText: '此商品有部分國家／地區禁售（RESTRICTED），請展開下方「禁售國家／地區代碼清單」確認可啟用地區。',
+      detailText: '此商品有部分國家／地區禁售（RESTRICTED），請展開下方禁售清單或前往 SteamDB Packages 確認可啟用地區。',
     };
   }
-  const readable = SKU_LOCK_LABELS[code] || (code.endsWith('_SKU') ? `${code.replace(/_SKU$/, '')} 鎖區 SKU` : `鎖區提示（${code}）`);
+  const readable =
+    SKU_LOCK_LABELS[code] ||
+    (code.endsWith('_SKU') ? `${code.replace(/_SKU$/, '')} 鎖區 SKU` : `鎖區提示（${code}）`);
   return {
     level: 'sku',
     badgeText: readable,
-    detailText: `疑似特定區域鎖定版本（${readable}，代碼：${code}），購買與啟用前請務必確認帳號所在地區是否支援。`,
+    detailText: `疑似特定區域鎖定版本（${readable}，代碼：${code}），購買與啟用前請務必前往 SteamDB Packages 確認 CD Key 鎖區規則。`,
   };
+}
+
+function isDlcItem(item) {
+  if (!item) return false;
+  if (typeof item.is_dlc === 'boolean') return item.is_dlc;
+  if (typeof item.is_dlc === 'number') return item.is_dlc === 1;
+  const str = String(item.is_dlc || '').trim().toLowerCase();
+  return Boolean(str && str !== '0' && str !== 'false' && str !== 'none');
+}
+
+function buildDlcBadgeNode(item) {
+  const parentId = String(item?.parent_game_id || '').trim();
+  const tip = parentId
+    ? `DLC 擴充內容（對應母遊戲 ID：#${parentId}）`
+    : 'DLC 擴充內容／季票／原聲帶（需搭配遊戲本體）';
+  return el('span', {
+    className: 'badge badge-dlc',
+    'data-tooltip': tip,
+    text: 'DLC',
+  });
 }
 
 function debounce(fn, delayMs) {
@@ -308,8 +482,17 @@ function writeStorage(key, value) {
       window.localStorage.setItem(key, String(value));
     }
   } catch {
-    // 忽略隱私模式或配額限制
+    // 忽略隱私模式或儲存配額限制
   }
+}
+
+function resolveInitialFxEnabled() {
+  const saved = readStorage(STORAGE_KEYS.fxEnabled, null);
+  if (saved === '1') return true;
+  if (saved === '0') return false;
+  const prefersReduced = Boolean(reducedMotionQuery?.matches);
+  const isCoarse = Boolean(coarsePointerQuery?.matches);
+  return !prefersReduced && !isCoarse;
 }
 
 /* ==========================================================================
@@ -321,6 +504,9 @@ const state = {
   displayCurrency: readStorage(STORAGE_KEYS.displayCurrency, 'USD') === 'TWD' ? 'TWD' : 'USD',
   mode: readStorage(STORAGE_KEYS.mode, 'multi') === 'single' ? 'single' : 'multi',
   singleCurrency: (readStorage(STORAGE_KEYS.singleCurrency, 'UAH') || 'UAH').toUpperCase(),
+  fxEnabled: resolveInitialFxEnabled(),
+  advancedOpen: readStorage(STORAGE_KEYS.advancedOpen, '0') === '1',
+  advTab: 'categories',
 
   meta: null,
   currencies: [],
@@ -329,11 +515,23 @@ const state = {
   selectedCurrencies: new Set(),
   vpnFilterText: '',
 
+  categories: [],
+  categoryMap: new Map(),
+  categoriesExpanded: false,
+
   filters: {
     q: '',
-    maxRatio: '',
-    minUsd: '',
-    maxUsd: '',
+    contentType: 'all', // 'all' | 'game' | 'dlc'
+    minRatioPct: 0,
+    maxRatioPct: RATIO_SLIDER_MAX,
+    minUsd: 0,
+    maxUsd: USD_SLIDER_MAX,
+    minPositivePct: 0,
+    maxPositivePct: POSITIVE_SLIDER_MAX,
+    minReviewsIdx: 0,
+    maxReviewsIdx: REVIEW_SLIDER_MAX,
+    highRated: false,
+    tags: new Set(),
     onSale: false,
     steamOnly: false,
     twOnly: false,
@@ -352,6 +550,9 @@ const state = {
   lastResponse: null,
   gamesAbortController: null,
   detailAbortController: null,
+  luckyAbortController: null,
+  luckyAnimTimer: null,
+  currentLuckyItem: null,
 
   currentDetail: null,
   matrixFilter: 'major-stock',
@@ -359,29 +560,102 @@ const state = {
 };
 
 const dom = {
+  // 全局氣泡 Tooltip
+  glassTooltip: document.getElementById('glass-tooltip'),
+  glassTooltipBody: document.getElementById('glass-tooltip-body'),
+
+  // 頂部列
   metaTimestamps: document.getElementById('meta-timestamps'),
   fxRateValue: document.getElementById('fx-rate-value'),
   footerBuildInfo: document.getElementById('footer-build-info'),
+  topbarLuckyBtn: document.getElementById('topbar-lucky-btn'),
+  fxToggleBtn: document.getElementById('fx-toggle-btn'),
 
+  // 統計卡
   statTotalGames: document.getElementById('stat-total-games'),
   statTotalPrices: document.getElementById('stat-total-prices'),
   statMultiGames: document.getElementById('stat-multi-games'),
   statMultiRatio: document.getElementById('stat-multi-ratio'),
   statOnSale: document.getElementById('stat-on-sale'),
+  statHighRatedCard: document.getElementById('stat-high-rated-card'),
+  statHighRated: document.getElementById('stat-high-rated'),
+  statSteamEnriched: document.getElementById('stat-steam-enriched'),
   statMatched: document.getElementById('stat-matched'),
   statModeHint: document.getElementById('stat-mode-hint'),
 
   displayCurrencyButtons: Array.from(document.querySelectorAll('[data-display-currency]')),
   themeButtons: Array.from(document.querySelectorAll('[data-theme-choice]')),
 
+  // 主工具列（第一層）
+  filterQ: document.getElementById('filter-q'),
+  clearQBtn: document.getElementById('clear-q-btn'),
   tabMulti: document.getElementById('tab-multi'),
   tabSingle: document.getElementById('tab-single'),
+  singleCurrencyWrap: document.getElementById('single-currency-wrap'),
+  singleCurrencySelect: document.getElementById('single-currency-select'),
+  contentTypeButtons: Array.from(document.querySelectorAll('[data-content-type]')),
+
+  filterHighRatedBtn: document.getElementById('filter-high-rated-btn'),
+  filterOnSale: document.getElementById('filter-on-sale'),
+  filterSteamOnly: document.getElementById('filter-steam-only'),
+  filterTwOnly: document.getElementById('filter-tw-only'),
+  sortValueScoreBtn: document.getElementById('sort-value-score-btn'),
+
+  toggleAdvancedBtn: document.getElementById('toggle-advanced-btn'),
+  advancedCountBadge: document.getElementById('advanced-count-badge'),
+  filterLuckyBtn: document.getElementById('filter-lucky-btn'),
+  exportCsvBtn: document.getElementById('export-csv-btn'),
+
+  activeFiltersBar: document.getElementById('active-filters-bar'),
+  activeFiltersList: document.getElementById('active-filters-list'),
+  resetFiltersBtn: document.getElementById('reset-filters-btn'),
+
+  // 第二層進階抽屜（4 組雙頭拉桿 + 進階開關 + 分頁）
+  advancedDrawer: document.getElementById('advanced-drawer'),
+
+  ratioDualRange: document.getElementById('ratio-dual-range'),
+  ratioMinRange: document.getElementById('ratio-min-range'),
+  ratioMaxRange: document.getElementById('ratio-max-range'),
+  ratioRangeReadout: document.getElementById('ratio-range-readout'),
+  ratioPresetChips: Array.from(document.querySelectorAll('[data-ratio-preset]')),
+
+  usdDualRange: document.getElementById('usd-dual-range'),
+  usdMinRange: document.getElementById('usd-min-range'),
+  usdMaxRange: document.getElementById('usd-max-range'),
+  usdRangeReadout: document.getElementById('usd-range-readout'),
+  usdPresetChips: Array.from(document.querySelectorAll('[data-usd-preset]')),
+
+  positiveDualRange: document.getElementById('positive-dual-range'),
+  positiveMinRange: document.getElementById('positive-min-range'),
+  positiveMaxRange: document.getElementById('positive-max-range'),
+  positiveRangeReadout: document.getElementById('positive-range-readout'),
+  positivePresetChips: Array.from(document.querySelectorAll('[data-positive-preset]')),
+
+  reviewsDualRange: document.getElementById('reviews-dual-range'),
+  reviewsMinRange: document.getElementById('reviews-min-range'),
+  reviewsMaxRange: document.getElementById('reviews-max-range'),
+  reviewsRangeReadout: document.getElementById('reviews-range-readout'),
+  reviewsPresetChips: Array.from(document.querySelectorAll('[data-reviews-preset]')),
+
+  filterExcludeLocked: document.getElementById('filter-exclude-locked'),
+  filterExcludeThree: document.getElementById('filter-exclude-three'),
+
+  advTabCategories: document.getElementById('adv-tab-categories'),
+  advTabVpn: document.getElementById('adv-tab-vpn'),
+  advTabVpnLabel: document.getElementById('adv-tab-vpn-label'),
+  advPanelCategories: document.getElementById('adv-panel-categories'),
+  advPanelVpn: document.getElementById('adv-panel-vpn'),
+
+  categoryBarSection: document.getElementById('category-bar-section'),
+  categorySelectedBadge: document.getElementById('category-selected-badge'),
+  clearCategoriesBtn: document.getElementById('clear-categories-btn'),
+  toggleMoreCategoriesBtn: document.getElementById('toggle-more-categories-btn'),
+  toggleMoreCategoriesLabel: document.getElementById('toggle-more-categories-label'),
+  categoryPills: document.getElementById('category-pills'),
+
   panelMulti: document.getElementById('panel-multi'),
   panelSingle: document.getElementById('panel-single'),
-  multiSummaryBar: document.getElementById('multi-summary-bar'),
   currencySelectionSummary: document.getElementById('currency-selection-summary'),
-  toggleVpnPanelBtn: document.getElementById('toggle-vpn-panel'),
-  vpnDrawer: document.getElementById('vpn-drawer'),
   vpnEmptyWarning: document.getElementById('vpn-empty-warning'),
   vpnCurrencyFilter: document.getElementById('vpn-currency-filter'),
   vpnMajorCount: document.getElementById('vpn-major-count'),
@@ -393,30 +667,14 @@ const dom = {
   presetAddRub: document.getElementById('preset-add-rub'),
   presetAllValid: document.getElementById('preset-all-valid'),
   presetClear: document.getElementById('preset-clear'),
-
-  singleCurrencySelect: document.getElementById('single-currency-select'),
   singleQuickChips: Array.from(document.querySelectorAll('[data-single-currency]')),
 
-  filterQ: document.getElementById('filter-q'),
-  clearQBtn: document.getElementById('clear-q-btn'),
-  ratioChips: Array.from(document.querySelectorAll('[data-max-ratio]')),
-  filterMaxRatioPct: document.getElementById('filter-max-ratio-pct'),
-  filterMinUsd: document.getElementById('filter-min-usd'),
-  filterMaxUsd: document.getElementById('filter-max-usd'),
-  usdChips: Array.from(document.querySelectorAll('[data-min-usd]')),
-
-  filterOnSale: document.getElementById('filter-on-sale'),
-  filterSteamOnly: document.getElementById('filter-steam-only'),
-  filterTwOnly: document.getElementById('filter-tw-only'),
-  filterExcludeLocked: document.getElementById('filter-exclude-locked'),
-  filterExcludeThree: document.getElementById('filter-exclude-three'),
-
-  resetFiltersBtn: document.getElementById('reset-filters-btn'),
-  exportCsvBtn: document.getElementById('export-csv-btn'),
-
+  // 表格與分頁
   resultRangeText: document.getElementById('result-range-text'),
   resultRangeTextBottom: document.getElementById('result-range-text-bottom'),
   tableLoadingPill: document.getElementById('table-loading-pill'),
+  valueSortPill: document.getElementById('value-sort-pill'),
+  quickSortSelect: document.getElementById('quick-sort-select'),
   pageSizeSelect: document.getElementById('page-size-select'),
   pagerTop: document.getElementById('pager-top'),
   pagerBottom: document.getElementById('pager-bottom'),
@@ -437,11 +695,17 @@ const dom = {
   detailTitle: document.getElementById('detail-title'),
   detailSubtitle: document.getElementById('detail-subtitle'),
   detailBadges: document.getElementById('detail-badges'),
+  detailSteamdbLink: document.getElementById('detail-steamdb-link'),
+  detailSteamStoreLink: document.getElementById('detail-steam-store-link'),
   detailCloseBtn: document.getElementById('detail-close-btn'),
   detailCloseFooterBtn: document.getElementById('detail-close-footer-btn'),
   detailLoading: document.getElementById('detail-loading'),
   detailContent: document.getElementById('detail-content'),
   detailAlerts: document.getElementById('detail-alerts'),
+  detailSteamBox: document.getElementById('detail-steam-box'),
+  detailSteamReview: document.getElementById('detail-steam-review'),
+  detailSteamTags: document.getElementById('detail-steam-tags'),
+  detailSteamDesc: document.getElementById('detail-steam-desc'),
   detailUsdPrice: document.getElementById('detail-usd-price'),
   detailUsdSub: document.getElementById('detail-usd-sub'),
   detailTwPrice: document.getElementById('detail-tw-price'),
@@ -464,10 +728,743 @@ const dom = {
   detailCopyIdBtn: document.getElementById('detail-copy-id-btn'),
   detailCopyFeedback: document.getElementById('detail-copy-feedback'),
   detailStoreLink: document.getElementById('detail-store-link'),
+
+  // 幸運挑選彈窗
+  luckyDialog: document.getElementById('lucky-dialog'),
+  luckyConfettiSvg: document.getElementById('lucky-confetti-svg'),
+  luckyPoolInfo: document.getElementById('lucky-pool-info'),
+  luckyCloseBtn: document.getElementById('lucky-close-btn'),
+  luckyReelStage: document.getElementById('lucky-reel-stage'),
+  luckyReelTitle: document.getElementById('lucky-reel-title'),
+  luckyReelMeta: document.getElementById('lucky-reel-meta'),
+  luckyEmptyState: document.getElementById('lucky-empty-state'),
+  luckyEmptyMsg: document.getElementById('lucky-empty-msg'),
+  luckyResultCard: document.getElementById('lucky-result-card'),
+  luckyThumbWrap: document.getElementById('lucky-thumb-wrap'),
+  luckyGameTitle: document.getElementById('lucky-game-title'),
+  luckyGameOrig: document.getElementById('lucky-game-orig'),
+  luckyGamePub: document.getElementById('lucky-game-pub'),
+  luckyBadges: document.getElementById('lucky-badges'),
+  luckyDesc: document.getElementById('lucky-desc'),
+  luckyTargetCurrency: document.getElementById('lucky-target-currency'),
+  luckyTargetLocal: document.getElementById('lucky-target-local'),
+  luckyTargetBase: document.getElementById('lucky-target-base'),
+  luckyRatioWrap: document.getElementById('lucky-ratio-wrap'),
+  luckyUsdRef: document.getElementById('lucky-usd-ref'),
+  luckySaveAmount: document.getElementById('lucky-save-amount'),
+  luckyReviewSummary: document.getElementById('lucky-review-summary'),
+  luckyRerollBtn: document.getElementById('lucky-reroll-btn'),
+  luckyOpenDetailBtn: document.getElementById('lucky-open-detail-btn'),
+  luckySteamdbLink: document.getElementById('lucky-steamdb-link'),
+  luckyStoreLink: document.getElementById('lucky-store-link'),
+
+  // 視覺特效覆蓋層
+  fxOverlay: document.getElementById('fx-overlay'),
+  fxTrailSvg: document.getElementById('fx-trail-svg'),
+  fxTrailLine: document.getElementById('fx-trail-line'),
+  fxTrailDots: document.getElementById('fx-trail-dots'),
+  fxBurstSvg: document.getElementById('fx-burst-svg'),
+  fxBurstPool: document.getElementById('fx-burst-pool'),
+  fxCursorSvg: document.getElementById('fx-cursor-svg'),
 };
 
 /* ==========================================================================
-   主題切換與顯示幣別切換
+   全局 Apple 26 Liquid Glass 氣泡 Tooltip 引擎（取代所有原生黑框 title）
+   ========================================================================== */
+
+const glassTooltip = (() => {
+  const EDGE_MARGIN = 12;
+  const OFFSET_Y = 10;
+
+  let activeAnchor = null;
+  let showTimer = null;
+  let isShown = false;
+
+  function clearTimer() {
+    if (showTimer !== null) {
+      clearTimeout(showTimer);
+      showTimer = null;
+    }
+  }
+
+  function detachDescribedBy() {
+    if (activeAnchor && activeAnchor.getAttribute('aria-describedby') === 'glass-tooltip') {
+      activeAnchor.removeAttribute('aria-describedby');
+    }
+  }
+
+  function hide() {
+    clearTimer();
+    detachDescribedBy();
+    activeAnchor = null;
+    if (!isShown || !dom.glassTooltip) return;
+    isShown = false;
+    dom.glassTooltip.classList.remove('is-visible', 'is-fallback-open');
+    if (supportsPopover) {
+      try {
+        if (dom.glassTooltip.matches(':popover-open')) {
+          dom.glassTooltip.hidePopover();
+        }
+      } catch {
+        // 忽略已關閉狀態
+      }
+    }
+  }
+
+  function positionForAnchor(anchor) {
+    const tip = dom.glassTooltip;
+    if (!tip || !anchor || !anchor.isConnected) return;
+
+    const anchorRect = anchor.getBoundingClientRect();
+    const tipWidth = tip.offsetWidth;
+    const tipHeight = tip.offsetHeight;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    // 決定上下放置（空間不足自動翻轉）
+    const spaceAbove = anchorRect.top - EDGE_MARGIN;
+    const spaceBelow = vh - anchorRect.bottom - EDGE_MARGIN;
+    let placement = 'top';
+    if (spaceAbove < tipHeight + OFFSET_Y && spaceBelow >= spaceAbove) {
+      placement = 'bottom';
+    }
+
+    const rawTop =
+      placement === 'top'
+        ? anchorRect.top - tipHeight - OFFSET_Y
+        : anchorRect.bottom + OFFSET_Y;
+    const clampedTop = Math.max(EDGE_MARGIN, Math.min(vh - tipHeight - EDGE_MARGIN, rawTop));
+
+    const anchorCenterX = anchorRect.left + anchorRect.width / 2;
+    const rawLeft = anchorCenterX - tipWidth / 2;
+    const clampedLeft = Math.max(EDGE_MARGIN, Math.min(vw - tipWidth - EDGE_MARGIN, rawLeft));
+
+    const arrowX = Math.max(14, Math.min(tipWidth - 14, anchorCenterX - clampedLeft));
+
+    tip.dataset.placement = placement;
+    tip.style.left = `${Math.round(clampedLeft)}px`;
+    tip.style.top = `${Math.round(clampedTop)}px`;
+    tip.style.setProperty('--arrow-x', `${Math.round(arrowX)}px`);
+  }
+
+  function showNow(anchor) {
+    const tip = dom.glassTooltip;
+    const body = dom.glassTooltipBody;
+    if (!tip || !body || !anchor || !anchor.isConnected) return;
+
+    const text = String(anchor.getAttribute('data-tooltip') || '').trim();
+    if (!text) {
+      hide();
+      return;
+    }
+
+    detachDescribedBy();
+    activeAnchor = anchor;
+    body.textContent = text;
+
+    if (supportsPopover) {
+      try {
+        if (!tip.matches(':popover-open')) {
+          tip.showPopover();
+        }
+      } catch {
+        tip.classList.add('is-fallback-open');
+      }
+    } else {
+      tip.classList.add('is-fallback-open');
+    }
+
+    isShown = true;
+    positionForAnchor(anchor);
+    anchor.setAttribute('aria-describedby', 'glass-tooltip');
+
+    // 下一個影格觸發平滑淡入微升
+    requestAnimationFrame(() => {
+      if (isShown && activeAnchor === anchor) {
+        tip.classList.add('is-visible');
+      }
+    });
+  }
+
+  function scheduleShow(anchor, delayMs) {
+    if (!anchor) return;
+    const text = String(anchor.getAttribute('data-tooltip') || '').trim();
+    if (!text) return;
+    if (isShown && activeAnchor === anchor) {
+      positionForAnchor(anchor);
+      return;
+    }
+    clearTimer();
+    activeAnchor = anchor;
+    const effectiveDelay = Boolean(reducedMotionQuery?.matches) ? 0 : delayMs;
+    if (effectiveDelay <= 0) {
+      showNow(anchor);
+    } else {
+      showTimer = setTimeout(() => {
+        showTimer = null;
+        if (activeAnchor === anchor && anchor.isConnected) {
+          showNow(anchor);
+        }
+      }, effectiveDelay);
+    }
+  }
+
+  function bind() {
+    document.addEventListener('pointerover', (event) => {
+      if (event.pointerType === 'touch') return;
+      const target = event.target instanceof Element ? event.target.closest('[data-tooltip]') : null;
+      if (!target) return;
+      if (target === activeAnchor && (isShown || showTimer !== null)) return;
+      scheduleShow(target, 140);
+    });
+
+    document.addEventListener('pointerout', (event) => {
+      if (!activeAnchor) return;
+      const related = event.relatedTarget instanceof Element ? event.relatedTarget : null;
+      if (related && activeAnchor.contains(related)) return;
+      const nextTooltipAnchor = related?.closest('[data-tooltip]') || null;
+      if (nextTooltipAnchor && nextTooltipAnchor !== activeAnchor) {
+        scheduleShow(nextTooltipAnchor, 90);
+        return;
+      }
+      hide();
+    });
+
+    document.addEventListener('focusin', (event) => {
+      const target = event.target instanceof Element ? event.target.closest('[data-tooltip]') : null;
+      if (!target) return;
+      scheduleShow(target, 80);
+    });
+
+    document.addEventListener('focusout', () => hide());
+    document.addEventListener('pointerdown', () => hide(), { passive: true });
+    window.addEventListener('scroll', () => hide(), { capture: true, passive: true });
+    window.addEventListener('resize', () => hide(), { passive: true });
+    window.addEventListener('blur', () => hide());
+
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') hide();
+    });
+  }
+
+  return { bind, hide };
+})();
+
+/* ==========================================================================
+   原生 <dialog open> Top-Layer 游標保護（確保游標在任何彈窗下 100% 可見）
+   ========================================================================== */
+
+function hasAnyOpenDialog() {
+  return Boolean(
+    dom.detailDialog?.open ||
+      dom.luckyDialog?.open ||
+      document.querySelector('dialog[open]')
+  );
+}
+
+function syncDialogCursorGuard() {
+  const open = hasAnyOpenDialog();
+  document.body.classList.toggle('has-open-dialog', open);
+  if (open && dom.fxCursorSvg) {
+    dom.fxCursorSvg.classList.remove('is-visible', 'is-pressing');
+  }
+}
+
+/* ==========================================================================
+   純 SVG 互動特效引擎（經典箭頭/小手游標 + 節點池星塵軌跡 + 點擊語意粒子炸裂）
+   ========================================================================== */
+
+const fxEngine = (() => {
+  const TRAIL_POINTS = 10;
+  const BURST_POOL_SIZE = 4;
+  const BURST_PARTICLES = 8;
+
+  const SEMANTIC_PALETTES = {
+    lucky: ['#f59e0b', '#fbbf24', '#fde68a', '#f97316'],
+    emerald: ['#10b981', '#34d399', '#6ee7b7', '#059669'],
+    steamdb: ['#06b6d4', '#22d3ee', '#38bdf8', '#0284c7'],
+    brand: ['#3b82f6', '#6366f1', '#60a5fa', '#818cf8'],
+  };
+
+  let initialized = false;
+  let active = false;
+  let rafId = null;
+  let pointerVisible = false;
+  let pointerX = -100;
+  let pointerY = -100;
+  let lastMoveTs = 0;
+
+  const trailHistory = [];
+  const trailDots = [];
+  const burstSlots = [];
+  let nextBurstSlot = 0;
+
+  function canRunMotionFx() {
+    return (
+      state.fxEnabled &&
+      !Boolean(reducedMotionQuery?.matches) &&
+      !Boolean(coarsePointerQuery?.matches)
+    );
+  }
+
+  function syncViewportBox() {
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    const vb = `0 0 ${w} ${h}`;
+    dom.fxTrailSvg?.setAttribute('viewBox', vb);
+    dom.fxBurstSvg?.setAttribute('viewBox', vb);
+  }
+
+  function buildPoolsOnce() {
+    if (initialized) return;
+    initialized = true;
+    syncViewportBox();
+
+    // 1. 預建星塵光點節點池（零每幀 DOM 建立）
+    const dotFrag = document.createDocumentFragment();
+    for (let i = 0; i < TRAIL_POINTS; i += 1) {
+      const dot = svgEl('circle', {
+        cx: -50,
+        cy: -50,
+        r: 1.2,
+        fill: 'currentColor',
+        opacity: 0,
+      });
+      trailDots.push(dot);
+      dotFrag.append(dot);
+    }
+    dom.fxTrailDots?.replaceChildren(dotFrag);
+
+    // 2. 預建點擊波紋 + 8 顆純 SVG 星芒／菱形粒子池（4 組並發複用）
+    const burstFrag = document.createDocumentFragment();
+    const starPath = 'M0 -5 L1.4 -1.4 L5 0 L1.4 1.4 L0 5 L-1.4 1.4 L-5 0 L-1.4 -1.4 Z';
+    const diamondPath = 'M0 -4.2 L3.2 0 L0 4.2 L-3.2 0 Z';
+
+    for (let s = 0; s < BURST_POOL_SIZE; s += 1) {
+      const group = svgEl('g', { opacity: 0 });
+      const ring = svgEl('circle', {
+        cx: 0,
+        cy: 0,
+        r: 4,
+        fill: 'none',
+        stroke: '#3b82f6',
+        'stroke-width': 1.8,
+        opacity: 0,
+      });
+      group.append(ring);
+
+      const particles = [];
+      for (let p = 0; p < BURST_PARTICLES; p += 1) {
+        const shape = svgEl('path', {
+          d: p % 2 === 0 ? starPath : diamondPath,
+          fill: '#3b82f6',
+          opacity: 0,
+        });
+        group.append(shape);
+        particles.push({
+          el: shape,
+          angle: (Math.PI * 2 * p) / BURST_PARTICLES,
+          dist: 24,
+          rotStart: 0,
+          rotDelta: 90,
+          scale: 1,
+        });
+      }
+
+      burstFrag.append(group);
+      burstSlots.push({
+        group,
+        ring,
+        particles,
+        active: false,
+        startTs: 0,
+        duration: 500,
+        cx: 0,
+        cy: 0,
+      });
+    }
+    dom.fxBurstPool?.replaceChildren(burstFrag);
+  }
+
+  function detectClickSemantic(targetEl) {
+    if (!(targetEl instanceof Element)) return 'brand';
+    if (
+      targetEl.closest(
+        '#topbar-lucky-btn, #filter-lucky-btn, #lucky-reroll-btn, .btn-lucky, .quick-pill-amber'
+      )
+    ) {
+      return 'lucky';
+    }
+    if (targetEl.closest('.btn-steamdb, #detail-steamdb-link, #lucky-steamdb-link')) {
+      return 'steamdb';
+    }
+    if (
+      targetEl.closest(
+        '#filter-high-rated-btn, #stat-high-rated-card, .quick-pill-emerald, .badge-ratio-emerald, .badge-review-emerald, .badge-sale'
+      )
+    ) {
+      return 'emerald';
+    }
+    return 'brand';
+  }
+
+  function spawnClickBurst(x, y, semantic = 'brand') {
+    if (!active || document.hidden || hasAnyOpenDialog()) return;
+    const palette = SEMANTIC_PALETTES[semantic] || SEMANTIC_PALETTES.brand;
+    const slot = burstSlots[nextBurstSlot];
+    nextBurstSlot = (nextBurstSlot + 1) % BURST_POOL_SIZE;
+
+    slot.active = true;
+    slot.startTs = performance.now();
+    slot.duration = 500;
+    slot.cx = x;
+    slot.cy = y;
+
+    slot.group.setAttribute('opacity', '1');
+    slot.ring.setAttribute('cx', x.toFixed(1));
+    slot.ring.setAttribute('cy', y.toFixed(1));
+    slot.ring.setAttribute('stroke', palette[0]);
+
+    for (let i = 0; i < slot.particles.length; i += 1) {
+      const p = slot.particles[i];
+      const jitter = (Math.random() - 0.5) * 0.36;
+      p.angle = (Math.PI * 2 * i) / BURST_PARTICLES + jitter;
+      p.dist = 20 + Math.random() * 24;
+      p.rotStart = Math.random() * 120;
+      p.rotDelta = (Math.random() > 0.5 ? 1 : -1) * (80 + Math.random() * 110);
+      p.scale = 0.78 + Math.random() * 0.52;
+      p.el.setAttribute('fill', palette[i % palette.length]);
+    }
+
+    ensureLoop();
+  }
+
+  function updateHoverState(targetEl) {
+    if (!dom.fxCursorSvg) return;
+    const isTextInput =
+      targetEl instanceof Element &&
+      Boolean(
+        targetEl.closest('input[type="search"], input[type="text"], input[type="number"], textarea')
+      );
+    dom.fxCursorSvg.classList.toggle('is-text-input', isTextInput);
+
+    const interactive =
+      !isTextInput && targetEl instanceof Element
+        ? targetEl.closest(
+            'a, button, input[type="range"], input[type="checkbox"], select, summary, label, [role="tab"], [role="button"]'
+          )
+        : null;
+    dom.fxCursorSvg.classList.toggle('is-hovering', Boolean(interactive));
+    const semantic = interactive ? detectClickSemantic(interactive) : 'brand';
+    dom.fxCursorSvg.classList.toggle('is-hovering-lucky', semantic === 'lucky');
+    dom.fxCursorSvg.classList.toggle('is-hovering-steamdb', semantic === 'steamdb');
+    dom.fxCursorSvg.classList.toggle('is-hovering-emerald', semantic === 'emerald');
+  }
+
+  function clearTrail() {
+    trailHistory.length = 0;
+    dom.fxTrailLine?.setAttribute('points', '');
+    for (const dot of trailDots) {
+      dot.setAttribute('opacity', '0');
+    }
+  }
+
+  function clearBursts() {
+    for (const slot of burstSlots) {
+      slot.active = false;
+      slot.group.setAttribute('opacity', '0');
+    }
+  }
+
+  function ensureLoop() {
+    if (rafId !== null || !active || document.hidden) return;
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function tick(now) {
+    rafId = null;
+    if (!active || document.hidden) return;
+
+    let keepRunning = false;
+    const dialogOpen = hasAnyOpenDialog();
+
+    // 1. 游標 1:1 零延遲對齊熱點 + 纖細星塵拖尾
+    if (pointerVisible && !dialogOpen) {
+      dom.fxCursorSvg.style.transform = `translate3d(${pointerX.toFixed(1)}px, ${pointerY.toFixed(1)}px, 0)`;
+
+      const idleMs = now - lastMoveTs;
+      if (trailHistory.length > 0) {
+        if (idleMs > 55) {
+          trailHistory.shift();
+        }
+        if (trailHistory.length > 0) {
+          keepRunning = true;
+          const pts = trailHistory.map((pt) => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' ');
+          dom.fxTrailLine?.setAttribute('points', pts);
+          const count = trailHistory.length;
+          for (let i = 0; i < TRAIL_POINTS; i += 1) {
+            const dot = trailDots[i];
+            if (i < count) {
+              const pt = trailHistory[i];
+              const ratio = (i + 1) / count;
+              dot.setAttribute('cx', pt.x.toFixed(1));
+              dot.setAttribute('cy', pt.y.toFixed(1));
+              dot.setAttribute('r', (0.85 + ratio * 1.35).toFixed(2));
+              dot.setAttribute('opacity', (ratio * 0.52).toFixed(2));
+            } else {
+              dot.setAttribute('opacity', '0');
+            }
+          }
+        } else {
+          dom.fxTrailLine?.setAttribute('points', '');
+          for (const dot of trailDots) dot.setAttribute('opacity', '0');
+        }
+      }
+    } else if (trailHistory.length > 0) {
+      clearTrail();
+    }
+
+    // 2. 點擊波紋與星芒粒子動畫（由精準熱點綻放）
+    for (const slot of burstSlots) {
+      if (!slot.active) continue;
+      const elapsed = now - slot.startTs;
+      const t = elapsed / slot.duration;
+      if (t >= 1) {
+        slot.active = false;
+        slot.group.setAttribute('opacity', '0');
+        continue;
+      }
+      keepRunning = true;
+      const easeOut = 1 - (1 - t) * (1 - t) * (1 - t);
+      const fade = Math.max(0, 1 - t);
+
+      slot.ring.setAttribute('r', (5 + easeOut * 32).toFixed(1));
+      slot.ring.setAttribute('opacity', (fade * 0.78).toFixed(2));
+      slot.ring.setAttribute('stroke-width', (2.0 * (1 - t * 0.6)).toFixed(2));
+
+      for (const p of slot.particles) {
+        const px = slot.cx + Math.cos(p.angle) * p.dist * easeOut;
+        const py = slot.cy + Math.sin(p.angle) * p.dist * easeOut + t * t * 9;
+        const rot = p.rotStart + p.rotDelta * easeOut;
+        const sc = p.scale * (1 - t * 0.55);
+        p.el.setAttribute(
+          'transform',
+          `translate(${px.toFixed(1)} ${py.toFixed(1)}) rotate(${rot.toFixed(1)}) scale(${sc.toFixed(2)})`
+        );
+        p.el.setAttribute('opacity', (fade * 0.92).toFixed(2));
+      }
+    }
+
+    if (keepRunning) {
+      rafId = requestAnimationFrame(tick);
+    }
+  }
+
+  function handlePointerMove(event) {
+    if (!active || event.pointerType !== 'mouse') return;
+    if (hasAnyOpenDialog()) {
+      syncDialogCursorGuard();
+      return;
+    }
+
+    pointerX = event.clientX;
+    pointerY = event.clientY;
+    lastMoveTs = performance.now();
+
+    if (!pointerVisible) {
+      pointerVisible = true;
+      dom.fxCursorSvg?.classList.add('is-visible');
+    }
+
+    // 游標本身 1:1 零延遲立即貼合真實座標
+    dom.fxCursorSvg.style.transform = `translate3d(${pointerX.toFixed(1)}px, ${pointerY.toFixed(1)}px, 0)`;
+
+    // 拖尾從箭頭尾柄微微飄出，纖細不遮擋指尖視線
+    const trailX = pointerX + 7;
+    const trailY = pointerY + 12;
+    const lastPt = trailHistory[trailHistory.length - 1];
+    if (!lastPt || Math.hypot(trailX - lastPt.x, trailY - lastPt.y) >= 4) {
+      trailHistory.push({ x: trailX, y: trailY });
+      if (trailHistory.length > TRAIL_POINTS) {
+        trailHistory.shift();
+      }
+    }
+
+    updateHoverState(event.target);
+    ensureLoop();
+  }
+
+  function handlePointerDown(event) {
+    if (!active || event.button !== 0) return;
+    if (event.pointerType === 'mouse' && !hasAnyOpenDialog()) {
+      dom.fxCursorSvg?.classList.add('is-pressing');
+      const semantic = detectClickSemantic(event.target);
+      spawnClickBurst(event.clientX, event.clientY, semantic);
+    }
+  }
+
+  function handlePointerUp() {
+    dom.fxCursorSvg?.classList.remove('is-pressing');
+  }
+
+  function handleMouseLeave() {
+    pointerVisible = false;
+    dom.fxCursorSvg?.classList.remove('is-visible', 'is-pressing', 'is-text-input');
+    clearTrail();
+  }
+
+  function applyState() {
+    buildPoolsOnce();
+    const shouldRun = canRunMotionFx();
+    active = shouldRun;
+
+    document.documentElement.dataset.fx = state.fxEnabled ? 'on' : 'off';
+    document.body.classList.toggle('fx-enabled', shouldRun);
+    document.body.classList.toggle('fx-cursor-active', shouldRun);
+
+    if (dom.fxToggleBtn) {
+      dom.fxToggleBtn.classList.toggle('is-active', state.fxEnabled);
+      dom.fxToggleBtn.setAttribute('aria-pressed', String(state.fxEnabled));
+    }
+
+    if (!shouldRun) {
+      pointerVisible = false;
+      dom.fxCursorSvg?.classList.remove('is-visible', 'is-hovering', 'is-pressing', 'is-text-input');
+      clearTrail();
+      clearBursts();
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    }
+    syncDialogCursorGuard();
+  }
+
+  function bind() {
+    buildPoolsOnce();
+    window.addEventListener('resize', syncViewportBox, { passive: true });
+    document.addEventListener('pointermove', handlePointerMove, { passive: true });
+    document.addEventListener('pointerdown', handlePointerDown, { passive: true });
+    document.addEventListener('pointerup', handlePointerUp, { passive: true });
+    document.addEventListener('mouseleave', handleMouseLeave);
+    window.addEventListener('blur', handleMouseLeave);
+
+    document.addEventListener('visibilitychange', () => {
+      document.documentElement.classList.toggle('is-tab-hidden', document.hidden);
+      if (document.hidden && rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    });
+
+    if (reducedMotionQuery?.addEventListener) {
+      reducedMotionQuery.addEventListener('change', applyState);
+    }
+    if (coarsePointerQuery?.addEventListener) {
+      coarsePointerQuery.addEventListener('change', applyState);
+    }
+
+    applyState();
+  }
+
+  return { bind, applyState, canRunMotionFx };
+})();
+
+/* ==========================================================================
+   幸運挑選慶祝 SVG 星芒粒子（於 <dialog> 內部頂層渲染，不受 top-layer 遮擋）
+   ========================================================================== */
+
+let luckyConfettiRaf = null;
+
+function clearLuckyCelebration() {
+  if (luckyConfettiRaf !== null) {
+    cancelAnimationFrame(luckyConfettiRaf);
+    luckyConfettiRaf = null;
+  }
+  dom.luckyConfettiSvg?.replaceChildren();
+}
+
+function triggerLuckyCelebration() {
+  clearLuckyCelebration();
+  if (!state.fxEnabled || Boolean(reducedMotionQuery?.matches)) return;
+  const svg = dom.luckyConfettiSvg;
+  if (!svg) return;
+
+  const colors = ['#f59e0b', '#fbbf24', '#10b981', '#38bdf8', '#818cf8', '#f472b6'];
+  const starD = 'M0 -8 L2.2 -2.2 L8 0 L2.2 2.2 L0 8 L-2.2 2.2 L-8 0 L-2.2 -2.2 Z';
+  const diamondD = 'M0 -6.5 L5 0 L0 6.5 L-5 0 Z';
+
+  const cx = 300;
+  const cy = 190;
+  const particles = [];
+  const frag = document.createDocumentFragment();
+
+  const halo = svgEl('circle', {
+    cx,
+    cy,
+    r: 12,
+    fill: 'none',
+    stroke: '#fbbf24',
+    'stroke-width': 3,
+    opacity: 0.9,
+  });
+  frag.append(halo);
+
+  for (let i = 0; i < 18; i += 1) {
+    const angle = (Math.PI * 2 * i) / 18 + (Math.random() - 0.5) * 0.25;
+    const speed = 110 + Math.random() * 140;
+    const node = svgEl('path', {
+      d: i % 2 === 0 ? starD : diamondD,
+      fill: colors[i % colors.length],
+      opacity: 0,
+    });
+    frag.append(node);
+    particles.push({
+      el: node,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 45,
+      rotStart: Math.random() * 180,
+      rotSpeed: (Math.random() > 0.5 ? 1 : -1) * (140 + Math.random() * 180),
+      scale: 0.7 + Math.random() * 0.65,
+    });
+  }
+
+  svg.replaceChildren(frag);
+  const startTs = performance.now();
+  const duration = 880;
+
+  function step(now) {
+    const t = (now - startTs) / duration;
+    if (t >= 1) {
+      clearLuckyCelebration();
+      return;
+    }
+    const ease = 1 - (1 - t) * (1 - t);
+    const alpha = Math.max(0, 1 - Math.pow(t, 1.5));
+
+    halo.setAttribute('r', (16 + ease * 190).toFixed(1));
+    halo.setAttribute('opacity', (alpha * 0.65).toFixed(2));
+    halo.setAttribute('stroke-width', (3.2 * (1 - t * 0.7)).toFixed(2));
+
+    for (const p of particles) {
+      const px = cx + p.vx * ease;
+      const py = cy + p.vy * ease + t * t * 95;
+      const rot = p.rotStart + p.rotSpeed * t;
+      const sc = p.scale * (1 - t * 0.45);
+      p.el.setAttribute(
+        'transform',
+        `translate(${px.toFixed(1)} ${py.toFixed(1)}) rotate(${rot.toFixed(1)}) scale(${sc.toFixed(2)})`
+      );
+      p.el.setAttribute('opacity', alpha.toFixed(2));
+    }
+    luckyConfettiRaf = requestAnimationFrame(step);
+  }
+
+  luckyConfettiRaf = requestAnimationFrame(step);
+}
+
+/* ==========================================================================
+   主題切換、基準幣別切換、進階抽屜開合與分頁
    ========================================================================== */
 
 function applyTheme(choice) {
@@ -508,6 +1505,473 @@ function applyDisplayCurrency(currency) {
   }
   if (state.currentDetail && dom.detailDialog.open) {
     renderDetailMatrix();
+  }
+  if (state.currentLuckyItem && dom.luckyDialog.open) {
+    renderLuckyResultCard(state.currentLuckyItem);
+  }
+}
+
+function applyAdvancedDrawerState(isOpen) {
+  state.advancedOpen = Boolean(isOpen);
+  writeStorage(STORAGE_KEYS.advancedOpen, state.advancedOpen ? '1' : '0');
+  dom.advancedDrawer.hidden = !state.advancedOpen;
+  dom.toggleAdvancedBtn.setAttribute('aria-expanded', String(state.advancedOpen));
+}
+
+function applyAdvancedTab(tabName) {
+  const valid = tabName === 'vpn' ? 'vpn' : 'categories';
+  state.advTab = valid;
+  const isCat = valid === 'categories';
+  dom.advTabCategories.classList.toggle('is-active', isCat);
+  dom.advTabCategories.setAttribute('aria-selected', String(isCat));
+  dom.advTabVpn.classList.toggle('is-active', !isCat);
+  dom.advTabVpn.setAttribute('aria-selected', String(!isCat));
+  dom.advPanelCategories.hidden = !isCat;
+  dom.advPanelVpn.hidden = isCat;
+}
+
+function applyContentType(nextType, shouldFetch = true) {
+  const valid = ['all', 'game', 'dlc'].includes(nextType) ? nextType : 'all';
+  state.filters.contentType = valid;
+  for (const btn of dom.contentTypeButtons) {
+    const active = btn.dataset.contentType === valid;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+  syncActiveFiltersUi();
+  updateModeHintUi();
+  if (shouldFetch) {
+    state.page = 1;
+    fetchGames();
+  }
+}
+
+/* ==========================================================================
+   4 組原生雙頭區間拉桿同步邏輯（比例 / USD / 好評率 / 15 檔非線性評論數）
+   ========================================================================== */
+
+function syncRatioSliderUi(activeThumb = null) {
+  const minVal = Math.max(0, Math.min(RATIO_SLIDER_MAX, Math.round(state.filters.minRatioPct)));
+  const maxVal = Math.max(minVal, Math.min(RATIO_SLIDER_MAX, Math.round(state.filters.maxRatioPct)));
+  state.filters.minRatioPct = minVal;
+  state.filters.maxRatioPct = maxVal;
+
+  dom.ratioMinRange.value = String(minVal);
+  dom.ratioMaxRange.value = String(maxVal);
+
+  const minLabel = `${minVal}%`;
+  const maxLabel = maxVal >= RATIO_SLIDER_MAX ? '不限' : `${maxVal}%`;
+  dom.ratioMinRange.setAttribute('aria-valuetext', minLabel);
+  dom.ratioMaxRange.setAttribute('aria-valuetext', maxLabel);
+  dom.ratioRangeReadout.textContent = `${minLabel} — ${maxLabel}`;
+
+  const startPct = (minVal / RATIO_SLIDER_MAX) * 100;
+  const endPct = (maxVal / RATIO_SLIDER_MAX) * 100;
+  dom.ratioDualRange.style.setProperty('--range-start', `${startPct.toFixed(2)}%`);
+  dom.ratioDualRange.style.setProperty('--range-end', `${endPct.toFixed(2)}%`);
+
+  const preferMinTop = activeThumb === 'min' || minVal > RATIO_SLIDER_MAX - 12;
+  dom.ratioMinRange.classList.toggle('is-top-thumb', preferMinTop);
+  dom.ratioMaxRange.classList.toggle('is-top-thumb', !preferMinTop);
+
+  const presetKey = `${minVal},${maxVal}`;
+  for (const chip of dom.ratioPresetChips) {
+    chip.classList.toggle('is-active', chip.dataset.ratioPreset === presetKey);
+  }
+  syncActiveFiltersUi();
+}
+
+function syncUsdSliderUi(activeThumb = null) {
+  const minVal = Math.max(0, Math.min(USD_SLIDER_MAX, Math.round(state.filters.minUsd)));
+  const maxVal = Math.max(minVal, Math.min(USD_SLIDER_MAX, Math.round(state.filters.maxUsd)));
+  state.filters.minUsd = minVal;
+  state.filters.maxUsd = maxVal;
+
+  dom.usdMinRange.value = String(minVal);
+  dom.usdMaxRange.value = String(maxVal);
+
+  const minLabel = `$${minVal}`;
+  const maxLabel = maxVal >= USD_SLIDER_MAX ? '不限' : `$${maxVal}`;
+  dom.usdMinRange.setAttribute('aria-valuetext', minLabel);
+  dom.usdMaxRange.setAttribute('aria-valuetext', maxLabel);
+  dom.usdRangeReadout.textContent = `${minLabel} — ${maxLabel}`;
+
+  const startPct = (minVal / USD_SLIDER_MAX) * 100;
+  const endPct = (maxVal / USD_SLIDER_MAX) * 100;
+  dom.usdDualRange.style.setProperty('--range-start', `${startPct.toFixed(2)}%`);
+  dom.usdDualRange.style.setProperty('--range-end', `${endPct.toFixed(2)}%`);
+
+  const preferMinTop = activeThumb === 'min' || minVal > USD_SLIDER_MAX - 10;
+  dom.usdMinRange.classList.toggle('is-top-thumb', preferMinTop);
+  dom.usdMaxRange.classList.toggle('is-top-thumb', !preferMinTop);
+
+  const presetKey = `${minVal},${maxVal}`;
+  for (const chip of dom.usdPresetChips) {
+    chip.classList.toggle('is-active', chip.dataset.usdPreset === presetKey);
+  }
+  syncActiveFiltersUi();
+}
+
+function syncPositiveSliderUi(activeThumb = null) {
+  const minVal = Math.max(0, Math.min(POSITIVE_SLIDER_MAX, Math.round(state.filters.minPositivePct)));
+  const maxVal = Math.max(minVal, Math.min(POSITIVE_SLIDER_MAX, Math.round(state.filters.maxPositivePct)));
+  state.filters.minPositivePct = minVal;
+  state.filters.maxPositivePct = maxVal;
+
+  dom.positiveMinRange.value = String(minVal);
+  dom.positiveMaxRange.value = String(maxVal);
+
+  const minLabel = `${minVal}%`;
+  const maxLabel = `${maxVal}%`;
+  dom.positiveMinRange.setAttribute('aria-valuetext', minLabel);
+  dom.positiveMaxRange.setAttribute('aria-valuetext', maxLabel);
+  dom.positiveRangeReadout.textContent =
+    minVal === 0 && maxVal === POSITIVE_SLIDER_MAX ? '全部（0% — 100%）' : `${minLabel} — ${maxLabel}`;
+
+  const startPct = (minVal / POSITIVE_SLIDER_MAX) * 100;
+  const endPct = (maxVal / POSITIVE_SLIDER_MAX) * 100;
+  dom.positiveDualRange.style.setProperty('--range-start', `${startPct.toFixed(2)}%`);
+  dom.positiveDualRange.style.setProperty('--range-end', `${endPct.toFixed(2)}%`);
+
+  const preferMinTop = activeThumb === 'min' || minVal > POSITIVE_SLIDER_MAX - 10;
+  dom.positiveMinRange.classList.toggle('is-top-thumb', preferMinTop);
+  dom.positiveMaxRange.classList.toggle('is-top-thumb', !preferMinTop);
+
+  const presetKey = `${minVal},${maxVal}`;
+  for (const chip of dom.positivePresetChips) {
+    chip.classList.toggle('is-active', chip.dataset.positivePreset === presetKey);
+  }
+  syncActiveFiltersUi();
+}
+
+function syncReviewsSliderUi(activeThumb = null) {
+  const minIdx = Math.max(0, Math.min(REVIEW_SLIDER_MAX, Math.round(state.filters.minReviewsIdx)));
+  const maxIdx = Math.max(minIdx, Math.min(REVIEW_SLIDER_MAX, Math.round(state.filters.maxReviewsIdx)));
+  state.filters.minReviewsIdx = minIdx;
+  state.filters.maxReviewsIdx = maxIdx;
+
+  dom.reviewsMinRange.value = String(minIdx);
+  dom.reviewsMaxRange.value = String(maxIdx);
+
+  const minLabel = formatReviewStop(minIdx);
+  const maxLabel = formatReviewStop(maxIdx);
+  dom.reviewsMinRange.setAttribute(
+    'aria-valuetext',
+    REVIEW_STOPS[minIdx] === null ? '不限' : `${minLabel} 則評論`
+  );
+  dom.reviewsMaxRange.setAttribute(
+    'aria-valuetext',
+    REVIEW_STOPS[maxIdx] === null ? '不限' : `${maxLabel} 則評論`
+  );
+  dom.reviewsRangeReadout.textContent = `${minLabel} — ${maxLabel}`;
+
+  const startPct = (minIdx / REVIEW_SLIDER_MAX) * 100;
+  const endPct = (maxIdx / REVIEW_SLIDER_MAX) * 100;
+  dom.reviewsDualRange.style.setProperty('--range-start', `${startPct.toFixed(2)}%`);
+  dom.reviewsDualRange.style.setProperty('--range-end', `${endPct.toFixed(2)}%`);
+
+  const preferMinTop = activeThumb === 'min' || minIdx >= REVIEW_SLIDER_MAX - 1;
+  dom.reviewsMinRange.classList.toggle('is-top-thumb', preferMinTop);
+  dom.reviewsMaxRange.classList.toggle('is-top-thumb', !preferMinTop);
+
+  const presetKey = `${minIdx},${maxIdx}`;
+  for (const chip of dom.reviewsPresetChips) {
+    chip.classList.toggle('is-active', chip.dataset.reviewsPreset === presetKey);
+  }
+  syncActiveFiltersUi();
+}
+
+/* ==========================================================================
+   進階篩選計數徽章 + 已啟用條件膠囊列（Active Filter Chips）
+   ========================================================================== */
+
+function computeAdvancedFilterCount() {
+  let count = 0;
+  if (state.filters.minRatioPct > 0 || state.filters.maxRatioPct < RATIO_SLIDER_MAX) count += 1;
+  if (state.filters.minUsd > 0 || state.filters.maxUsd < USD_SLIDER_MAX) count += 1;
+  if (state.filters.minPositivePct > 0 || state.filters.maxPositivePct < POSITIVE_SLIDER_MAX) {
+    count += 1;
+  }
+  if (state.filters.minReviewsIdx > 0 || state.filters.maxReviewsIdx < REVIEW_SLIDER_MAX) {
+    count += 1;
+  }
+  if (state.filters.excludeLockedSku) count += 1;
+  if (state.filters.excludeThreeCurrency) count += 1;
+  count += state.filters.tags.size;
+  if (
+    state.mode === 'multi' &&
+    state.defaultSelectedSet.size > 0 &&
+    !isUsingDefaultSelection()
+  ) {
+    count += 1;
+  }
+  return count;
+}
+
+function syncActiveFiltersUi() {
+  // 1. 更新進階篩選按鈕計數徽章
+  const advCount = computeAdvancedFilterCount();
+  dom.advancedCountBadge.hidden = advCount <= 0;
+  dom.advancedCountBadge.textContent = String(advCount);
+  dom.toggleAdvancedBtn.classList.toggle('has-active-filters', advCount > 0);
+
+  // 2. 建立所有作用中的條件膠囊
+  const chips = [];
+  const addChip = (label, onRemove) => {
+    chips.push(
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'active-chip',
+          'data-tooltip': `點擊移除「${label}」篩選條件`,
+          onClick: () => {
+            glassTooltip.hide();
+            onRemove();
+            state.page = 1;
+            fetchGames();
+          },
+        },
+        el('span', { text: label }),
+        el(
+          'span',
+          { className: 'active-chip-close', 'aria-hidden': 'true' },
+          svgIcon('ig-icon-close', { width: 10, height: 10 })
+        )
+      )
+    );
+  };
+
+  if (state.filters.contentType === 'game') {
+    addChip('僅本體', () => applyContentType('all', false));
+  } else if (state.filters.contentType === 'dlc') {
+    addChip('僅 DLC', () => applyContentType('all', false));
+  }
+
+  if (state.filters.highRated) {
+    addChip('高評價推薦', () => {
+      state.filters.highRated = false;
+      syncHighRatedUi();
+    });
+  }
+
+  if (state.filters.onSale) {
+    addChip('特價中', () => {
+      state.filters.onSale = false;
+      dom.filterOnSale.checked = false;
+      syncActiveFiltersUi();
+    });
+  }
+
+  if (state.filters.steamOnly) {
+    addChip('僅 Steam Key', () => {
+      state.filters.steamOnly = false;
+      dom.filterSteamOnly.checked = false;
+      syncActiveFiltersUi();
+    });
+  }
+
+  if (state.filters.twOnly) {
+    addChip('台灣可售', () => {
+      state.filters.twOnly = false;
+      dom.filterTwOnly.checked = false;
+      syncActiveFiltersUi();
+    });
+  }
+
+  if (state.filters.minRatioPct > 0 || state.filters.maxRatioPct < RATIO_SLIDER_MAX) {
+    const maxTxt = state.filters.maxRatioPct >= RATIO_SLIDER_MAX ? '不限' : `${state.filters.maxRatioPct}%`;
+    addChip(`比例 ${state.filters.minRatioPct}%–${maxTxt}`, () => {
+      state.filters.minRatioPct = 0;
+      state.filters.maxRatioPct = RATIO_SLIDER_MAX;
+      syncRatioSliderUi();
+    });
+  }
+
+  if (state.filters.minUsd > 0 || state.filters.maxUsd < USD_SLIDER_MAX) {
+    const maxTxt = state.filters.maxUsd >= USD_SLIDER_MAX ? '不限' : `$${state.filters.maxUsd}`;
+    addChip(`美區 $${state.filters.minUsd}–${maxTxt}`, () => {
+      state.filters.minUsd = 0;
+      state.filters.maxUsd = USD_SLIDER_MAX;
+      syncUsdSliderUi();
+    });
+  }
+
+  if (state.filters.minPositivePct > 0 || state.filters.maxPositivePct < POSITIVE_SLIDER_MAX) {
+    addChip(`好評 ${state.filters.minPositivePct}%–${state.filters.maxPositivePct}%`, () => {
+      state.filters.minPositivePct = 0;
+      state.filters.maxPositivePct = POSITIVE_SLIDER_MAX;
+      syncPositiveSliderUi();
+    });
+  }
+
+  if (state.filters.minReviewsIdx > 0 || state.filters.maxReviewsIdx < REVIEW_SLIDER_MAX) {
+    addChip(
+      `評論 ${formatReviewStop(state.filters.minReviewsIdx)}–${formatReviewStop(state.filters.maxReviewsIdx)}`,
+      () => {
+        state.filters.minReviewsIdx = 0;
+        state.filters.maxReviewsIdx = REVIEW_SLIDER_MAX;
+        syncReviewsSliderUi();
+      }
+    );
+  }
+
+  if (state.filters.excludeLockedSku) {
+    addChip('排除鎖區 SKU', () => {
+      state.filters.excludeLockedSku = false;
+      dom.filterExcludeLocked.checked = false;
+      syncActiveFiltersUi();
+    });
+  }
+
+  if (state.filters.excludeThreeCurrency) {
+    addChip('排除純 3 幣別', () => {
+      state.filters.excludeThreeCurrency = false;
+      dom.filterExcludeThree.checked = false;
+      syncActiveFiltersUi();
+    });
+  }
+
+  for (const tagId of state.filters.tags) {
+    const cat = state.categoryMap.get(tagId);
+    const label = cat ? cat.name : `類型 #${tagId}`;
+    addChip(label, () => {
+      state.filters.tags.delete(tagId);
+      renderCategoryPills();
+      syncActiveFiltersUi();
+      updateModeHintUi();
+    });
+  }
+
+  if (
+    state.mode === 'multi' &&
+    state.defaultSelectedSet.size > 0 &&
+    !isUsingDefaultSelection()
+  ) {
+    const curCount = state.selectedCurrencies.size;
+    addChip(`自訂 VPN（${curCount} 幣別）`, () => {
+      state.selectedCurrencies = new Set(state.defaultSelectedSet);
+      persistSelectedCurrencies();
+      renderVpnCurrencyGrids();
+    });
+  }
+
+  if (chips.length > 0) {
+    dom.activeFiltersList.replaceChildren(...chips);
+    dom.activeFiltersBar.hidden = false;
+  } else {
+    dom.activeFiltersList.replaceChildren();
+    dom.activeFiltersBar.hidden = true;
+  }
+}
+
+/* ==========================================================================
+   類型分類（SVG 圖示膠囊列）
+   ========================================================================== */
+
+function toggleCategoryTag(tagId, { shouldFetch = true } = {}) {
+  const numId = Number(tagId);
+  if (!Number.isInteger(numId) || numId <= 0) return;
+
+  if (state.filters.tags.has(numId)) {
+    state.filters.tags.delete(numId);
+  } else {
+    state.filters.tags.add(numId);
+  }
+
+  renderCategoryPills();
+  syncActiveFiltersUi();
+  updateModeHintUi();
+
+  if (shouldFetch) {
+    state.page = 1;
+    fetchGames();
+  }
+}
+
+function renderCategoryPills() {
+  const categories = state.categories;
+  const selectedCount = state.filters.tags.size;
+  dom.categorySelectedBadge.hidden = selectedCount === 0;
+  dom.categorySelectedBadge.textContent = String(selectedCount);
+  dom.clearCategoriesBtn.hidden = selectedCount === 0;
+
+  if (!Array.isArray(categories) || categories.length === 0) {
+    dom.categoryPills.replaceChildren(
+      el('span', { className: 'region-code-empty', text: '尚無 Steam 類型分類資料' })
+    );
+    dom.toggleMoreCategoriesBtn.hidden = true;
+    return;
+  }
+
+  const hasMore = categories.length > CATEGORY_COLLAPSE_LIMIT;
+  dom.toggleMoreCategoriesBtn.hidden = !hasMore;
+  dom.toggleMoreCategoriesBtn.setAttribute('aria-expanded', String(state.categoriesExpanded));
+  dom.toggleMoreCategoriesLabel.textContent = state.categoriesExpanded
+    ? '收合分類'
+    : `展開更多分類（共 ${categories.length} 類）`;
+
+  const visibleList = state.categoriesExpanded
+    ? categories
+    : categories.filter(
+        (cat, idx) => idx < CATEGORY_COLLAPSE_LIMIT || state.filters.tags.has(Number(cat.tag_id))
+      );
+
+  const frag = document.createDocumentFragment();
+  for (const cat of visibleList) {
+    const tagId = Number(cat.tag_id);
+    const active = state.filters.tags.has(tagId);
+    const symbolId = getCategorySymbolId(cat.icon);
+
+    const btn = el(
+      'button',
+      {
+        type: 'button',
+        className: `cat-pill${active ? ' is-active' : ''}`,
+        'aria-pressed': String(active),
+        dataset: { tagId: String(tagId) },
+        'data-tooltip': `${cat.name}（收錄 ${formatInt(cat.count)} 款遊戲，可多選交集篩選）`,
+        onClick: () => toggleCategoryTag(tagId),
+      },
+      svgIcon(symbolId, { width: 14, height: 14 }),
+      el('span', { text: cat.name }),
+      el('span', { className: 'cat-pill-count num', text: formatInt(cat.count) })
+    );
+    frag.append(btn);
+  }
+
+  dom.categoryPills.replaceChildren(frag);
+}
+
+/* ==========================================================================
+   高評價推薦與排序 UI 同步
+   ========================================================================== */
+
+function syncHighRatedUi() {
+  const active = state.filters.highRated;
+  dom.filterHighRatedBtn.classList.toggle('is-active', active);
+  dom.filterHighRatedBtn.setAttribute('aria-pressed', String(active));
+  dom.statHighRatedCard.classList.toggle('is-active', active);
+  syncActiveFiltersUi();
+}
+
+function syncSortIndicatorsUi() {
+  const isValueSort = state.sort === 'value_score';
+  dom.sortValueScoreBtn.classList.toggle('is-active', isValueSort);
+  dom.sortValueScoreBtn.setAttribute('aria-pressed', String(isValueSort));
+  dom.valueSortPill.hidden = !isValueSort;
+
+  const combo = `${state.sort}:${state.order}`;
+  const matchingOption = Array.from(dom.quickSortSelect.options).find(
+    (opt) => opt.value === combo
+  );
+  if (matchingOption) {
+    dom.quickSortSelect.value = combo;
+  } else {
+    const fallbackOpt = Array.from(dom.quickSortSelect.options).find((opt) =>
+      opt.value.startsWith(`${state.sort}:`)
+    );
+    if (fallbackOpt) dom.quickSortSelect.value = fallbackOpt.value;
   }
 }
 
@@ -563,7 +2027,7 @@ function updateSelectionSummaryUi() {
   const isDefault = isUsingDefaultSelection();
 
   if (count === 0) {
-    dom.currencySelectionSummary.textContent = '未選擇任何幣別（請展開面板勾選）';
+    dom.currencySelectionSummary.textContent = '未選擇任何幣別';
   } else if (isDefault) {
     dom.currencySelectionSummary.textContent = `預設主力區（${count} 區，不含 RUB）`;
   } else {
@@ -572,7 +2036,14 @@ function updateSelectionSummaryUi() {
 
   dom.vpnEmptyWarning.hidden = count > 0;
   dom.presetAddRub.classList.toggle('is-active', hasRub);
-  dom.presetAddRub.textContent = hasRub ? '已加入 RUB ✓' : '加入 RUB';
+  if (hasRub) {
+    dom.presetAddRub.replaceChildren(
+      svgIcon('ig-icon-check', { width: 13, height: 13 }),
+      el('span', { text: '已加入 RUB' })
+    );
+  } else {
+    dom.presetAddRub.replaceChildren(el('span', { text: '加入 RUB' }));
+  }
 
   const isEmptyMulti = state.mode === 'multi' && count === 0;
   dom.exportCsvBtn.disabled = isEmptyMulti;
@@ -595,6 +2066,7 @@ function updateSelectionSummaryUi() {
 
   dom.vpnMajorCount.textContent = `${majorSelected} / ${majorTotal}`;
   dom.vpnOtherCount.textContent = `${otherSelected} / ${otherTotal}`;
+  syncActiveFiltersUi();
   updateModeHintUi();
 }
 
@@ -654,7 +2126,7 @@ function renderVpnCurrencyGrids() {
       'label',
       {
         className: `currency-check${checked ? ' is-checked' : ''}`,
-        title: tooltipParts.join('｜'),
+        'data-tooltip': tooltipParts.join('｜'),
       },
       checkbox,
       el('span', { className: 'currency-check-code', text: cur.currency }),
@@ -688,7 +2160,11 @@ function renderSingleCurrencyOptions() {
   const otherGroup = el('optgroup', { label: '其他地區幣別' });
 
   for (const cur of state.currencies) {
-    const suffix = cur.is_anomaly_fx ? ' [異常匯率]' : cur.currency === 'RUB' ? ' [預設排除]' : '';
+    const suffix = cur.is_anomaly_fx
+      ? ' [異常匯率]'
+      : cur.currency === 'RUB'
+        ? ' [預設排除]'
+        : '';
     const option = el('option', {
       value: cur.currency,
       text: `${cur.currency} — ${cur.name_zh || cur.currency}${suffix}`,
@@ -719,16 +2195,24 @@ function syncSingleQuickChips() {
 }
 
 function updateModeHintUi() {
+  const extraParts = [];
+  if (state.filters.contentType === 'game') extraParts.push('僅本體');
+  if (state.filters.contentType === 'dlc') extraParts.push('僅 DLC');
+  if (state.filters.highRated) extraParts.push('高評價');
+  if (state.filters.tags.size > 0) extraParts.push(`${state.filters.tags.size} 類型`);
+  const extraSuffix = extraParts.length > 0 ? ` · ${extraParts.join(' / ')}` : '';
+
   if (state.mode === 'multi') {
     dom.targetColLabel.textContent = '最低價區（當地價）';
-    dom.statModeHint.textContent = isUsingDefaultSelection()
-      ? '多區模式：預設主力區（不含 RUB）'
-      : `多區模式：已選 ${state.selectedCurrencies.size} 種幣別`;
+    const baseText = isUsingDefaultSelection()
+      ? '多區：預設主力（不含 RUB）'
+      : `多區：已選 ${state.selectedCurrencies.size} 幣別`;
+    dom.statModeHint.textContent = `${baseText}${extraSuffix}`;
   } else {
     const info = state.currencyMap.get(state.singleCurrency);
     const label = info ? `${info.currency} ${info.name_zh || ''}`.trim() : state.singleCurrency;
     dom.targetColLabel.textContent = `${state.singleCurrency} 區（當地價）`;
-    dom.statModeHint.textContent = `單區模式：${label}`;
+    dom.statModeHint.textContent = `單區：${label}${extraSuffix}`;
   }
 }
 
@@ -743,11 +2227,13 @@ function applyMode(mode, shouldFetch = true) {
   dom.tabSingle.classList.toggle('is-active', !isMulti);
   dom.tabSingle.setAttribute('aria-selected', String(!isMulti));
 
+  dom.singleCurrencyWrap.hidden = isMulti;
   dom.panelMulti.hidden = !isMulti;
-  dom.multiSummaryBar.hidden = !isMulti;
   dom.panelSingle.hidden = isMulti;
+  dom.advTabVpnLabel.textContent = isMulti ? '自訂 VPN 國家' : '熱門單區快捷';
 
   dom.exportCsvBtn.disabled = isMulti && state.selectedCurrencies.size === 0;
+  syncActiveFiltersUi();
   updateModeHintUi();
 
   if (shouldFetch) {
@@ -757,10 +2243,10 @@ function applyMode(mode, shouldFetch = true) {
 }
 
 /* ==========================================================================
-   查詢參數組裝與 API 請求
+   查詢參數組裝與 API 請求（v2.1 全新參數對接）
    ========================================================================== */
 
-function buildFilterQueryParams({ includePagination = true } = {}) {
+function buildFilterQueryParams({ includePagination = true, includeSort = true } = {}) {
   const params = new URLSearchParams();
   params.set('mode', state.mode);
 
@@ -773,14 +2259,54 @@ function buildFilterQueryParams({ includePagination = true } = {}) {
   if (state.filters.q.trim() !== '') {
     params.set('q', state.filters.q.trim());
   }
-  if (state.filters.maxRatio !== '') {
-    params.set('max_ratio', state.filters.maxRatio);
+
+  if (state.filters.contentType !== 'all') {
+    params.set('content_type', state.filters.contentType);
   }
-  if (state.filters.minUsd !== '') {
-    params.set('min_usd', state.filters.minUsd);
+
+  // 1. 佔美區比例雙頭區間
+  if (state.filters.minRatioPct > 0) {
+    params.set('min_ratio', (state.filters.minRatioPct / 100).toFixed(2));
   }
-  if (state.filters.maxUsd !== '') {
-    params.set('max_usd', state.filters.maxUsd);
+  if (state.filters.maxRatioPct < RATIO_SLIDER_MAX) {
+    params.set('max_ratio', (state.filters.maxRatioPct / 100).toFixed(2));
+  }
+
+  // 2. 美區實價雙頭區間
+  if (state.filters.minUsd > 0) {
+    params.set('min_usd', String(state.filters.minUsd));
+  }
+  if (state.filters.maxUsd < USD_SLIDER_MAX) {
+    params.set('max_usd', String(state.filters.maxUsd));
+  }
+
+  // 3. Steam 好評率雙頭區間
+  if (state.filters.minPositivePct > 0) {
+    params.set('min_positive_pct', String(state.filters.minPositivePct));
+  }
+  if (state.filters.maxPositivePct < POSITIVE_SLIDER_MAX) {
+    params.set('max_positive_pct', String(state.filters.maxPositivePct));
+  }
+
+  // 4. Steam 評論數非線性雙頭區間
+  const minRevVal = REVIEW_STOPS[state.filters.minReviewsIdx];
+  const maxRevVal = REVIEW_STOPS[state.filters.maxReviewsIdx];
+  if (minRevVal !== null && minRevVal > 0) {
+    params.set('min_reviews', String(minRevVal));
+  }
+  if (maxRevVal !== null) {
+    params.set('max_reviews', String(maxRevVal));
+  }
+
+  // 高評價推薦
+  if (state.filters.highRated) {
+    params.set('high_rated', '1');
+  }
+
+  // 類型分類多選 tag_id
+  if (state.filters.tags.size > 0) {
+    const sortedTags = Array.from(state.filters.tags).sort((a, b) => a - b);
+    params.set('tags', sortedTags.join(','));
   }
 
   params.set('on_sale', state.filters.onSale ? '1' : '0');
@@ -789,8 +2315,10 @@ function buildFilterQueryParams({ includePagination = true } = {}) {
   params.set('exclude_locked_sku', state.filters.excludeLockedSku ? '1' : '0');
   params.set('exclude_three_currency', state.filters.excludeThreeCurrency ? '1' : '0');
 
-  params.set('sort', state.sort);
-  params.set('order', state.order);
+  if (includeSort) {
+    params.set('sort', state.sort);
+    params.set('order', state.order);
+  }
 
   if (includePagination) {
     params.set('page', String(state.page));
@@ -816,7 +2344,7 @@ async function readApiErrorMessage(response, fallbackPrefix) {
     const apiMsg = errBody?.message || errBody?.error;
     if (apiMsg) detailMsg = String(apiMsg);
   } catch {
-    // 保持 HTTP 狀態文字
+    // 維持 HTTP 狀態碼文字
   }
   return `${fallbackPrefix}：${detailMsg}`;
 }
@@ -837,6 +2365,11 @@ async function fetchMeta() {
     is_anomaly_fx: Boolean(c.is_anomaly_fx),
     country_codes: Array.isArray(c.country_codes) ? c.country_codes : [],
   }));
+  state.categories = Array.isArray(data.categories) ? data.categories : [];
+  state.categoryMap.clear();
+  for (const cat of state.categories) {
+    state.categoryMap.set(Number(cat.tag_id), cat);
+  }
 
   state.currencyMap.clear();
   state.defaultSelectedSet.clear();
@@ -850,6 +2383,7 @@ async function fetchMeta() {
 
   loadSavedCurrenciesFromStorage();
   renderMetaSummary();
+  renderCategoryPills();
   renderVpnCurrencyGrids();
   renderSingleCurrencyOptions();
   applyDisplayCurrency(state.displayCurrency);
@@ -862,10 +2396,28 @@ function renderMetaSummary() {
   const multiGames = toFiniteNumber(m.multi_currency_games);
   const onSaleGames = toFiniteNumber(m.on_sale_games);
   const totalPrices = toFiniteNumber(m.total_prices);
+  const steamEnriched = toFiniteNumber(m.steam_enriched_games);
+  const highRatedGames = toFiniteNumber(m.high_rated_games);
+  const catalogOnlyGames = toFiniteNumber(m.catalog_only_games);
+  const baseGamesCount = toFiniteNumber(m.base_games_count);
+  const dlcGamesCount = toFiniteNumber(m.dlc_games_count);
+  const catalogRegions = Array.isArray(m.catalog_regions)
+    ? m.catalog_regions.filter(Boolean).map(String)
+    : [];
   const twdRate = toFiniteNumber(m.twd_rate);
 
   dom.statTotalGames.textContent = formatInt(totalGames);
-  dom.statTotalPrices.textContent = `價格紀錄 ${formatInt(totalPrices)} 筆`;
+  const totalSubParts = [];
+  if (baseGamesCount !== null && dlcGamesCount !== null) {
+    totalSubParts.push(`本體 ${formatInt(baseGamesCount)} · DLC ${formatInt(dlcGamesCount)}`);
+  } else {
+    totalSubParts.push(`價格紀錄 ${formatInt(totalPrices)} 筆`);
+  }
+  if (catalogOnlyGames && catalogOnlyGames > 0) {
+    totalSubParts.push(`補錄 ${formatInt(catalogOnlyGames)}`);
+  }
+  dom.statTotalPrices.textContent = totalSubParts.join(' · ');
+
   dom.statMultiGames.textContent = formatInt(multiGames);
   if (totalGames && totalGames > 0 && multiGames !== null) {
     dom.statMultiRatio.textContent = `佔全站 ${((multiGames / totalGames) * 100).toFixed(1)}%`;
@@ -873,6 +2425,9 @@ function renderMetaSummary() {
     dom.statMultiRatio.textContent = '佔全站 —%';
   }
   dom.statOnSale.textContent = formatInt(onSaleGames);
+  dom.statHighRated.textContent = highRatedGames !== null ? formatInt(highRatedGames) : '—';
+  dom.statSteamEnriched.textContent =
+    steamEnriched !== null ? `Steam 補齊 ${formatInt(steamEnriched)} 款` : '好評 ≥85% · 評論 ≥100';
 
   dom.fxRateValue.textContent =
     twdRate && twdRate > 0 ? `1 USD ≈ ${twdRate.toFixed(2)} TWD` : '1 USD ≈ — TWD';
@@ -880,6 +2435,8 @@ function renderMetaSummary() {
   const parts = [];
   if (m.fetched_at) parts.push(`抓庫：${formatTimestamp(m.fetched_at)}`);
   if (m.fx_updated_at) parts.push(`匯率：${formatTimestamp(m.fx_updated_at)}`);
+  if (m.steam_updated_at) parts.push(`Steam：${formatTimestamp(m.steam_updated_at)}`);
+  if (catalogRegions.length > 0) parts.push(`商店補錄區：${catalogRegions.join(', ')}`);
   dom.metaTimestamps.textContent = parts.length ? parts.join(' ｜ ') : '本地資料庫已連線';
 
   if (m.rss_build_date) {
@@ -896,7 +2453,7 @@ async function fetchGames({ scrollToTable = false } = {}) {
     hideErrorBanner();
     state.lastResponse = { total: 0, page: 1, page_size: state.pageSize, total_pages: 0, items: [] };
     dom.statMatched.textContent = '0';
-    renderEmptyTableState('尚未勾選任何目標幣別，請於上方「自訂 VPN 國家面板」至少勾選 1 個幣別。');
+    renderEmptyTableState('尚未勾選任何目標幣別，請打開「進階篩選 → 自訂 VPN 國家」至少勾選 1 個幣別。');
     renderPagination(0, 1, state.pageSize, 0);
     return;
   }
@@ -911,7 +2468,7 @@ async function fetchGames({ scrollToTable = false } = {}) {
   dom.priceTable.classList.add('is-loading');
   hideErrorBanner();
 
-  const params = buildFilterQueryParams({ includePagination: true });
+  const params = buildFilterQueryParams({ includePagination: true, includeSort: true });
   const url = `/api/games?${params.toString()}`;
 
   try {
@@ -954,17 +2511,23 @@ async function fetchGames({ scrollToTable = false } = {}) {
 }
 
 /* ==========================================================================
-   主比價表格渲染（零 innerHTML）
+   主比價表格渲染（10 欄、繁中譯名 + Steam 評價 + DLC/商店補錄徽章 + SteamDB 按鈕）
    ========================================================================== */
 
 function renderEmptyTableState(message) {
-  const row = el('tr', { className: 'state-row' }, el('td', { colspan: '9', text: message }));
+  const box = el(
+    'div',
+    { className: 'empty-state-box' },
+    svgIcon('ig-icon-empty-box', { width: 108, height: 81, className: 'empty-illustration' }),
+    el('span', { text: message })
+  );
+  const row = el('tr', { className: 'state-row' }, el('td', { colspan: '10' }, box));
   dom.priceTbody.replaceChildren(row);
 }
 
-function populateThumbnail(wrap, imageUrl, title) {
+function populateThumbnail(wrap, imageUrl) {
   const safeImg = safeHttpUrl(imageUrl);
-  const fallbackText = (title || 'IG').trim().slice(0, 2).toUpperCase();
+  const fallbackNode = () => svgIcon('ig-icon-thumb-fallback', { width: 22, height: 22 });
 
   if (safeImg) {
     const img = el('img', {
@@ -976,18 +2539,64 @@ function populateThumbnail(wrap, imageUrl, title) {
       referrerpolicy: 'no-referrer',
     });
     img.addEventListener('error', () => {
-      wrap.replaceChildren(el('span', { className: 'game-thumb-fallback', text: fallbackText }));
+      wrap.replaceChildren(fallbackNode());
     });
     wrap.replaceChildren(img);
   } else {
-    wrap.replaceChildren(el('span', { className: 'game-thumb-fallback', text: fallbackText }));
+    wrap.replaceChildren(fallbackNode());
   }
 }
 
-function buildThumbnailNode(imageUrl, title, wrapClass) {
+function buildThumbnailNode(imageUrl, wrapClass) {
   const wrap = el('div', { className: wrapClass });
-  populateThumbnail(wrap, imageUrl, title);
+  populateThumbnail(wrap, imageUrl);
   return wrap;
+}
+
+function buildSteamReviewBadgeNode(item, { compact = true } = {}) {
+  const pct = toFiniteNumber(item?.steam_positive_pct);
+  const count = toFiniteNumber(item?.steam_review_count) || 0;
+  const label = String(item?.steam_review_label || '').trim();
+
+  if (pct === null || count <= 0) {
+    return el('span', { className: 'price-sub', 'data-tooltip': '尚無 Steam 評價資料', text: '—' });
+  }
+
+  const tooltip = [
+    label || 'Steam 玩家評價',
+    `${Math.round(pct)}% 好評`,
+    `${formatInt(count)} 則評論`,
+  ].join(' · ');
+
+  const badgeText = compact
+    ? `${Math.round(pct)}% · ${formatCompactCount(count)}`
+    : `${Math.round(pct)}% 好評（${formatInt(count)} 則評論）`;
+
+  const badge = el(
+    'span',
+    {
+      className: getReviewBadgeClass(pct),
+      'data-tooltip': tooltip,
+    },
+    svgIcon('ig-icon-star', { width: 11, height: 11 }),
+    el('span', { text: badgeText })
+  );
+
+  if (!compact) {
+    return el(
+      'div',
+      { className: 'detail-steam-review' },
+      badge,
+      label ? el('span', { className: 'badge badge-neutral', text: label }) : null
+    );
+  }
+
+  return el(
+    'div',
+    { className: 'review-stack' },
+    badge,
+    label ? el('span', { className: 'review-label-sub', 'data-tooltip': tooltip, text: label }) : null
+  );
 }
 
 function buildBasePriceStack(usdVal) {
@@ -1027,7 +2636,11 @@ function buildSavePriceStack(saveUsd) {
   if (state.displayCurrency === 'TWD' && twdRate && twdRate > 0) {
     const twdAbs = formatTwdConverted(Math.abs(num), twdRate);
     const primaryText = isPositive ? `省 ${twdAbs}` : isNegative ? `+${twdAbs}` : 'NT$0';
-    const subUsd = isPositive ? `(${formatUsd(num)})` : isNegative ? `(+${formatUsd(Math.abs(num))})` : '($0.00)';
+    const subUsd = isPositive
+      ? `(${formatUsd(num)})`
+      : isNegative
+        ? `(+${formatUsd(Math.abs(num))})`
+        : '($0.00)';
     return el(
       'div',
       { className: 'price-stack num' },
@@ -1045,8 +2658,9 @@ function buildSavePriceStack(saveUsd) {
 }
 
 function renderTableRows(items) {
+  glassTooltip.hide();
   if (!items || items.length === 0) {
-    renderEmptyTableState('找不到符合目前篩選條件的遊戲，建議放寬比例上限或清除部分篩選條件。');
+    renderEmptyTableState('找不到符合目前篩選條件的遊戲，建議放寬雙頭拉桿區間或移除部分已套用條件。');
     return;
   }
 
@@ -1062,9 +2676,14 @@ function renderTableRows(items) {
     const targetLocal = toFiniteNumber(item.target_local);
     const currencyCount = toFiniteNumber(item.currency_count);
     const drmLabel = formatDrmLabel(item.drm);
+    const showZh = hasDistinctZhTitle(item);
+    const primaryTitle = formatDisplayTitle(item);
 
     // 1. 遊戲資訊欄
     const badges = [];
+    if (isDlcItem(item)) {
+      badges.push(buildDlcBadgeNode(item));
+    }
     if (drmLabel) {
       badges.push(el('span', { className: 'badge badge-drm', text: drmLabel }));
     }
@@ -1077,7 +2696,7 @@ function renderTableRows(items) {
       badges.push(
         el('span', {
           className: 'badge badge-lock',
-          title: lockInfo.detailText,
+          'data-tooltip': lockInfo.detailText,
           text: lockInfo.badgeText,
         })
       );
@@ -1085,16 +2704,24 @@ function renderTableRows(items) {
       badges.push(
         el('span', {
           className: 'badge badge-neutral',
-          title: lockInfo.detailText,
+          'data-tooltip': lockInfo.detailText,
           text: lockInfo.badgeText,
         })
       );
     }
-    if (currencyCount !== null && currencyCount <= 3) {
+    if (item.data_source === 'catalog') {
+      badges.push(
+        el('span', {
+          className: 'badge badge-catalog',
+          'data-tooltip': '此商品未收錄於官方多幣別 RSS，僅含已透過 --catalog-region 掃描之區域價格',
+          text: '商店補錄',
+        })
+      );
+    } else if (currencyCount !== null && currencyCount <= 3) {
       badges.push(
         el('span', {
           className: 'badge badge-neutral',
-          title: '此商品僅收錄 3 種以下幣別，無獨立區域定價',
+          'data-tooltip': '此商品僅收錄 3 種以下幣別，無獨立區域定價',
           text: '3 幣別',
         })
       );
@@ -1103,18 +2730,38 @@ function renderTableRows(items) {
     const titleBtn = el('button', {
       type: 'button',
       className: 'game-title-btn',
-      text: item.title || `(ID: ${item.id})`,
-      title: item.title || '',
+      text: primaryTitle,
+      'data-tooltip': showZh ? `${primaryTitle}（${item.title}）— 點擊檢視完整跨區價格` : `${primaryTitle} — 點擊檢視完整跨區價格`,
       onClick: () => openGameDetail(item.id),
     });
 
     const sublineItems = [];
     if (item.publisher) {
       sublineItems.push(
-        el('span', { className: 'game-publisher', title: item.publisher, text: item.publisher })
+        el('span', { className: 'game-publisher', 'data-tooltip': `發行商：${item.publisher}`, text: item.publisher })
       );
     }
     sublineItems.push(el('span', { className: 'num', text: `#${item.id}` }));
+
+    const itemTags = Array.isArray(item.tags) ? item.tags.slice(0, 3) : [];
+    const tagRow =
+      itemTags.length > 0
+        ? el(
+            'div',
+            { className: 'game-tags-inline' },
+            ...itemTags.map((tg) => {
+              const tid = Number(tg.id);
+              const isSelected = state.filters.tags.has(tid);
+              return el('button', {
+                type: 'button',
+                className: `tag-mini-btn${isSelected ? ' is-selected' : ''}`,
+                'data-tooltip': `點擊篩選「${tg.name}」類型`,
+                text: tg.name,
+                onClick: () => toggleCategoryTag(tid),
+              });
+            })
+          )
+        : null;
 
     const gameCell = el(
       'td',
@@ -1122,24 +2769,33 @@ function renderTableRows(items) {
       el(
         'div',
         { className: 'game-cell' },
-        buildThumbnailNode(item.image_url, item.title, 'game-thumb-wrap'),
+        buildThumbnailNode(item.image_url, 'game-thumb-wrap'),
         el(
           'div',
           { className: 'game-meta' },
           titleBtn,
-          el('div', { className: 'game-subline' }, ...sublineItems, ...badges)
+          showZh ? el('span', { className: 'game-title-orig', text: item.title }) : null,
+          el('div', { className: 'game-subline' }, ...sublineItems, ...badges),
+          tagRow
         )
       )
     );
 
-    // 2. 美區實價
+    // 2. Steam 評價欄
+    const reviewCell = el('td', { className: 'col-num col-review' }, buildSteamReviewBadgeNode(item));
+
+    // 3. 美區實價
     const usdChildren = [el('span', { className: 'price-main', text: formatUsd(usdFinal) })];
     if (usdBase !== null && usdFinal !== null && usdBase > usdFinal + 0.005) {
       usdChildren.push(el('span', { className: 'price-strike', text: formatUsd(usdBase) }));
     }
-    const usdCell = el('td', { className: 'col-num' }, el('div', { className: 'price-stack num' }, ...usdChildren));
+    const usdCell = el(
+      'td',
+      { className: 'col-num' },
+      el('div', { className: 'price-stack num' }, ...usdChildren)
+    );
 
-    // 3. 美區折扣
+    // 4. 美區折扣
     const discountCell = el(
       'td',
       { className: 'col-num num' },
@@ -1148,10 +2804,10 @@ function renderTableRows(items) {
         : el('span', { className: 'price-sub', text: '—' })
     );
 
-    // 4. 目標／最低價區（當地原價／折後價）
+    // 5. 目標／最低價區
     const targetCode = item.target_currency || '—';
     const targetInfo = state.currencyMap.get(targetCode);
-    const targetTitle = targetInfo ? `${targetCode} ${targetInfo.name_zh || ''}`.trim() : targetCode;
+    const targetTip = targetInfo ? `${targetCode} ${targetInfo.name_zh || ''}`.trim() : targetCode;
     const localPriceChildren = [
       el('span', {
         className: 'price-main num',
@@ -1173,15 +2829,15 @@ function renderTableRows(items) {
       el(
         'div',
         { className: 'target-cell' },
-        el('span', { className: 'badge badge-currency', title: targetTitle, text: targetCode }),
+        el('span', { className: 'badge badge-currency', 'data-tooltip': targetTip, text: targetCode }),
         el('div', { className: 'price-stack price-stack-left' }, ...localPriceChildren)
       )
     );
 
-    // 5. 折合基準價
+    // 6. 折合基準價
     const baseCell = el('td', { className: 'col-num' }, buildBasePriceStack(item.target_usd));
 
-    // 6. 佔美區 %
+    // 7. 佔美區 %
     const ratioCell = el(
       'td',
       { className: 'col-num' },
@@ -1191,10 +2847,10 @@ function renderTableRows(items) {
       })
     );
 
-    // 7. 省下金額
+    // 8. 省下金額
     const saveCell = el('td', { className: 'col-num' }, buildSavePriceStack(item.save_usd));
 
-    // 8. 台區實價
+    // 9. 台區實價
     const twdFinal = toFiniteNumber(item.twd_final);
     const twdUsd = toFiniteNumber(item.twd_usd);
     let twdContent;
@@ -1217,34 +2873,68 @@ function renderTableRows(items) {
     }
     const twdCell = el('td', { className: 'col-num' }, twdContent);
 
-    // 9. 操作按鈕
+    // 10. 操作區（詳情 + SteamDB Packages 鎖區鑰匙按鈕 + IndieGala 商店）
     const actionNodes = [
       el('button', {
         type: 'button',
         className: 'btn btn-secondary btn-xs',
         text: '詳情',
+        'data-tooltip': '展開全幣別跨區價格矩陣與禁售國明細',
         onClick: () => openGameDetail(item.id),
       }),
+      el(
+        'a',
+        {
+          className: 'btn btn-steamdb btn-xs',
+          href: resolveSteamDbUrl(item),
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          'data-tooltip': '前往 SteamDB Packages 查看 CD Key 鎖區規則',
+        },
+        svgIcon('ig-icon-package-key', { width: 13, height: 13 }),
+        el('span', { text: 'SteamDB' })
+      ),
     ];
 
     const storeHref = safeHttpUrl(item.link);
     if (storeHref) {
       actionNodes.push(
-        el('a', {
-          className: 'btn btn-ghost btn-xs',
-          href: storeHref,
-          target: '_blank',
-          rel: 'noopener noreferrer',
-          title: `前往 IndieGala 檢視 ${item.title || item.id}`,
-          text: '商店 ↗',
-        })
+        el(
+          'a',
+          {
+            className: 'btn btn-ghost btn-xs',
+            href: storeHref,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            'data-tooltip': `前往 IndieGala 檢視 ${primaryTitle}`,
+          },
+          el('span', { text: '商店' }),
+          svgIcon('ig-icon-external', { width: 12, height: 12 })
+        )
       );
     }
 
-    const actionCell = el('td', { className: 'col-actions' }, el('div', { className: 'row-actions' }, ...actionNodes));
+    const actionCell = el(
+      'td',
+      { className: 'col-actions' },
+      el('div', { className: 'row-actions' }, ...actionNodes)
+    );
 
     fragment.append(
-      el('tr', {}, gameCell, usdCell, discountCell, targetCell, baseCell, ratioCell, saveCell, twdCell, actionCell)
+      el(
+        'tr',
+        {},
+        gameCell,
+        reviewCell,
+        usdCell,
+        discountCell,
+        targetCell,
+        baseCell,
+        ratioCell,
+        saveCell,
+        twdCell,
+        actionCell
+      )
     );
   }
 
@@ -1374,13 +3064,16 @@ function updateTableAriaSort() {
       th.removeAttribute('aria-sort');
     }
   }
+  syncSortIndicatorsUi();
 }
 
-function handleSortByButton(buttonEl) {
-  const sortKey = buttonEl.dataset.sortKey;
+function setSortAndFetch(sortKey, forcedOrder = null) {
   if (!sortKey || !Object.prototype.hasOwnProperty.call(SORT_LABELS, sortKey)) return;
 
-  if (state.sort === sortKey) {
+  if (forcedOrder === 'asc' || forcedOrder === 'desc') {
+    state.sort = sortKey;
+    state.order = forcedOrder;
+  } else if (state.sort === sortKey) {
     state.order = state.order === 'asc' ? 'desc' : 'asc';
   } else {
     state.sort = sortKey;
@@ -1398,20 +3091,18 @@ function handleSortByButton(buttonEl) {
 }
 
 function bindSortableTable() {
-  // 現代標準：監聽 Invoker Commands API 的 command 事件
   dom.priceTable.addEventListener('command', (event) => {
     if (event.command === '--sort' && event.source instanceof HTMLElement) {
-      handleSortByButton(event.source);
+      setSortAndFetch(event.source.dataset.sortKey);
     }
   });
 
-  // Fallback：為不支援 commandForElement 的瀏覽器掛載 click 處理器
   if (!supportsInvokerCommands) {
     dom.priceTable.addEventListener('click', (event) => {
       const target = event.target instanceof Element ? event.target : null;
       const btn = target?.closest('button[command="--sort"][commandfor="price-table"]');
       if (btn instanceof HTMLElement) {
-        handleSortByButton(btn);
+        setSortAndFetch(btn.dataset.sortKey);
       }
     });
   }
@@ -1420,32 +3111,55 @@ function bindSortableTable() {
 }
 
 /* ==========================================================================
-   原生詳情彈窗 (<dialog closedby="any"> + backdrop click fallback)
+   原生彈窗通用綁定（closedby="any" fallback + command="close" fallback + Top-Layer 游標保護）
    ========================================================================== */
 
-function bindDetailDialog() {
-  // 不支援 Invoker Commands API 時為關閉按鈕補上 click fallback
+function bindLightDismissDialog(dialogEl, closeButtons = []) {
+  if (!dialogEl) return;
+
   if (!supportsInvokerCommands) {
     const closeHandler = () => {
-      if (dom.detailDialog.open) dom.detailDialog.close();
+      if (dialogEl.open) dialogEl.close();
     };
-    dom.detailCloseBtn.addEventListener('click', closeHandler);
-    dom.detailCloseFooterBtn.addEventListener('click', closeHandler);
+    for (const btn of closeButtons) {
+      btn?.addEventListener('click', closeHandler);
+    }
   }
 
-  // 不支援 HTMLDialogElement.prototype.closedBy 時實作外圍 backdrop 點擊關閉 fallback
   if (!supportsClosedBy) {
     let pointerDownOnBackdrop = false;
-    dom.detailDialog.addEventListener('pointerdown', (event) => {
-      pointerDownOnBackdrop = event.target === dom.detailDialog;
+    dialogEl.addEventListener('pointerdown', (event) => {
+      pointerDownOnBackdrop = event.target === dialogEl;
     });
-    dom.detailDialog.addEventListener('click', (event) => {
-      if (pointerDownOnBackdrop && event.target === dom.detailDialog) {
-        dom.detailDialog.close();
+    dialogEl.addEventListener('click', (event) => {
+      if (pointerDownOnBackdrop && event.target === dialogEl) {
+        dialogEl.close();
       }
       pointerDownOnBackdrop = false;
     });
   }
+
+  dialogEl.addEventListener('close', () => {
+    glassTooltip.hide();
+    syncDialogCursorGuard();
+  });
+  dialogEl.addEventListener('cancel', () => {
+    glassTooltip.hide();
+    syncDialogCursorGuard();
+  });
+
+  if (typeof MutationObserver !== 'undefined') {
+    const observer = new MutationObserver(syncDialogCursorGuard);
+    observer.observe(dialogEl, { attributes: true, attributeFilter: ['open'] });
+  }
+}
+
+/* ==========================================================================
+   遊戲詳情彈窗（Steam 評價、簡介、全部標籤、DLC/商店補錄標記與 SteamDB Packages）
+   ========================================================================== */
+
+function bindDetailDialog() {
+  bindLightDismissDialog(dom.detailDialog, [dom.detailCloseBtn, dom.detailCloseFooterBtn]);
 
   dom.detailDialog.addEventListener('close', () => {
     if (state.detailAbortController) {
@@ -1491,6 +3205,7 @@ function bindDetailDialog() {
 
 async function openGameDetail(gameId) {
   if (!gameId) return;
+  glassTooltip.hide();
 
   if (state.detailAbortController) {
     state.detailAbortController.abort();
@@ -1507,6 +3222,9 @@ async function openGameDetail(gameId) {
   dom.detailSubtitle.textContent = `ID #${gameId}`;
   dom.detailBadges.replaceChildren();
   dom.detailThumbWrap.replaceChildren();
+  dom.detailSteamdbLink.hidden = true;
+  dom.detailSteamStoreLink.hidden = true;
+  dom.detailSteamBox.hidden = true;
   dom.detailLoading.textContent = '正在讀取跨區完整報價…';
   dom.detailLoading.hidden = false;
   dom.detailContent.hidden = true;
@@ -1515,6 +3233,7 @@ async function openGameDetail(gameId) {
   if (!dom.detailDialog.open) {
     dom.detailDialog.showModal();
   }
+  syncDialogCursorGuard();
 
   try {
     const response = await fetch(`/api/games/${encodeURIComponent(String(gameId))}`, {
@@ -1542,18 +3261,38 @@ function renderGameDetail(detail) {
   dom.detailLoading.hidden = true;
   dom.detailContent.hidden = false;
 
-  dom.detailTitle.textContent = detail.title || `遊戲 #${detail.id}`;
+  const showZh = hasDistinctZhTitle(detail);
+  dom.detailTitle.textContent = formatDisplayTitle(detail);
 
   const subtitleParts = [];
+  if (showZh && detail.title) subtitleParts.push(detail.title);
   if (detail.publisher) subtitleParts.push(`發行商：${detail.publisher}`);
+  if (detail.developer && detail.developer !== detail.publisher) {
+    subtitleParts.push(`開發商：${detail.developer}`);
+  }
   subtitleParts.push(`ID：${detail.id}`);
   if (detail.sku) subtitleParts.push(`SKU：${detail.sku}`);
   dom.detailSubtitle.textContent = subtitleParts.join(' ｜ ');
 
-  populateThumbnail(dom.detailThumbWrap, detail.image_url, detail.title);
+  populateThumbnail(dom.detailThumbWrap, detail.image_url);
+
+  // 頂部快速外部連結
+  dom.detailSteamdbLink.href = resolveSteamDbUrl(detail);
+  dom.detailSteamdbLink.hidden = false;
+
+  const steamStoreHref = safeHttpUrl(detail.steam_store_url);
+  if (steamStoreHref) {
+    dom.detailSteamStoreLink.href = steamStoreHref;
+    dom.detailSteamStoreLink.hidden = false;
+  } else {
+    dom.detailSteamStoreLink.hidden = true;
+  }
 
   // 頭部徽章
   const badgeNodes = [];
+  if (isDlcItem(detail)) {
+    badgeNodes.push(buildDlcBadgeNode(detail));
+  }
   const drmLabel = formatDrmLabel(detail.drm);
   if (drmLabel) badgeNodes.push(el('span', { className: 'badge badge-drm', text: drmLabel }));
   for (const platform of parsePlatforms(detail.platforms)) {
@@ -1568,9 +3307,18 @@ function renderGameDetail(detail) {
       })
     );
   }
+  if (detail.data_source === 'catalog') {
+    badgeNodes.push(
+      el('span', {
+        className: 'badge badge-catalog',
+        'data-tooltip': '此商品未收錄於官方多幣別 RSS，僅含已透過 --catalog-region 掃描之區域價格',
+        text: '商店補錄',
+      })
+    );
+  }
   dom.detailBadges.replaceChildren(...badgeNodes);
 
-  // 商店連結
+  // IndieGala 商店連結
   const storeHref = safeHttpUrl(detail.link);
   if (storeHref) {
     dom.detailStoreLink.href = storeHref;
@@ -1579,39 +3327,102 @@ function renderGameDetail(detail) {
     dom.detailStoreLink.hidden = true;
   }
 
-  // 提示警示區（3 幣別商品說明、鎖區提示、台灣禁售提醒）
+  // Steam 評價、繁中簡介與全部類型標籤
+  const hasReview =
+    toFiniteNumber(detail.steam_positive_pct) !== null &&
+    (toFiniteNumber(detail.steam_review_count) || 0) > 0;
+  const detailTags = Array.isArray(detail.tags) ? detail.tags : [];
+  const descText = String(detail.short_desc_zh || '').trim();
+
+  if (hasReview || detailTags.length > 0 || descText) {
+    dom.detailSteamBox.hidden = false;
+    dom.detailSteamReview.replaceChildren(
+      hasReview
+        ? buildSteamReviewBadgeNode(detail, { compact: false })
+        : el('span', { className: 'price-sub', text: '尚無 Steam 評價統計' })
+    );
+
+    dom.detailSteamTags.replaceChildren(
+      ...detailTags.map((tg) =>
+        el('button', {
+          type: 'button',
+          className: `tag-mini-btn${state.filters.tags.has(Number(tg.id)) ? ' is-selected' : ''}`,
+          'data-tooltip': `點擊篩選「${tg.name}」類型`,
+          text: tg.name,
+          onClick: () => {
+            if (dom.detailDialog.open) dom.detailDialog.close();
+            if (!state.filters.tags.has(Number(tg.id))) {
+              toggleCategoryTag(tg.id, { shouldFetch: true });
+            }
+          },
+        })
+      )
+    );
+
+    if (descText) {
+      dom.detailSteamDesc.textContent = descText;
+      dom.detailSteamDesc.hidden = false;
+    } else {
+      dom.detailSteamDesc.hidden = true;
+    }
+  } else {
+    dom.detailSteamBox.hidden = true;
+  }
+
+  // 提示警示區
   const alertNodes = [];
   const currencyCount = toFiniteNumber(detail.currency_count) ?? (detail.prices?.length || 0);
-  if (currencyCount <= 3) {
+  if (detail.data_source === 'catalog') {
     alertNodes.push(
-      el('div', {
-        className: 'alert-box alert-box-info',
-        text: `此商品無獨立區域定價：僅收錄 ${currencyCount} 種基準幣別，跨區 VPN 通常無顯著價差。`,
-      })
+      el(
+        'div',
+        { className: 'alert-box alert-box-info' },
+        svgIcon('ig-icon-info', { width: 15, height: 15 }),
+        el('span', {
+          text: '此商品為商店全目錄補錄（未收錄於官方多幣別 RSS），目前僅包含已透過 --catalog-region 掃描之區域價格；切換 VPN 並執行 python fetch_data.py --catalog-region 可疊加更多地區報價。',
+        })
+      )
+    );
+  } else if (currencyCount <= 3) {
+    alertNodes.push(
+      el(
+        'div',
+        { className: 'alert-box alert-box-info' },
+        svgIcon('ig-icon-info', { width: 15, height: 15 }),
+        el('span', {
+          text: `此商品無獨立區域定價：僅收錄 ${currencyCount} 種基準幣別，跨區 VPN 通常無顯著價差。`,
+        })
+      )
     );
   }
   const lockInfo = parseRegionLockHint(detail.region_lock_hint);
   if (lockInfo.level === 'sku') {
     alertNodes.push(
-      el('div', {
-        className: 'alert-box alert-box-danger',
-        text: lockInfo.detailText,
-      })
+      el(
+        'div',
+        { className: 'alert-box alert-box-danger' },
+        svgIcon('ig-icon-alert', { width: 15, height: 15 }),
+        el('span', { text: lockInfo.detailText })
+      )
     );
   } else if (lockInfo.level === 'restricted') {
     alertNodes.push(
-      el('div', {
-        className: 'alert-box alert-box-warn',
-        text: lockInfo.detailText,
-      })
+      el(
+        'div',
+        { className: 'alert-box alert-box-warn' },
+        svgIcon('ig-icon-alert', { width: 15, height: 15 }),
+        el('span', { text: lockInfo.detailText })
+      )
     );
   }
   if (!detail.tw_available) {
     alertNodes.push(
-      el('div', {
-        className: 'alert-box alert-box-danger',
-        text: '台灣地區（TW）目前列於無庫存或禁售名單，請留意 Key 啟用限制。',
-      })
+      el(
+        'div',
+        { className: 'alert-box alert-box-danger' },
+        svgIcon('ig-icon-alert', { width: 15, height: 15 }),
+        el('span', { text: '台灣地區（TW）目前列於無庫存或禁售名單，請留意 Key 啟用限制。' })
+      )
     );
   }
   dom.detailAlerts.replaceChildren(...alertNodes);
@@ -1651,7 +3462,9 @@ function renderGameDetail(detail) {
   }
 
   const prices = Array.isArray(detail.prices) ? detail.prices : [];
-  const inStockPrices = prices.filter((p) => Boolean(p.stock_available) && toFiniteNumber(p.final_usd) !== null);
+  const inStockPrices = prices.filter(
+    (p) => Boolean(p.stock_available) && toFiniteNumber(p.final_usd) !== null
+  );
   const majorInStock = inStockPrices
     .filter((p) => Boolean(p.default_selected) && !p.is_anomaly_fx)
     .sort((a, b) => Number(a.final_usd) - Number(b.final_usd));
@@ -1666,7 +3479,9 @@ function renderGameDetail(detail) {
 
   // 禁售與有庫存國代碼折疊區
   const banned = Array.isArray(detail.not_available_regions) ? detail.not_available_regions : [];
-  const stockRegions = Array.isArray(detail.region_stock_available) ? detail.region_stock_available : [];
+  const stockRegions = Array.isArray(detail.region_stock_available)
+    ? detail.region_stock_available
+    : [];
 
   dom.bannedRegionsDetails.open = false;
   dom.stockRegionsDetails.open = false;
@@ -1714,7 +3529,6 @@ function renderDetailMatrix() {
     return true;
   });
 
-  // 依折合 USD 由低到高排序（有效 USD 優先，再排缺漏匯率）
   filtered.sort((a, b) => {
     const aUsd = toFiniteNumber(a.final_usd);
     const bUsd = toFiniteNumber(b.final_usd);
@@ -1734,7 +3548,10 @@ function renderDetailMatrix() {
       el(
         'tr',
         { className: 'state-row' },
-        el('td', { colspan: '6', text: '目前篩選條件下無符合的區域報價，可切換「全部有庫存幣別」或「含無庫存禁售區」。' })
+        el('td', {
+          colspan: '6',
+          text: '目前篩選條件下無符合的區域報價，可切換「全部有庫存幣別」或「含無庫存禁售區」。',
+        })
       )
     );
     return;
@@ -1823,50 +3640,326 @@ function renderDetailMatrix() {
 }
 
 /* ==========================================================================
-   篩選互動與 CSV 匯出
+   幸運挑選（Lucky Pick + 0.9 秒減速輪盤動畫 + 內部純 SVG 慶祝粒子噴發）
    ========================================================================== */
 
-function syncRatioChipActive(ratioStr) {
-  let matchedChip = false;
-  for (const chip of dom.ratioChips) {
-    const active = chip.dataset.maxRatio === ratioStr;
-    chip.classList.toggle('is-active', active);
-    if (active) matchedChip = true;
+function stopLuckyAnimation() {
+  if (state.luckyAnimTimer !== null) {
+    clearTimeout(state.luckyAnimTimer);
+    state.luckyAnimTimer = null;
   }
-  return matchedChip;
+  clearLuckyCelebration();
 }
 
-function syncUsdChipActive(minUsdStr, maxUsdStr) {
-  for (const chip of dom.usdChips) {
-    const active = maxUsdStr === '' && chip.dataset.minUsd === minUsdStr;
-    chip.classList.toggle('is-active', active);
+function bindLuckyDialog() {
+  bindLightDismissDialog(dom.luckyDialog, [dom.luckyCloseBtn]);
+
+  dom.luckyDialog.addEventListener('close', () => {
+    stopLuckyAnimation();
+    if (state.luckyAbortController) {
+      state.luckyAbortController.abort();
+      state.luckyAbortController = null;
+    }
+  });
+
+  dom.luckyRerollBtn.addEventListener('click', () => triggerLuckyPick());
+
+  dom.luckyOpenDetailBtn.addEventListener('click', () => {
+    const id = state.currentLuckyItem?.id;
+    if (!id) return;
+    if (dom.luckyDialog.open) dom.luckyDialog.close();
+    openGameDetail(id);
+  });
+}
+
+function renderLuckyResultCard(picked) {
+  state.currentLuckyItem = picked;
+  const showZh = hasDistinctZhTitle(picked);
+  const displayTitle = formatDisplayTitle(picked);
+
+  populateThumbnail(dom.luckyThumbWrap, picked.image_url);
+  dom.luckyGameTitle.textContent = displayTitle;
+
+  if (showZh && picked.title) {
+    dom.luckyGameOrig.textContent = picked.title;
+    dom.luckyGameOrig.hidden = false;
+  } else {
+    dom.luckyGameOrig.hidden = true;
+  }
+
+  const pubParts = [];
+  if (picked.publisher) pubParts.push(`發行商：${picked.publisher}`);
+  if (picked.developer && picked.developer !== picked.publisher) {
+    pubParts.push(`開發商：${picked.developer}`);
+  }
+  dom.luckyGamePub.textContent = pubParts.join(' ｜ ') || `ID #${picked.id}`;
+
+  const badges = [];
+  if (isDlcItem(picked)) {
+    badges.push(buildDlcBadgeNode(picked));
+  }
+  const drmLabel = formatDrmLabel(picked.drm);
+  if (drmLabel) badges.push(el('span', { className: 'badge badge-drm', text: drmLabel }));
+  if (picked.on_sale) {
+    const pct = toFiniteNumber(picked.usd_discount_pct) || 0;
+    badges.push(
+      el('span', {
+        className: 'badge badge-sale',
+        text: pct > 0 ? `特價 -${Math.round(pct)}%` : '特價中',
+      })
+    );
+  }
+  if (picked.data_source === 'catalog') {
+    badges.push(
+      el('span', {
+        className: 'badge badge-catalog',
+        'data-tooltip': '此商品未收錄於官方多幣別 RSS，僅含已透過 --catalog-region 掃描之區域價格',
+        text: '商店補錄',
+      })
+    );
+  }
+  if (Array.isArray(picked.tags)) {
+    for (const tg of picked.tags.slice(0, 4)) {
+      badges.push(el('span', { className: 'badge badge-neutral', text: tg.name }));
+    }
+  }
+  dom.luckyBadges.replaceChildren(...badges);
+
+  const desc = String(picked.short_desc_zh || '').trim();
+  if (desc) {
+    dom.luckyDesc.textContent = desc;
+    dom.luckyDesc.hidden = false;
+  } else {
+    dom.luckyDesc.hidden = true;
+  }
+
+  const targetCode = picked.target_currency || '—';
+  dom.luckyTargetCurrency.textContent = targetCode;
+  dom.luckyTargetLocal.textContent = formatLocalAmount(
+    picked.target_local,
+    picked.target_symbol,
+    picked.target_decimals,
+    targetCode
+  );
+
+  const twdRate = toFiniteNumber(state.meta?.twd_rate);
+  const targetUsd = toFiniteNumber(picked.target_usd);
+  if (state.displayCurrency === 'TWD' && twdRate && targetUsd !== null) {
+    dom.luckyTargetBase.textContent = `約 ${formatTwdConverted(targetUsd, twdRate)} (${formatUsd(targetUsd)})`;
+  } else {
+    dom.luckyTargetBase.textContent = `折合 ${formatUsd(targetUsd)}`;
+  }
+
+  dom.luckyRatioWrap.replaceChildren(
+    el('span', {
+      className: getRatioBadgeClass(picked.ratio),
+      text: formatRatioPercent(picked.ratio),
+    })
+  );
+  dom.luckyUsdRef.textContent = `美區實價 ${formatUsd(picked.usd_final)}`;
+
+  const saveUsd = toFiniteNumber(picked.save_usd);
+  if (saveUsd !== null && saveUsd > 0.005) {
+    if (state.displayCurrency === 'TWD' && twdRate) {
+      dom.luckySaveAmount.textContent = `省 ${formatTwdConverted(saveUsd, twdRate)}`;
+    } else {
+      dom.luckySaveAmount.textContent = `省 ${formatUsd(saveUsd)}`;
+    }
+  } else {
+    dom.luckySaveAmount.textContent = '無顯著價差';
+  }
+
+  const pct = toFiniteNumber(picked.steam_positive_pct);
+  const revCount = toFiniteNumber(picked.steam_review_count) || 0;
+  if (pct !== null && revCount > 0) {
+    const label = picked.steam_review_label ? ` ${picked.steam_review_label}` : '';
+    dom.luckyReviewSummary.textContent = `Steam ${Math.round(pct)}%（${formatCompactCount(revCount)} 評）${label}`;
+  } else {
+    dom.luckyReviewSummary.textContent = '尚無 Steam 評價資料';
+  }
+
+  dom.luckyOpenDetailBtn.hidden = false;
+  dom.luckySteamdbLink.href = resolveSteamDbUrl(picked);
+  dom.luckySteamdbLink.hidden = false;
+
+  const storeHref = safeHttpUrl(picked.link);
+  if (storeHref) {
+    dom.luckyStoreLink.href = storeHref;
+    dom.luckyStoreLink.hidden = false;
+  } else {
+    dom.luckyStoreLink.hidden = true;
   }
 }
+
+async function triggerLuckyPick() {
+  glassTooltip.hide();
+  stopLuckyAnimation();
+
+  if (state.luckyAbortController) {
+    state.luckyAbortController.abort();
+  }
+
+  dom.luckyResultCard.hidden = true;
+  dom.luckyEmptyState.hidden = true;
+  dom.luckyOpenDetailBtn.hidden = true;
+  dom.luckySteamdbLink.hidden = true;
+  dom.luckyStoreLink.hidden = true;
+  state.currentLuckyItem = null;
+
+  if (!dom.luckyDialog.open) {
+    dom.luckyDialog.showModal();
+  }
+  syncDialogCursorGuard();
+
+  if (state.mode === 'multi' && state.selectedCurrencies.size === 0) {
+    dom.luckyReelStage.hidden = true;
+    dom.luckyPoolInfo.textContent = '尚未選擇任何目標幣別';
+    dom.luckyEmptyMsg.textContent =
+      '目前多區模式尚未勾選任何目標幣別，請先關閉視窗並於「進階篩選 → 自訂 VPN 國家」勾選至少 1 個幣別。';
+    dom.luckyEmptyState.hidden = false;
+    return;
+  }
+
+  dom.luckyPoolInfo.textContent = '正在從目前篩選池中抽取幸運神價…';
+  dom.luckyReelStage.hidden = false;
+  dom.luckyReelTitle.textContent = '連線抽選中…';
+  dom.luckyReelMeta.textContent = '請稍候';
+  dom.luckyRerollBtn.disabled = true;
+
+  const controller = new AbortController();
+  state.luckyAbortController = controller;
+
+  const params = buildFilterQueryParams({ includePagination: false, includeSort: false });
+
+  try {
+    const response = await fetch(`/api/lucky?${params.toString()}`, {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(await readApiErrorMessage(response, '幸運挑選請求失敗'));
+    }
+
+    const data = await response.json();
+    if (controller.signal.aborted) return;
+
+    const poolSize = Number(data?.pool_size) || 0;
+    const picked = data?.picked || null;
+    const reel = Array.isArray(data?.reel) ? data.reel : [];
+
+    if (poolSize <= 0 || !picked) {
+      dom.luckyReelStage.hidden = true;
+      dom.luckyPoolInfo.textContent = '目前篩選池：0 款符合條件';
+      dom.luckyEmptyMsg.textContent =
+        '目前篩選條件下沒有符合的遊戲可以抽選，建議放寬雙頭拉桿區間、切換內容類型或取消部分篩選再試一次！';
+      dom.luckyEmptyState.hidden = false;
+      dom.luckyRerollBtn.disabled = false;
+      return;
+    }
+
+    dom.luckyPoolInfo.textContent = `從 ${formatInt(poolSize)} 款符合條件的遊戲中隨機抽出！`;
+
+    const showFinalResult = () => {
+      dom.luckyReelStage.hidden = true;
+      renderLuckyResultCard(picked);
+      dom.luckyResultCard.hidden = false;
+      dom.luckyRerollBtn.disabled = false;
+      triggerLuckyCelebration();
+    };
+
+    if (Boolean(reducedMotionQuery?.matches) || reel.length <= 1) {
+      showFinalResult();
+      return;
+    }
+
+    const intervals = [45, 55, 65, 80, 100, 125, 160, 210];
+    const sequence = [];
+    for (let i = 0; i < intervals.length; i += 1) {
+      const candidate = reel[(i + 1) % reel.length] || picked;
+      sequence.push(candidate);
+    }
+
+    let stepIndex = 0;
+    const runStep = () => {
+      if (!dom.luckyDialog.open || controller.signal.aborted) return;
+      if (stepIndex >= sequence.length) {
+        showFinalResult();
+        return;
+      }
+
+      const cand = sequence[stepIndex];
+      const candTitle =
+        cand.title_zh && String(cand.title_zh).trim() ? cand.title_zh : cand.title || `#${cand.id}`;
+      const candRatio = formatRatioPercent(cand.ratio);
+      const candCur = cand.target_currency || '';
+
+      dom.luckyReelTitle.textContent = candTitle;
+      dom.luckyReelTitle.classList.toggle('is-tick', stepIndex % 2 === 0);
+      dom.luckyReelMeta.textContent = `${candCur} · 佔美區 ${candRatio}`;
+
+      const delay = intervals[stepIndex];
+      stepIndex += 1;
+      state.luckyAnimTimer = setTimeout(runStep, delay);
+    };
+
+    runStep();
+  } catch (err) {
+    if (err.name === 'AbortError') return;
+    dom.luckyReelStage.hidden = true;
+    dom.luckyPoolInfo.textContent = '抽選失敗';
+    dom.luckyEmptyMsg.textContent = err.message || '連線後端幸運挑選端點時發生錯誤。';
+    dom.luckyEmptyState.hidden = false;
+    dom.luckyRerollBtn.disabled = false;
+  }
+}
+
+/* ==========================================================================
+   篩選互動、重設與 CSV 匯出
+   ========================================================================== */
 
 function resetAllFilters() {
+  glassTooltip.hide();
   state.filters.q = '';
-  state.filters.maxRatio = '';
-  state.filters.minUsd = '';
-  state.filters.maxUsd = '';
+  state.filters.contentType = 'all';
+  state.filters.minRatioPct = 0;
+  state.filters.maxRatioPct = RATIO_SLIDER_MAX;
+  state.filters.minUsd = 0;
+  state.filters.maxUsd = USD_SLIDER_MAX;
+  state.filters.minPositivePct = 0;
+  state.filters.maxPositivePct = POSITIVE_SLIDER_MAX;
+  state.filters.minReviewsIdx = 0;
+  state.filters.maxReviewsIdx = REVIEW_SLIDER_MAX;
+  state.filters.highRated = false;
+  state.filters.tags.clear();
   state.filters.onSale = false;
   state.filters.steamOnly = false;
   state.filters.twOnly = false;
   state.filters.excludeLockedSku = false;
   state.filters.excludeThreeCurrency = false;
 
+  if (state.defaultSelectedSet.size > 0 && !isUsingDefaultSelection()) {
+    state.selectedCurrencies = new Set(state.defaultSelectedSet);
+    persistSelectedCurrencies();
+    renderVpnCurrencyGrids();
+  }
+
   dom.filterQ.value = '';
   dom.clearQBtn.hidden = true;
-  dom.filterMaxRatioPct.value = '';
-  syncRatioChipActive('');
-  dom.filterMinUsd.value = '';
-  dom.filterMaxUsd.value = '';
-  syncUsdChipActive('', '');
-
   dom.filterOnSale.checked = false;
   dom.filterSteamOnly.checked = false;
   dom.filterTwOnly.checked = false;
   dom.filterExcludeLocked.checked = false;
   dom.filterExcludeThree.checked = false;
+
+  applyContentType('all', false);
+  syncRatioSliderUi();
+  syncUsdSliderUi();
+  syncPositiveSliderUi();
+  syncReviewsSliderUi();
+  syncHighRatedUi();
+  renderCategoryPills();
+  syncActiveFiltersUi();
+  updateModeHintUi();
 
   state.page = 1;
   fetchGames();
@@ -1874,7 +3967,7 @@ function resetAllFilters() {
 
 function triggerCsvExport() {
   if (state.mode === 'multi' && state.selectedCurrencies.size === 0) return;
-  const params = buildFilterQueryParams({ includePagination: false });
+  const params = buildFilterQueryParams({ includePagination: false, includeSort: true });
   const exportUrl = `/api/export.csv?${params.toString()}`;
   const link = el('a', {
     href: exportUrl,
@@ -1886,7 +3979,7 @@ function triggerCsvExport() {
 }
 
 function bindControls() {
-  // 主題與基準幣別切換
+  // 主題、基準幣別、視覺特效開關
   for (const btn of dom.themeButtons) {
     btn.addEventListener('click', () => applyTheme(btn.dataset.themeChoice));
   }
@@ -1894,17 +3987,35 @@ function bindControls() {
     btn.addEventListener('click', () => applyDisplayCurrency(btn.dataset.displayCurrency));
   }
 
+  dom.fxToggleBtn.addEventListener('click', () => {
+    state.fxEnabled = !state.fxEnabled;
+    writeStorage(STORAGE_KEYS.fxEnabled, state.fxEnabled ? '1' : '0');
+    fxEngine.applyState();
+  });
+
+  // 幸運挑選入口（頂部與主工具列）
+  dom.topbarLuckyBtn.addEventListener('click', () => triggerLuckyPick());
+  dom.filterLuckyBtn.addEventListener('click', () => triggerLuckyPick());
+
   // 模式切換
   dom.tabMulti.addEventListener('click', () => applyMode('multi', true));
   dom.tabSingle.addEventListener('click', () => applyMode('single', true));
 
-  // 自訂 VPN 面板折疊
-  dom.toggleVpnPanelBtn.addEventListener('click', () => {
-    const willOpen = dom.vpnDrawer.hidden;
-    dom.vpnDrawer.hidden = !willOpen;
-    dom.toggleVpnPanelBtn.setAttribute('aria-expanded', String(willOpen));
-    dom.toggleVpnPanelBtn.textContent = willOpen ? '收合 VPN 國家面板' : '自訂 VPN 國家面板';
+  // 內容類型分段器（全部 / 僅本體 / 僅 DLC）
+  for (const btn of dom.contentTypeButtons) {
+    btn.addEventListener('click', () => applyContentType(btn.dataset.contentType, true));
+  }
+
+  // 進階篩選面板折疊 & 分頁切換
+  applyAdvancedDrawerState(state.advancedOpen);
+  applyAdvancedTab(state.advTab);
+
+  dom.toggleAdvancedBtn.addEventListener('click', () => {
+    applyAdvancedDrawerState(!state.advancedOpen);
   });
+
+  dom.advTabCategories.addEventListener('click', () => applyAdvancedTab('categories'));
+  dom.advTabVpn.addEventListener('click', () => applyAdvancedTab('vpn'));
 
   // VPN 快捷預設按鈕
   dom.presetDefaultMajor.addEventListener('click', () => {
@@ -1976,12 +4087,12 @@ function bindControls() {
     });
   }
 
-  // 關鍵字搜尋（300ms debounce）
+  // 關鍵字搜尋（280ms debounce）
   const debouncedSearch = debounce(() => {
     state.filters.q = dom.filterQ.value;
     state.page = 1;
     fetchGames();
-  }, 300);
+  }, 280);
 
   dom.filterQ.addEventListener('input', () => {
     dom.clearQBtn.hidden = dom.filterQ.value === '';
@@ -1997,64 +4108,143 @@ function bindControls() {
     dom.filterQ.focus();
   });
 
-  // 佔美區比例上限快捷與自訂百分比
-  for (const chip of dom.ratioChips) {
-    chip.addEventListener('click', () => {
-      const ratioVal = chip.dataset.maxRatio ?? '';
-      state.filters.maxRatio = ratioVal;
-      dom.filterMaxRatioPct.value = '';
-      syncRatioChipActive(ratioVal);
-      state.page = 1;
-      fetchGames();
-    });
-  }
+  // 高評價推薦按鈕 & 統計卡快篩
+  const toggleHighRated = () => {
+    state.filters.highRated = !state.filters.highRated;
+    syncHighRatedUi();
+    updateModeHintUi();
+    state.page = 1;
+    fetchGames();
+  };
 
-  const debouncedRatioInput = debounce(() => {
-    const raw = dom.filterMaxRatioPct.value.trim();
-    if (raw === '') {
-      state.filters.maxRatio = '';
-      syncRatioChipActive('');
+  dom.filterHighRatedBtn.addEventListener('click', toggleHighRated);
+  dom.statHighRatedCard.addEventListener('click', toggleHighRated);
+
+  // 神價綜合推薦排序一鍵切換
+  dom.sortValueScoreBtn.addEventListener('click', () => {
+    if (state.sort === 'value_score') {
+      setSortAndFetch('ratio', 'asc');
     } else {
-      const pct = Number(raw);
-      if (Number.isFinite(pct) && pct > 0) {
-        const ratio = (pct / 100).toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
-        const twoDec = (pct / 100).toFixed(2);
-        state.filters.maxRatio = ratio;
-        syncRatioChipActive(twoDec);
-      }
+      setSortAndFetch('value_score', 'desc');
     }
+  });
+
+  // 4 組原生雙頭拉桿共用 180ms 節流查詢
+  const debouncedSliderFetch = debounce(() => {
     state.page = 1;
     fetchGames();
-  }, 300);
+  }, 180);
 
-  dom.filterMaxRatioPct.addEventListener('input', debouncedRatioInput);
-
-  // 美區實價下限／上限與快捷晶片
-  const debouncedUsdRange = debounce(() => {
-    const minVal = dom.filterMinUsd.value.trim();
-    const maxVal = dom.filterMaxUsd.value.trim();
-    state.filters.minUsd = minVal !== '' && Number(minVal) >= 0 ? minVal : '';
-    state.filters.maxUsd = maxVal !== '' && Number(maxVal) >= 0 ? maxVal : '';
-    syncUsdChipActive(state.filters.minUsd, state.filters.maxUsd);
-    state.page = 1;
-    fetchGames();
-  }, 300);
-
-  dom.filterMinUsd.addEventListener('input', debouncedUsdRange);
-  dom.filterMaxUsd.addEventListener('input', debouncedUsdRange);
-
-  for (const chip of dom.usdChips) {
+  // 1) 佔美區比例雙頭拉桿
+  dom.ratioMinRange.addEventListener('input', () => {
+    const raw = Number(dom.ratioMinRange.value);
+    state.filters.minRatioPct = Math.min(raw, state.filters.maxRatioPct);
+    syncRatioSliderUi('min');
+    debouncedSliderFetch();
+  });
+  dom.ratioMaxRange.addEventListener('input', () => {
+    const raw = Number(dom.ratioMaxRange.value);
+    state.filters.maxRatioPct = Math.max(raw, state.filters.minRatioPct);
+    syncRatioSliderUi('max');
+    debouncedSliderFetch();
+  });
+  for (const chip of dom.ratioPresetChips) {
     chip.addEventListener('click', () => {
-      const minVal = chip.dataset.minUsd ?? '';
-      state.filters.minUsd = minVal;
-      state.filters.maxUsd = '';
-      dom.filterMinUsd.value = minVal;
-      dom.filterMaxUsd.value = '';
-      syncUsdChipActive(minVal, '');
+      const [minStr, maxStr] = String(chip.dataset.ratioPreset || '0,150').split(',');
+      state.filters.minRatioPct = Number(minStr) || 0;
+      state.filters.maxRatioPct = Number(maxStr) || RATIO_SLIDER_MAX;
+      syncRatioSliderUi();
       state.page = 1;
       fetchGames();
     });
   }
+
+  // 2) 美區實價 (USD) 雙頭拉桿
+  dom.usdMinRange.addEventListener('input', () => {
+    const raw = Number(dom.usdMinRange.value);
+    state.filters.minUsd = Math.min(raw, state.filters.maxUsd);
+    syncUsdSliderUi('min');
+    debouncedSliderFetch();
+  });
+  dom.usdMaxRange.addEventListener('input', () => {
+    const raw = Number(dom.usdMaxRange.value);
+    state.filters.maxUsd = Math.max(raw, state.filters.minUsd);
+    syncUsdSliderUi('max');
+    debouncedSliderFetch();
+  });
+  for (const chip of dom.usdPresetChips) {
+    chip.addEventListener('click', () => {
+      const [minStr, maxStr] = String(chip.dataset.usdPreset || '0,100').split(',');
+      state.filters.minUsd = Number(minStr) || 0;
+      state.filters.maxUsd = Number(maxStr) || USD_SLIDER_MAX;
+      syncUsdSliderUi();
+      state.page = 1;
+      fetchGames();
+    });
+  }
+
+  // 3) Steam 好評率 (%) 雙頭拉桿
+  dom.positiveMinRange.addEventListener('input', () => {
+    const raw = Number(dom.positiveMinRange.value);
+    state.filters.minPositivePct = Math.min(raw, state.filters.maxPositivePct);
+    syncPositiveSliderUi('min');
+    debouncedSliderFetch();
+  });
+  dom.positiveMaxRange.addEventListener('input', () => {
+    const raw = Number(dom.positiveMaxRange.value);
+    state.filters.maxPositivePct = Math.max(raw, state.filters.minPositivePct);
+    syncPositiveSliderUi('max');
+    debouncedSliderFetch();
+  });
+  for (const chip of dom.positivePresetChips) {
+    chip.addEventListener('click', () => {
+      const [minStr, maxStr] = String(chip.dataset.positivePreset || '0,100').split(',');
+      state.filters.minPositivePct = Number(minStr) || 0;
+      state.filters.maxPositivePct = Number(maxStr) || POSITIVE_SLIDER_MAX;
+      syncPositiveSliderUi();
+      state.page = 1;
+      fetchGames();
+    });
+  }
+
+  // 4) Steam 評論數（15 檔非線性雙頭拉桿）
+  dom.reviewsMinRange.addEventListener('input', () => {
+    const raw = Number(dom.reviewsMinRange.value);
+    state.filters.minReviewsIdx = Math.min(raw, state.filters.maxReviewsIdx);
+    syncReviewsSliderUi('min');
+    debouncedSliderFetch();
+  });
+  dom.reviewsMaxRange.addEventListener('input', () => {
+    const raw = Number(dom.reviewsMaxRange.value);
+    state.filters.maxReviewsIdx = Math.max(raw, state.filters.minReviewsIdx);
+    syncReviewsSliderUi('max');
+    debouncedSliderFetch();
+  });
+  for (const chip of dom.reviewsPresetChips) {
+    chip.addEventListener('click', () => {
+      const [minStr, maxStr] = String(chip.dataset.reviewsPreset || '0,14').split(',');
+      state.filters.minReviewsIdx = Number(minStr) || 0;
+      state.filters.maxReviewsIdx = Number(maxStr) || REVIEW_SLIDER_MAX;
+      syncReviewsSliderUi();
+      state.page = 1;
+      fetchGames();
+    });
+  }
+
+  // 類型分類展開與清除
+  dom.toggleMoreCategoriesBtn.addEventListener('click', () => {
+    state.categoriesExpanded = !state.categoriesExpanded;
+    renderCategoryPills();
+  });
+
+  dom.clearCategoriesBtn.addEventListener('click', () => {
+    state.filters.tags.clear();
+    renderCategoryPills();
+    syncActiveFiltersUi();
+    updateModeHintUi();
+    state.page = 1;
+    fetchGames();
+  });
 
   // 核取方塊篩選
   const checkboxBindings = [
@@ -2068,10 +4258,17 @@ function bindControls() {
   for (const [inputEl, key] of checkboxBindings) {
     inputEl.addEventListener('change', () => {
       state.filters[key] = inputEl.checked;
+      syncActiveFiltersUi();
       state.page = 1;
       fetchGames();
     });
   }
+
+  // 快速排序下拉
+  dom.quickSortSelect.addEventListener('change', () => {
+    const [sortKey, dir] = String(dom.quickSortSelect.value || 'ratio:asc').split(':');
+    setSortAndFetch(sortKey, dir);
+  });
 
   // 每頁筆數
   dom.pageSizeSelect.value = String(state.pageSize);
@@ -2093,12 +4290,20 @@ function bindControls() {
   // 鍵盤快捷鍵：按 / 快速聚焦搜尋框
   document.addEventListener('keydown', (event) => {
     if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (dom.detailDialog.open) return;
+    if (hasAnyOpenDialog()) return;
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     event.preventDefault();
     dom.filterQ.focus();
   });
+
+  // 初始化 4 組雙頭拉桿、高評價與 Active Chips
+  syncRatioSliderUi();
+  syncUsdSliderUi();
+  syncPositiveSliderUi();
+  syncReviewsSliderUi();
+  syncHighRatedUi();
+  syncActiveFiltersUi();
 }
 
 /* ==========================================================================
@@ -2107,8 +4312,11 @@ function bindControls() {
 
 async function bootstrap() {
   applyTheme(state.theme);
+  glassTooltip.bind();
+  fxEngine.bind();
   bindSortableTable();
   bindDetailDialog();
+  bindLuckyDialog();
   bindControls();
 
   try {
