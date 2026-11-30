@@ -1575,6 +1575,97 @@ class TestServerE2E(unittest.TestCase):
         self.assertEqual(proc.returncode, 1)
         self.assertIn("fetch_data.py", proc.stderr + proc.stdout)
 
+    def test_server_perf_cache_connection_close_and_gzip(self) -> None:
+        """驗證反向 DNS 停用、Connection: close、/api/meta 指紋快取自動失效與靜態檔 gzip。"""
+        import gzip  # noqa: PLC0415
+        import sqlite3  # noqa: PLC0415
+        from unittest import mock  # noqa: PLC0415
+
+        import server  # noqa: PLC0415
+
+        # 1. 所有回應（API、靜態檔、CSV）皆回傳 Connection: close
+        _, meta_headers, _ = self._get_json("/api/meta")
+        self.assertEqual(meta_headers.get("connection", "").lower(), "close")
+        _, csv_headers, _ = self._get_raw("/api/export.csv?q=1094720")
+        self.assertEqual(csv_headers.get("connection", "").lower(), "close")
+
+        # 2. 靜態檔支援 Accept-Encoding: gzip（> 1KB 壓縮並附 Content-Encoding / Vary），且 q=0 不壓縮
+        for path, fname in (("/", "index.html"), ("/style.css", "style.css"), ("/app.js", "app.js")):
+            disk_bytes = (STATIC_DIR / fname).read_bytes()
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+            try:
+                conn.request("GET", path, headers={"Accept-Encoding": "gzip, deflate, br"})
+                resp = conn.getresponse()
+                gz_body = resp.read()
+                hdrs = {k.lower(): v for k, v in resp.getheaders()}
+            finally:
+                conn.close()
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(hdrs.get("content-encoding"), "gzip")
+            self.assertIn("accept-encoding", hdrs.get("vary", "").lower())
+            self.assertEqual(hdrs.get("connection", "").lower(), "close")
+            self.assertLess(len(gz_body), len(disk_bytes))
+            self.assertEqual(gzip.decompress(gz_body), disk_bytes)
+
+        self.assertFalse(server.accepts_gzip("gzip;q=0"))
+        self.assertTrue(server.accepts_gzip("deflate, gzip;q=0.8"))
+
+        # 3. 驗證 server_bind 與 address_string 絕不呼叫 socket.getfqdn，且 get_cached_meta 隨 DB/-wal 自動失效
+        with tempfile.TemporaryDirectory(prefix="ig_meta_cache_") as td:
+            tmp_dir = Path(td)
+            tmp_db = _build_temp_db_via_fetch_data(
+                tmp_dir,
+                SYNTHETIC_RSS_XML,
+                SAMPLE_FX_DATA,
+                steam_meta=SAMPLE_STEAM_META,
+                steam_tags=SAMPLE_STEAM_TAGS,
+            )
+            tiny_dir = tmp_dir / "static"
+            tiny_dir.mkdir(parents=True, exist_ok=True)
+            tiny_file = tiny_dir / "tiny.txt"
+            tiny_file.write_text("hello", encoding="utf-8")
+
+            with mock.patch("socket.getfqdn", side_effect=AssertionError("不可呼叫 getfqdn")):
+                httpd = server.PriceCompareHTTPServer(
+                    ("127.0.0.1", 0), db_path=tmp_db, static_dir=tiny_dir
+                )
+            try:
+                dummy_handler = object.__new__(server.PriceCompareHandler)
+                dummy_handler.client_address = ("127.0.0.1", 54321)
+                with mock.patch("socket.getfqdn", side_effect=AssertionError("不可呼叫 getfqdn")):
+                    self.assertEqual(dummy_handler.address_string(), "127.0.0.1")
+
+                # 小於 1KB 檔案不啟用 gzip
+                tiny_data, is_gz = httpd.get_static_asset(tiny_file, want_gzip=True)
+                self.assertFalse(is_gz)
+                self.assertEqual(tiny_data, b"hello")
+
+                # 首次載入與快取命中
+                first_meta = httpd.get_cached_meta()
+                t0 = time.perf_counter()
+                second_meta = httpd.get_cached_meta()
+                hit_ms = (time.perf_counter() - t0) * 1000.0
+                self.assertIs(first_meta, second_meta, "DB 未變時應命中進程內快取")
+                self.assertLess(hit_ms, 5.0, f"快取命中耗時過長：{hit_ms:.2f}ms")
+
+                # 修改暫存 DB（產生 DB 或 -wal 指紋異動）後立即自動刷新
+                conn_w = sqlite3.connect(str(tmp_db))
+                try:
+                    conn_w.execute("PRAGMA journal_mode = WAL;")
+                    conn_w.execute(
+                        "INSERT OR REPLACE INTO meta(key, value) VALUES ('fetched_at', ?)",
+                        ("2099-01-01T00:00:00Z",),
+                    )
+                    conn_w.commit()
+                finally:
+                    conn_w.close()
+
+                refreshed_meta = httpd.get_cached_meta()
+                self.assertIsNot(refreshed_meta, first_meta)
+                self.assertEqual(refreshed_meta["meta"]["fetched_at"], "2099-01-01T00:00:00Z")
+            finally:
+                httpd.server_close()
+
 
 class TestFrontendModernWebCompliance(unittest.TestCase):
     """驗證 static/index.html、style.css、app.js 的 v2.0 現代規範、純 SVG 美術、Liquid Glass 與 XSS 防護。"""

@@ -9,10 +9,12 @@ from __future__ import annotations
 import argparse
 import contextlib
 import csv
+import gzip
 import io
 import json
 import math
 import mimetypes
+import socketserver
 import sys
 import threading
 import traceback
@@ -77,6 +79,11 @@ STATIC_MIME_TYPES: dict[str, str] = {
     ".woff2": "font/woff2",
     ".txt": "text/plain; charset=utf-8",
 }
+
+GZIP_MIN_BYTES = 1024
+COMPRESSIBLE_STATIC_EXTS = frozenset(
+    {".html", ".htm", ".css", ".js", ".mjs", ".json", ".svg", ".txt"}
+)
 
 CSV_COLUMNS: tuple[tuple[str, str], ...] = (
     ("id", "商品ID"),
@@ -428,11 +435,39 @@ def guess_content_type(file_path: Path) -> str:
     return guessed or "application/octet-stream"
 
 
+def accepts_gzip(header_value: str | None) -> bool:
+    """檢查 HTTP Accept-Encoding 標頭是否允許 gzip（排除 q=0）。"""
+    if not header_value:
+        return False
+    for part in header_value.split(","):
+        token = part.strip().lower()
+        if not token:
+            continue
+        encoding, *params = [seg.strip() for seg in token.split(";")]
+        if encoding not in {"gzip", "x-gzip"}:
+            continue
+        q_val = 1.0
+        for param in params:
+            if param.startswith("q="):
+                try:
+                    q_val = float(param[2:].strip())
+                except ValueError:
+                    q_val = 0.0
+        if q_val > 0.0:
+            return True
+    return False
+
+
+_FileFingerprint = tuple[int, int, int]
+_DbFingerprint = tuple[_FileFingerprint | None, _FileFingerprint | None]
+
+
 class PriceCompareHTTPServer(ThreadingHTTPServer):
     """攜帶資料庫與靜態目錄設定的多執行緒 HTTP 伺服器。"""
 
     allow_reuse_address = True
     daemon_threads = True
+    request_queue_size = 64
 
     def __init__(
         self,
@@ -442,7 +477,113 @@ class PriceCompareHTTPServer(ThreadingHTTPServer):
     ) -> None:
         self.db_path = Path(db_path).resolve()
         self.static_dir = Path(static_dir).resolve()
+        self._meta_lock = threading.Lock()
+        self._meta_cache_key: _DbFingerprint | None = None
+        self._meta_cache_value: dict[str, Any] | None = None
+        self._meta_cache_json: bytes | None = None
+        self._static_lock = threading.Lock()
+        # key: resolved Path -> (fingerprint, raw_bytes, gzip_bytes | None)
+        self._static_cache: dict[Path, tuple[_FileFingerprint, bytes, bytes | None]] = {}
         super().__init__(server_address, PriceCompareHandler)
+
+    def server_bind(self) -> None:
+        """略過 HTTPServer.server_bind 預設的 socket.getfqdn()，避免 Windows 綁定時反向 DNS 卡頓。"""
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host or "127.0.0.1"
+        self.server_port = port
+
+    @staticmethod
+    def _file_fingerprint(path: Path) -> _FileFingerprint | None:
+        try:
+            st = path.stat()
+        except OSError:
+            return None
+        return (st.st_mtime_ns, st.st_size, st.st_ino)
+
+    def _db_fingerprint(self) -> _DbFingerprint:
+        wal_path = self.db_path.with_name(f"{self.db_path.name}-wal")
+        return (
+            self._file_fingerprint(self.db_path),
+            self._file_fingerprint(wal_path),
+        )
+
+    def _refresh_meta_locked(self) -> tuple[dict[str, Any], bytes]:
+        fp = self._db_fingerprint()
+        if (
+            self._meta_cache_key == fp
+            and self._meta_cache_value is not None
+            and self._meta_cache_json is not None
+        ):
+            return self._meta_cache_value, self._meta_cache_json
+
+        with open_db(self.db_path) as conn:
+            data = get_meta(conn)
+        payload_bytes = json.dumps(data, ensure_ascii=False).encode("utf-8")
+
+        fp_after = self._db_fingerprint()
+        if fp_after != fp:
+            # 讀取過程若觸發 WAL 初始化或碰巧外部更新 DB，再重讀一次以對齊指紋
+            with open_db(self.db_path) as conn:
+                data = get_meta(conn)
+            payload_bytes = json.dumps(data, ensure_ascii=False).encode("utf-8")
+            fp = self._db_fingerprint()
+
+        self._meta_cache_key = fp
+        self._meta_cache_value = data
+        self._meta_cache_json = payload_bytes
+        return data, payload_bytes
+
+    def get_cached_meta(self) -> dict[str, Any]:
+        """以 (db_path, -wal) 檔案指紋作 key 執行緒安全快取 db.get_meta(conn) 結果。"""
+        with self._meta_lock:
+            data, _ = self._refresh_meta_locked()
+            return data
+
+    def get_cached_meta_json(self) -> bytes:
+        """回傳與 get_cached_meta() 同步快取的 UTF-8 JSON 位元組。"""
+        with self._meta_lock:
+            _, payload_bytes = self._refresh_meta_locked()
+            return payload_bytes
+
+    def get_static_asset(self, target: Path, *, want_gzip: bool) -> tuple[bytes, bool]:
+        """讀取靜態檔並依檔案指紋快取；可壓縮且超過 1KB 且用戶端支援 gzip 時回傳壓縮結果。"""
+        fp = self._file_fingerprint(target)
+        if fp is None:
+            raise FileNotFoundError(target)
+        compressible = (
+            target.suffix.lower() in COMPRESSIBLE_STATIC_EXTS and fp[1] > GZIP_MIN_BYTES
+        )
+
+        with self._static_lock:
+            cached = self._static_cache.get(target)
+            if cached is not None and cached[0] == fp:
+                _, raw_bytes, gz_bytes = cached
+                if want_gzip and compressible:
+                    if gz_bytes is None:
+                        gz_bytes = gzip.compress(raw_bytes, compresslevel=5)
+                        self._static_cache[target] = (fp, raw_bytes, gz_bytes)
+                    return gz_bytes, True
+                return raw_bytes, False
+
+        raw_bytes = target.read_bytes()
+        fp_after = self._file_fingerprint(target)
+        compressible = (
+            target.suffix.lower() in COMPRESSIBLE_STATIC_EXTS and len(raw_bytes) > GZIP_MIN_BYTES
+        )
+        gz_bytes = (
+            gzip.compress(raw_bytes, compresslevel=5) if (want_gzip and compressible) else None
+        )
+
+        if fp_after == fp:
+            with self._static_lock:
+                if len(self._static_cache) >= 64 and target not in self._static_cache:
+                    self._static_cache.clear()
+                self._static_cache[target] = (fp, raw_bytes, gz_bytes)
+
+        if gz_bytes is not None:
+            return gz_bytes, True
+        return raw_bytes, False
 
 
 class PriceCompareHandler(BaseHTTPRequestHandler):
@@ -450,6 +591,11 @@ class PriceCompareHandler(BaseHTTPRequestHandler):
 
     server: PriceCompareHTTPServer
     protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True
+
+    def address_string(self) -> str:
+        """直接回傳來源 IP，避免 Windows 下執行反向 DNS (socket.getfqdn) 造成請求卡頓。"""
+        return str(self.client_address[0])
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         sys.stderr.write(f"[HTTP] {self.address_string()} - {format % args}\n")
@@ -469,13 +615,17 @@ class PriceCompareHandler(BaseHTTPRequestHandler):
         extra_headers: dict[str, str] | None = None,
         send_body: bool = True,
     ) -> None:
+        self.close_connection = True
         try:
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
             self.send_header("X-Content-Type-Options", "nosniff")
             if extra_headers:
                 for k, v in extra_headers.items():
+                    if k.lower() == "connection":
+                        continue
                     self.send_header(k, v)
             self.end_headers()
             if send_body and body:
@@ -494,6 +644,7 @@ class PriceCompareHandler(BaseHTTPRequestHandler):
         )
 
     def _dispatch(self, *, send_body: bool) -> None:
+        self.close_connection = True
         parsed = urlsplit(self.path)
         raw_path = parsed.path
 
@@ -534,9 +685,14 @@ class PriceCompareHandler(BaseHTTPRequestHandler):
             )
 
     def _handle_meta(self, *, send_body: bool) -> None:
-        with open_db(self.server.db_path) as conn:
-            data = get_meta(conn)
-        self._send_json(HTTPStatus.OK, data, send_body=send_body)
+        body = self.server.get_cached_meta_json()
+        self._send_bytes(
+            HTTPStatus.OK,
+            body,
+            "application/json; charset=utf-8",
+            extra_headers={"Cache-Control": "no-store"},
+            send_body=send_body,
+        )
 
     def _handle_games(self, query_string: str, *, send_body: bool) -> None:
         params = parse_qs(query_string, keep_blank_values=True)
@@ -601,12 +757,14 @@ class PriceCompareHandler(BaseHTTPRequestHandler):
         with open_db(self.server.db_path) as conn:
             csv_bytes = build_csv_bytes(iter_export_rows(conn, **filters))
 
+        self.close_connection = True
         self._send_bytes(
             HTTPStatus.OK,
             csv_bytes,
             "text/csv; charset=utf-8",
             extra_headers={
                 "Cache-Control": "no-store",
+                "Connection": "close",
                 "Content-Disposition": 'attachment; filename="indiegala_prices.csv"',
             },
             send_body=send_body,
@@ -626,13 +784,20 @@ class PriceCompareHandler(BaseHTTPRequestHandler):
             )
             return
 
-        content = target.read_bytes()
+        want_gzip = accepts_gzip(self.headers.get("Accept-Encoding"))
+        content, is_gzip = self.server.get_static_asset(target, want_gzip=want_gzip)
         content_type = guess_content_type(target)
+        extra_headers: dict[str, str] = {"Cache-Control": "no-cache"}
+        if target.suffix.lower() in COMPRESSIBLE_STATIC_EXTS:
+            extra_headers["Vary"] = "Accept-Encoding"
+        if is_gzip:
+            extra_headers["Content-Encoding"] = "gzip"
+            extra_headers["Vary"] = "Accept-Encoding"
         self._send_bytes(
             HTTPStatus.OK,
             content,
             content_type,
-            extra_headers={"Cache-Control": "no-cache"},
+            extra_headers=extra_headers,
             send_body=send_body,
         )
 
