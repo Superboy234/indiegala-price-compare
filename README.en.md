@@ -45,6 +45,7 @@ Compare prices across **109 currencies** with live USD/TWD currency conversion, 
 - **Numeric Publisher ID Repair & SQLite FTS5 Search**: Automatically replaces numeric publisher IDs from IndieGala RSS feeds with verified Steam publisher names and indexes English titles, Traditional Chinese titles, publishers, developers, product IDs/SKUs, and tags in SQLite FTS5 for instant full-text search.
 - **One-Click SteamDB Packages Region-Lock Check**: Every game row and detail dialog links directly to `https://steamdb.info/app/<appid>/subs/` (safely falling back to SteamDB Packages search for non-Steam or invalid AppIDs) so you can inspect Steam CD key activation and run restrictions before purchasing.
 - **4 Dual-Handle Range Sliders & Collapsible Filter Drawer**: Keeps the main toolbar clean with removable Active Filter Chips while organizing **4 native dual-handle `<input type="range">` sliders** in a 2×2 grid inside the collapsible Advanced Filter drawer — US price ratio (`0%–150%`), US final price (`$0–$100+`), Steam positive ratio (`0%–100%`), and Steam review count (15 nonlinear stops) — complete with presets, persisted drawer state, and keyboard accessibility.
+- **Watch Later Wishlist & Baseline Price-Drop Tracking**: 100% feature-parity across both local API mode and GitHub Pages static mode, persisted in `localStorage` (`ig_watch_later_v1`, up to 500 titles with live cross-tab synchronization via the `storage` event). One-click pure SVG bookmark toggles appear in 4 places (main table actions, High-Rated Picks showcase cards, detail modal header, and Lucky Pick results) with spring animation, Liquid Glass toast feedback, and cat companion reactions. Captures the baseline price when saved and highlights subsequent drops (`-XX%` emerald badge + pulsing header indicator), alongside an Apple 26 Liquid Glass manager modal featuring live USD/TWD totals and savings, inline personal notes (auto-saved, 120 chars), sanitized JSON backup/merge import, UTF-8 BOM CSV export, non-blocking two-step clear, and one-click **"Show Watch Later Only"** main-table filtering.
 - **Lucky Pick & UTF-8 BOM CSV Export**: Randomly draws a matching deal from your active filter pool with a reel animation and result card; export up to 20,000 filtered rows to `indiegala_prices.csv` with UTF-8 BOM for direct opening in Microsoft Excel.
 - **Apple 26 Liquid Glass UI & Pure Inline SVG Art**: Features frosted glass containers (`backdrop-filter` with specular inner highlights and solid-color fallbacks), Light/Dark/System themes, global Liquid Glass popovers (`popover="manual"`), an inline SVG sprite system (zero emojis, zero external images/CDNs), GPU-composited geometric background (auto-paused in background tabs), custom crystal SVG cursor with aurora trail, background cat companion, middle-click autoscroll anchor, click burst particles, native `<dialog>` cursor protection, and full respect for `prefers-reduced-motion` and coarse touch pointers.
 
@@ -260,6 +261,8 @@ Query parameters:
 | `currencies` | comma-separated string (optional) | Custom currency list for `mode=multi` (e.g. `UAH,TRY,ARS`); empty uses precomputed major regions (excluding `RUB`) |
 | `q` | string (optional) | Full-text search across English/Chinese titles, publisher, developer, game ID/SKU, and tags |
 | `content_type` | `all` \| `game` \| `dlc` (default `all`) | Filter by content type (`all`, `game` base titles only, or `dlc` only); invalid values return `400` |
+| `nsfw_mode` | `all` \| `sfw` \| `nsfw` (default `all`) | Content rating filter (`all`, `sfw` general audience only, or `nsfw` adult only); invalid values return `400` |
+| `price_trend` | `all` \| `any_drop` \| `new_low` \| `dropped` \| `at_low` (default `all`) | Historical price trend filter (`any_drop`, `new_low`, `dropped`, `at_low`); invalid values return `400` |
 | `min_ratio` / `max_ratio` | float ≥ 0 (optional) | Lower/upper bound for target-to-US price ratio (auto-swaps if `min > max`) |
 | `min_usd` / `max_usd` | float ≥ 0 (optional) | Lower/upper bound for US final price in USD (auto-swaps if `min > max`) |
 | `on_sale` | `1` / `true` | Show currently discounted titles only (expired discounts already excluded) |
@@ -271,10 +274,12 @@ Query parameters:
 | `min_reviews` / `max_reviews` | int ≥ 0 (optional) | Steam review count range (auto-swaps if `min > max`) |
 | `high_rated` | `1` / `true` | High-rated filter (≥ 85% positive and ≥ 100 reviews; respects stricter explicit thresholds) |
 | `tags` | comma-separated positive ints (optional) | Filter by Steam `tag_id` intersection (e.g. `tags=3799,122`) |
-| `sort` | default `ratio` | One of: `ratio`, `target_usd`, `save_usd`, `usd_final`, `usd_discount_pct`, `twd_final`, `title`, `review_pct`, `review_count`, `value_score` |
+| `ids` | comma-separated game IDs (optional, max 500) | Restrict results to specific game IDs (powers Watch Later main-table filtering & live price refresh); explicit empty `ids=` safely returns 0 rows, > 500 IDs returns `400 Bad Request` |
+| `watch_later_empty` | `1` / `true` | Explicit empty Watch Later filter; safely returns 0 rows |
+| `sort` | default `ratio` | One of: `ratio`, `target_usd`, `save_usd`, `usd_final`, `usd_discount_pct`, `twd_final`, `title`, `review_pct`, `review_count`, `value_score`, `price_drop_pct` |
 | `order` | `asc` \| `desc` (default `asc`) | Sort direction |
 | `page` | int ≥ 1 (default `1`) | Page number |
-| `page_size` | int 1..200 (default `50`) | Items per page |
+| `page_size` | int 1..500 (default `50`) | Items per page (up to 500 for single-request Watch Later live refresh) |
 
 ### `GET /api/games/<game_id>`
 Returns full metadata for a single title, including `is_dlc`, `parent_game_id`, `data_source`, `short_desc_zh`, all tags, SteamDB Packages & Steam Store URLs, `not_available_regions`, `region_stock_available`, and the complete multi-currency price matrix sorted by stock availability and USD price. Returns `404` if not found.

@@ -808,6 +808,74 @@ class TestSyntheticXmlPipeline(unittest.TestCase):
         exported = list(self.db.iter_export_rows(self.conn, mode="multi"))
         self.assertEqual(len(exported), 8)
 
+    def test_watch_later_game_ids_filter_security_and_limits(self) -> None:
+        """f) 驗證 db.py game_ids 篩選（多 ID、空清單 0 筆、三路徑、組合條件、防 SQL 注入與 500 上限）。"""
+        # 1. 多 ID（預設多區、自訂幣別多區、單區三條 SQL 路徑）
+        multi_res = self.db.query_games(
+            self.conn, mode="multi", game_ids=["1094720", "2399220", "1094720"]
+        )
+        self.assertEqual(multi_res["total"], 2)
+        self.assertEqual({i["id"] for i in multi_res["items"]}, {"1094720", "2399220"})
+
+        custom_res = self.db.query_games(
+            self.conn, mode="multi", currencies=["UAH", "TWD"], game_ids=["1094720", "2399220"]
+        )
+        self.assertEqual(custom_res["total"], 2)
+        self.assertEqual({i["id"] for i in custom_res["items"]}, {"1094720", "2399220"})
+
+        single_res = self.db.query_games(
+            self.conn, mode="single", currency="UAH", game_ids=["1094720", "1067770"]
+        )
+        self.assertEqual(single_res["total"], 2)
+        self.assertEqual({i["id"] for i in single_res["items"]}, {"1094720", "1067770"})
+
+        # 2. 明確空清單安全回 0 筆
+        for empty_ids in ([], "", " , "):
+            empty_res = self.db.query_games(self.conn, mode="multi", game_ids=empty_ids)
+            self.assertEqual(empty_res["total"], 0)
+            self.assertEqual(empty_res["items"], [])
+
+        # 3. 組合 content_type / nsfw_mode / price_trend
+        combo_dlc = self.db.query_games(
+            self.conn,
+            mode="multi",
+            game_ids=["1094720", "1067770"],
+            content_type="dlc",
+            nsfw_mode="sfw",
+            price_trend="all",
+        )
+        self.assertEqual([i["id"] for i in combo_dlc["items"]], ["1067770"])
+
+        # 4. pick_lucky_game 與 iter_export_rows 支援 game_ids
+        lucky = self.db.pick_lucky_game(self.conn, mode="multi", game_ids=["1094720", "2399220"])
+        self.assertIsNotNone(lucky)
+        self.assertEqual(lucky["pool_size"], 2)
+        self.assertIn(lucky["picked"]["id"], {"1094720", "2399220"})
+        self.assertIsNone(self.db.pick_lucky_game(self.conn, mode="multi", game_ids=[]))
+
+        exp_rows = list(self.db.iter_export_rows(self.conn, mode="multi", game_ids=["1094720", "2399220"]))
+        self.assertEqual({r["id"] for r in exp_rows}, {"1094720", "2399220"})
+        self.assertEqual(list(self.db.iter_export_rows(self.conn, mode="multi", game_ids=[])), [])
+
+        # 5. 惡意 SQL 注入字串採參數化查詢安全防禦
+        sqli_ids = ["1094720' OR '1'='1", "1094720; DROP TABLE games; --", "' UNION SELECT * FROM games --"]
+        sqli_res = self.db.query_games(self.conn, mode="multi", game_ids=sqli_ids)
+        self.assertEqual(sqli_res["total"], 0)
+        self.assertEqual(
+            int(self.conn.execute("SELECT COUNT(*) FROM games").fetchone()[0]),
+            8,
+            "SQL 注入嘗試不應破壞 games 資料表",
+        )
+
+        # 6. 超過 500 上限拋 ValueError
+        over_limit = [f"fake_id_{i}" for i in range(self.db.MAX_GAME_IDS + 1)]
+        with self.assertRaises(ValueError):
+            self.db.query_games(self.conn, mode="multi", game_ids=over_limit)
+        with self.assertRaises(ValueError):
+            self.db.pick_lucky_game(self.conn, mode="multi", game_ids=over_limit)
+        with self.assertRaises(ValueError):
+            list(self.db.iter_export_rows(self.conn, mode="multi", game_ids=over_limit))
+
 
 class TestRealDatabaseIntegration(unittest.TestCase):
     """驗證真實建庫產出 data/indiegala.db 的 v2.0 完整資料、搜尋、篩選與防呆回歸。"""
@@ -1576,6 +1644,64 @@ class TestServerE2E(unittest.TestCase):
         dlc_row = next(r for r in d_rows if r["商品ID"] == "1067770")
         self.assertEqual(dlc_row["內容類型"], "DLC")
 
+    def test_api_watch_later_ids_filter_lucky_csv_and_limits(self) -> None:
+        """驗證 /api/games、/api/lucky、/api/export.csv 的 ids / watch_later_empty / page_size=500 與 500 上限 400 防護。"""
+        # 1. 多 ID + page_size=500 即時拉取
+        st, _, res = self._get_json("/api/games?ids=1094720,1082710,1067770&page_size=500")
+        self.assertEqual(st, 200)
+        self.assertEqual(res["total"], 3)
+        self.assertEqual(res["page_size"], 500)
+        self.assertEqual({i["id"] for i in res["items"]}, {"1094720", "1082710", "1067770"})
+
+        # 2. 明確傳空 ids= 或 watch_later_empty=1 皆安全回 0 筆
+        for empty_q in ("/api/games?ids=", "/api/games?ids=,,", "/api/games?watch_later_empty=1"):
+            st_e, _, res_e = self._get_json(empty_q)
+            self.assertEqual(st_e, 200, f"{empty_q} 應回 200")
+            self.assertEqual(res_e["total"], 0)
+            self.assertEqual(res_e["items"], [])
+
+        # 3. 組合 nsfw_mode 與 price_trend
+        st_combo, _, res_combo = self._get_json(
+            "/api/games?ids=1094720,1067770&content_type=game&nsfw_mode=sfw&price_trend=all"
+        )
+        self.assertEqual(st_combo, 200)
+        self.assertEqual([i["id"] for i in res_combo["items"]], ["1094720"])
+
+        # 4. 含 SQL 注入字串安全參數化回 0 筆
+        sqli_qs = urlencode({"ids": "1094720' OR '1'='1,1;DROP TABLE games;--"})
+        st_sqli, _, res_sqli = self._get_json(f"/api/games?{sqli_qs}")
+        self.assertEqual(st_sqli, 200)
+        self.assertEqual(res_sqli["total"], 0)
+
+        # 5. /api/lucky 與 /api/export.csv 聯動 ids / watch_later_empty
+        st_lk, _, res_lk = self._get_json("/api/lucky?ids=1094720,1082710")
+        self.assertEqual(st_lk, 200)
+        self.assertEqual(res_lk["pool_size"], 2)
+        self.assertIn(res_lk["picked"]["id"], {"1094720", "1082710"})
+
+        st_lk_empty, _, res_lk_empty = self._get_json("/api/lucky?watch_later_empty=1")
+        self.assertEqual(st_lk_empty, 200)
+        self.assertEqual(res_lk_empty["pool_size"], 0)
+        self.assertIsNone(res_lk_empty["picked"])
+
+        st_csv, _, raw_csv = self._get_raw("/api/export.csv?ids=1094720,1082710")
+        self.assertEqual(st_csv, 200)
+        self.assertTrue(raw_csv.startswith(b"\xef\xbb\xbf"))
+        csv_rows = list(csv.DictReader(io.StringIO(raw_csv.decode("utf-8-sig"))))
+        self.assertEqual({r["商品ID"] for r in csv_rows}, {"1094720", "1082710"})
+
+        st_csv_e, _, raw_csv_e = self._get_raw("/api/export.csv?ids=")
+        self.assertEqual(st_csv_e, 200)
+        self.assertEqual(list(csv.DictReader(io.StringIO(raw_csv_e.decode("utf-8-sig")))), [])
+
+        # 6. 超過 500 個 ID 回 400 Bad Request 繁中錯誤訊息
+        too_many_ids = ",".join(f"id_{i}" for i in range(501))
+        for endpoint in ("/api/games", "/api/lucky", "/api/export.csv"):
+            st_400, _, err_400 = self._get_json(f"{endpoint}?ids={too_many_ids}")
+            self.assertEqual(st_400, 400, f"{endpoint} 超過 500 個 ID 應回 400")
+            self.assertEqual(err_400.get("error"), "bad_request")
+            self.assertIn("500", err_400.get("message", ""))
+
     def test_static_files_and_path_traversal_protection(self) -> None:
         for path, expected_mime in (
             ("/", "text/html"),
@@ -1751,12 +1877,31 @@ class TestFrontendModernWebCompliance(unittest.TestCase):
         self.assertRegex(self.html_no_comments, r'<button\b[^>]*command=["\']--sort["\']')
         self.assertRegex(self.html_no_comments, r'<button\b[^>]*commandfor=["\'][^"\']+["\']')
 
-        # 兩個原生 dialog（詳情與幸運挑選）+ closedby="any" + aria-labelledby
+        # 三個原生 dialog（詳情、幸運挑選、稍後觀看）+ closedby="any" + aria-labelledby
         dialogs = re.findall(r"<dialog\b[^>]*>", self.html_no_comments)
-        self.assertGreaterEqual(len(dialogs), 2, "應包含詳情與幸運挑選兩個原生 <dialog>")
+        self.assertGreaterEqual(len(dialogs), 3, "應包含詳情、幸運挑選與稍後觀看三個原生 <dialog>")
         for dlg in dialogs:
             self.assertRegex(dlg, r'closedby=["\']any["\']')
             self.assertRegex(dlg, r'aria-labelledby=["\'][^"\']+["\']')
+
+        # 稍後觀看入口、管理彈窗、高評價推薦卡片區與四大書籤掛點檢核
+        for wl_token in (
+            'id="btn-watch-later"',
+            'id="watch-later-badge"',
+            'id="watch-later-drop-dot"',
+            'id="watch-later-dialog"',
+            'id="detail-bookmark-btn"',
+            'id="lucky-bookmark-btn"',
+            'id="high-rated-showcase"',
+            'id="high-rated-cards"',
+            'id="glass-toast"',
+            'id="wl-filter-main-btn"',
+            'id="wl-export-json-btn"',
+            'id="wl-import-json-btn"',
+            'id="wl-export-csv-btn"',
+            'id="wl-clear-all-btn"',
+        ):
+            self.assertIn(wl_token, self.html_no_comments, f"index.html 缺少稍後觀看必要元件：{wl_token}")
 
         # 4 組雙頭原生 <input type="range">（共 8 顆滑塊）+ aria-label + aria-valuetext
         for rid in (
@@ -1831,6 +1976,19 @@ class TestFrontendModernWebCompliance(unittest.TestCase):
         self.assertTrue(
             required_cat_syms.issubset(symbols),
             f"缺少分類 SVG symbol：{required_cat_syms - symbols}",
+        )
+        required_wl_syms = {
+            "ig-icon-bookmark-outline",
+            "ig-icon-bookmark",
+            "ig-icon-upload",
+            "ig-icon-trash",
+            "ig-icon-note",
+            "ig-icon-filter",
+            "ig-icon-empty-bookmark",
+        }
+        self.assertTrue(
+            required_wl_syms.issubset(symbols),
+            f"缺少稍後觀看純 SVG symbol：{required_wl_syms - symbols}",
         )
 
         # HTML / JS DOM ID 100% 吻合
@@ -2012,10 +2170,22 @@ class TestFrontendModernWebCompliance(unittest.TestCase):
             "fx-autoscroll-anchor",
             "window.scrollBy",
             "handleMouseDown",
+            "ig_watch_later_v1",
+            "onlyWatchLater",
+            "watch_later_empty",
+            "computeWatchLaterDiff",
+            "importWatchLaterJsonText",
+            "buildWatchLaterCsvString",
+            "addEventListener('storage'",
         ):
             self.assertIn(required_token, self.js, f"app.js 缺少必要邏輯標記：{required_token}")
 
-        # 嚴格禁止不安全 DOM 注入 API 與動態原生 title 殘留
+        # 嚴格禁止原生阻斷對話框與不安全 DOM 注入 API 與動態原生 title 殘留
+        self.assertNotRegex(
+            self.js,
+            r"\b(?:window\.)?(?:confirm|alert|prompt)\s*\(",
+            "嚴禁使用原生阻斷視窗 window.confirm / alert / prompt",
+        )
         self.assertNotRegex(self.js, r"\bouterHTML\b", "不可使用 outerHTML")
         self.assertNotRegex(self.js, r"\binsertAdjacentHTML\b", "不可使用 insertAdjacentHTML")
         self.assertNotRegex(self.js, r"\bdocument\.write\b", "不可使用 document.write")
@@ -2653,6 +2823,270 @@ process.stdout.write(JSON.stringify(out));
             # CSV 標頭與分級欄位與 server.py 100% 一致
             self.assertEqual(js_out["csv_headers"], py_csv_headers)
             self.assertIn("NSFW", js_out["csv_sample"])
+
+    def test_static_node_vm_watch_later_storage_diff_import_xss_and_dual_mode(self) -> None:
+        """透過 Node VM 驗證稍後觀看持久化存取、降價對比、JSON 匯出與惡意匯入消毒、以及靜態/本機 onlyWatchLater 100% 一致。"""
+        import build_static_site as bss  # noqa: PLC0415
+        import db  # noqa: PLC0415
+        import fetch_data  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory(prefix="ig_wl_vm_") as td:
+            tmp_dir = Path(td)
+            raw_dir = tmp_dir / "raw_rss"
+            raw_dir.mkdir(parents=True, exist_ok=True)
+            xml_path = raw_dir / "page_01.xml"
+            db_path = tmp_dir / "wl.db"
+            hist_path = tmp_dir / "price_history.json"
+
+            steam_meta = json.loads(json.dumps(SAMPLE_STEAM_META))
+            steam_meta["2399220"]["content_descriptorids"] = [3]
+
+            # Day 1 建基準，Day 2 讓 1094720 降價破新史低
+            xml_path.write_text(SYNTHETIC_RSS_XML, encoding="utf-8")
+            fetch_data.build_database(
+                [xml_path],
+                SAMPLE_FX_DATA,
+                db_path=db_path,
+                steam_meta=steam_meta,
+                steam_tags=SAMPLE_STEAM_TAGS,
+                catalog_snapshots=SAMPLE_CATALOG_SNAPSHOTS,
+                history_path=hist_path,
+                snapshot_date="2026-11-30",
+            )
+            xml_day2 = SYNTHETIC_RSS_XML.replace("<final>76.97</final>", "<final>50.00</final>")
+            xml_path.write_text(xml_day2, encoding="utf-8")
+            fetch_data.build_database(
+                [xml_path],
+                SAMPLE_FX_DATA,
+                db_path=db_path,
+                steam_meta=steam_meta,
+                steam_tags=SAMPLE_STEAM_TAGS,
+                catalog_snapshots=SAMPLE_CATALOG_SNAPSHOTS,
+                history_path=hist_path,
+                snapshot_date="2026-12-01",
+            )
+
+            dist_dir = tmp_dir / "dist"
+            bss.build_static_site(db_path=db_path, out_dir=dist_dir, static_dir=STATIC_DIR)
+
+            # Python 後端黃金參考答案（僅看稍後觀看清單：多 ID、空集、結合 nsfw_mode / price_trend）
+            wl_ids = ["1094720", "2399220", "1067770"]
+            conn = db.get_connection(db_path)
+            try:
+                py_all = db.query_games(conn, mode="multi", game_ids=wl_ids, page_size=500)
+                py_sfw = db.query_games(
+                    conn, mode="multi", game_ids=wl_ids, nsfw_mode="sfw", page_size=500
+                )
+                py_new_low = db.query_games(
+                    conn, mode="multi", game_ids=wl_ids, price_trend="new_low", page_size=500
+                )
+                py_empty = db.query_games(conn, mode="multi", game_ids=[], page_size=500)
+                py_lucky = db.pick_lucky_game(conn, mode="multi", game_ids=["1094720", "2399220"])
+            finally:
+                conn.close()
+
+            node_script = r"""
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { pathToFileURL } from 'node:url';
+
+const memStorage = new Map();
+globalThis.__IG_TEST_MODE__ = true;
+globalThis.window = {
+  location: { origin: 'https://example.com', hostname: 'example.com' },
+  localStorage: {
+    getItem: (k) => (memStorage.has(k) ? memStorage.get(k) : null),
+    setItem: (k, v) => { memStorage.set(k, String(v)); },
+    removeItem: (k) => { memStorage.delete(k); },
+  },
+  matchMedia: () => ({ matches: false }),
+};
+globalThis.document = {
+  getElementById: () => null,
+  querySelectorAll: () => [],
+  documentElement: { dataset: {} },
+};
+
+const appUrl = pathToFileURL(process.argv[2]).href;
+const distDir = process.argv[3];
+await import(appUrl);
+const eng = globalThis.__IG_STATIC_ENGINE__;
+
+const readGz = (rel) => JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(distDir, rel))).toString('utf8'));
+const manifest = JSON.parse(fs.readFileSync(path.join(distDir, 'data/manifest.json'), 'utf8'));
+const catalog = readGz('data/catalog.json.gz');
+const pricesMajor = readGz('data/prices_major.json.gz');
+const pricesAll = readGz('data/prices_all.json.gz');
+const detailsExtra = readGz('data/details_extra.json.gz');
+const priceHistory = readGz('data/price_history.json.gz');
+
+eng.initStaticEngineFromPayloads(catalog, pricesMajor, {
+  manifest,
+  pricesAllPayload: pricesAll,
+  detailsExtraPayload: detailsExtra,
+  priceHistoryPayload: priceHistory,
+});
+
+// 1. 破損 JSON 安全復原
+window.localStorage.setItem(eng.WATCH_LATER_STORAGE_KEY, '{corrupted json');
+const recovered = eng.loadWatchLaterStore();
+
+// 2. 新增、記憶基準價、備註截斷與降價對比
+const store = { v: 1, items: {} };
+const live1094 = (await eng.staticQueryGames({ mode: 'multi', game_ids: ['1094720'], page_size: 10 })).items[0];
+const savedBaseline = {
+  ...live1094,
+  best_major_usd: 3.0,
+  target_usd: 3.0,
+};
+// 暫時以較高價構造收藏紀錄，模擬收藏後降價
+eng.addWatchLaterItem(savedBaseline, { store, persist: true });
+store.items['1094720'].savedUsd = 3.0;
+const longNote = '等特價再買\n' + 'X'.repeat(200);
+const savedNote = eng.updateWatchLaterNote('1094720', longNote, { store, persist: true });
+const reloaded = eng.loadWatchLaterStore();
+
+const diffDropped = eng.computeWatchLaterDiff(reloaded.items['1094720'], live1094);
+const diffMissing = eng.computeWatchLaterDiff(reloaded.items['1094720'], null);
+const diffRisen = eng.computeWatchLaterDiff({ savedUsd: 0.5 }, live1094);
+
+// 3. JSON 匯出與惡意匯入消毒（拒絕 javascript:/data: URL、截斷超長字串、安全保留合法連結）
+const exportedJson = eng.exportWatchLaterJsonPayload(reloaded);
+const maliciousPayload = JSON.stringify({
+  v: 1,
+  items: {
+    'evil_xss': {
+      id: 'evil_xss',
+      title: '<script>alert(1)</script>' + 'A'.repeat(300),
+      titleZh: '惡意測試\u0007',
+      imageUrl: 'javascript:alert(1)',
+      link: 'data:text/html,<script>alert(1)</script>',
+      savedUsd: 9.99,
+      savedCur: 'uah',
+      note: '備註\n換行' + 'N'.repeat(200),
+    },
+    '2399220': {
+      id: '2399220',
+      title: 'NUKITASHI',
+      imageUrl: 'https://www.indiegalacdn.com/store-img_game/games/medium/2399220.jpg',
+      link: 'https://www.indiegala.com/store/game/nukitashi/2399220',
+      savedUsd: 10.0,
+      savedCur: 'UAH',
+      note: '等折扣',
+    },
+  },
+});
+const importRes = eng.importWatchLaterJsonText(maliciousPayload, reloaded);
+const badJsonRes = eng.importWatchLaterJsonText('not-json', reloaded);
+
+const liveMap = new Map([[live1094.id, live1094]]);
+const summary = eng.computeWatchLaterSummary(importRes.store, liveMap);
+const wlCsv = eng.buildWatchLaterCsvString(importRes.store, liveMap);
+
+// 4. 靜態 onlyWatchLater / game_ids 雙模查詢一致性
+const wlIds = ['1094720', '2399220', '1067770'];
+const jsAll = await eng.staticQueryGames({ mode: 'multi', game_ids: wlIds, page_size: 500 });
+const jsSfw = await eng.staticQueryGames({ mode: 'multi', game_ids: wlIds, nsfw_mode: 'sfw', page_size: 500 });
+const jsNewLow = await eng.staticQueryGames({ mode: 'multi', game_ids: wlIds, price_trend: 'new_low', page_size: 500 });
+const jsEmpty = await eng.staticQueryGames({ mode: 'multi', game_ids: [], page_size: 500 });
+const jsEmptyFlag = await eng.staticQueryGames({ mode: 'multi', watch_later_empty: true, page_size: 500 });
+const jsLucky = await eng.staticPickLucky({ mode: 'multi', game_ids: ['1094720', '2399220'] });
+const jsLuckyEmpty = await eng.staticPickLucky({ mode: 'multi', game_ids: [] });
+
+process.stdout.write(JSON.stringify({
+  recovered,
+  savedNote,
+  reloadedCount: Object.keys(reloaded.items).length,
+  diffDropped,
+  diffMissing,
+  diffRisen,
+  exportedCount: Object.keys(exportedJson.items).length,
+  importRes,
+  badJsonOk: badJsonRes.ok,
+  summary,
+  wlCsv,
+  jsAll,
+  jsSfw,
+  jsNewLow,
+  jsEmpty,
+  jsEmptyFlag,
+  jsLucky,
+  jsLuckyEmpty,
+}));
+"""
+            runner = tmp_dir / "verify_wl.mjs"
+            runner.write_text(node_script, encoding="utf-8")
+            proc = subprocess.run(
+                ["node", str(runner), str(STATIC_DIR / "app.js"), str(dist_dir)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=15,
+            )
+            self.assertEqual(proc.returncode, 0, f"Node VM 稍後觀看驗證失敗：\n{proc.stderr}")
+            out = json.loads(proc.stdout)
+
+            # 1. 破損 JSON 復原與備註截斷
+            self.assertEqual(out["recovered"], {"v": 1, "items": {}})
+            self.assertEqual(out["reloadedCount"], 1)
+            self.assertEqual(len(out["savedNote"]), 120)
+            self.assertNotIn("\n", out["savedNote"])
+
+            # 2. 記憶基準價降價對比、下架偵測與回漲判定
+            self.assertTrue(out["diffDropped"]["dropped"])
+            self.assertEqual(out["diffDropped"]["status"], "dropped")
+            self.assertGreater(out["diffDropped"]["dropUsd"], 1.5)
+            self.assertGreater(out["diffDropped"]["dropPct"], 50.0)
+            self.assertEqual(out["diffMissing"]["status"], "missing")
+            self.assertEqual(out["diffRisen"]["status"], "risen")
+
+            # 3. 匯出/匯入嚴格消毒（零 XSS URL 穿透）
+            self.assertEqual(out["exportedCount"], 1)
+            self.assertFalse(out["badJsonOk"])
+            imp = out["importRes"]
+            self.assertTrue(imp["ok"])
+            self.assertEqual(imp["stats"]["added"], 2)
+            self.assertEqual(imp["stats"]["rejectedUrls"], 2)
+            evil_item = imp["store"]["items"]["evil_xss"]
+            self.assertEqual(evil_item["imageUrl"], "")
+            self.assertEqual(evil_item["link"], "")
+            self.assertLessEqual(len(evil_item["title"]), 200)
+            self.assertLessEqual(len(evil_item["note"]), 120)
+            self.assertNotIn("\u0007", evil_item["titleZh"])
+            good_item = imp["store"]["items"]["2399220"]
+            self.assertEqual(
+                good_item["link"], "https://www.indiegala.com/store/game/nukitashi/2399220"
+            )
+
+            # 摘要與 UTF-8 BOM CSV
+            self.assertEqual(out["summary"]["totalCount"], 3)
+            self.assertEqual(out["summary"]["availableCount"], 1)
+            self.assertEqual(out["summary"]["missingCount"], 2)
+            self.assertEqual(out["summary"]["droppedSinceSavedCount"], 1)
+            self.assertTrue(out["wlCsv"].startswith("\ufeff"))
+            self.assertIn("較收藏時降幅(%)", out["wlCsv"])
+            self.assertIn("暫未收錄/可能已下架", out["wlCsv"])
+
+            # 4. 靜態與後端雙模查詢 100% 一致
+            for name, py_r, js_r in (
+                ("all", py_all, out["jsAll"]),
+                ("sfw", py_sfw, out["jsSfw"]),
+                ("new_low", py_new_low, out["jsNewLow"]),
+                ("empty", py_empty, out["jsEmpty"]),
+                ("empty_flag", py_empty, out["jsEmptyFlag"]),
+            ):
+                self.assertEqual(js_r["total"], py_r["total"], f"watch_later {name} total 不一致")
+                self.assertEqual(
+                    [i["id"] for i in js_r["items"]],
+                    [i["id"] for i in py_r["items"]],
+                    f"watch_later {name} items 不一致",
+                )
+
+            self.assertEqual(out["jsLucky"]["pool_size"], py_lucky["pool_size"])
+            self.assertIn(out["jsLucky"]["picked"]["id"], {"1094720", "2399220"})
+            self.assertEqual(out["jsLuckyEmpty"]["pool_size"], 0)
+            self.assertIsNone(out["jsLuckyEmpty"]["picked"])
 
 
 if __name__ == "__main__":

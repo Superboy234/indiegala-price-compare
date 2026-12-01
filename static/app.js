@@ -81,7 +81,17 @@ const STORAGE_KEYS = Object.freeze({
   fxEnabled: 'ig_price_fx_enabled',
   advancedOpen: 'ig_price_advanced_open',
   nsfwMode: 'ig_price_nsfw_mode',
+  watchLater: 'ig_watch_later_v1',
+  showcaseOpen: 'ig_price_showcase_open',
 });
+
+const WATCH_LATER_STORAGE_KEY = STORAGE_KEYS.watchLater;
+const WATCH_LATER_MAX_ITEMS = 500;
+const WATCH_LATER_NOTE_MAX_LEN = 120;
+const WATCH_LATER_TITLE_MAX_LEN = 200;
+const WATCH_LATER_URL_MAX_LEN = 500;
+const WATCH_LATER_IMPORT_MAX_BYTES = 2 * 1024 * 1024;
+const WATCH_LATER_CLEAR_RESET_MS = 3000;
 
 const RATIO_SLIDER_MAX = 150; // 150 代表上限不限
 const USD_SLIDER_MAX = 100; // 100 代表上限不限
@@ -723,6 +733,7 @@ const state = {
   singleCurrency: (readStorage(STORAGE_KEYS.singleCurrency, 'UAH') || 'UAH').toUpperCase(),
   fxEnabled: resolveInitialFxEnabled(),
   advancedOpen: readStorage(STORAGE_KEYS.advancedOpen, '0') === '1',
+  showcaseOpen: readStorage(STORAGE_KEYS.showcaseOpen, '1') !== '0',
   advTab: 'categories',
 
   meta: null,
@@ -738,6 +749,7 @@ const state = {
 
   filters: {
     q: '',
+    onlyWatchLater: false,
     contentType: 'all', // 'all' | 'game' | 'dlc'
     nsfwMode: (() => {
       const saved = String(readStorage(STORAGE_KEYS.nsfwMode, 'all') || 'all').trim().toLowerCase();
@@ -779,17 +791,35 @@ const state = {
   currentDetail: null,
   matrixFilter: 'major-stock',
   matrixSearch: '',
+
+  showcaseItems: [],
+  showcaseAbortController: null,
+
+  watchLater: { v: 1, items: {} },
+  watchLaterLiveMap: new Map(),
+  watchLaterSort: 'added_desc',
+  watchLaterAbortController: null,
+  watchLaterClearConfirmTimer: null,
+  watchLaterClearConfirming: false,
 };
 
 const dom = {
-  // 全局氣泡 Tooltip
+  // 全局氣泡 Tooltip 與輕量液態玻璃 Toast
   glassTooltip: document.getElementById('glass-tooltip'),
   glassTooltipBody: document.getElementById('glass-tooltip-body'),
+  glassToast: document.getElementById('glass-toast'),
+  glassToastIcon: document.getElementById('glass-toast-icon'),
+  glassToastIconUse: document.getElementById('glass-toast-icon-use'),
+  glassToastText: document.getElementById('glass-toast-text'),
 
   // 頂部列
   metaTimestamps: document.getElementById('meta-timestamps'),
   fxRateValue: document.getElementById('fx-rate-value'),
   footerBuildInfo: document.getElementById('footer-build-info'),
+  btnWatchLater: document.getElementById('btn-watch-later'),
+  watchLaterBtnIconUse: document.getElementById('watch-later-btn-icon-use'),
+  watchLaterBadge: document.getElementById('watch-later-badge'),
+  watchLaterDropDot: document.getElementById('watch-later-drop-dot'),
   topbarLuckyBtn: document.getElementById('topbar-lucky-btn'),
   fxToggleBtn: document.getElementById('fx-toggle-btn'),
 
@@ -933,6 +963,9 @@ const dom = {
   detailNsfwSlot: document.getElementById('detail-nsfw-slot'),
   detailSubtitle: document.getElementById('detail-subtitle'),
   detailBadges: document.getElementById('detail-badges'),
+  detailBookmarkBtn: document.getElementById('detail-bookmark-btn'),
+  detailBookmarkIconUse: document.getElementById('detail-bookmark-icon-use'),
+  detailBookmarkLabel: document.getElementById('detail-bookmark-label'),
   detailSteamdbLink: document.getElementById('detail-steamdb-link'),
   detailSteamStoreLink: document.getElementById('detail-steam-store-link'),
   detailCloseBtn: document.getElementById('detail-close-btn'),
@@ -993,6 +1026,9 @@ const dom = {
   luckyThumbWrap: document.getElementById('lucky-thumb-wrap'),
   luckyGameTitle: document.getElementById('lucky-game-title'),
   luckyNsfwSlot: document.getElementById('lucky-nsfw-slot'),
+  luckyBookmarkBtn: document.getElementById('lucky-bookmark-btn'),
+  luckyBookmarkIconUse: document.getElementById('lucky-bookmark-icon-use'),
+  luckyBookmarkLabel: document.getElementById('lucky-bookmark-label'),
   luckyGameOrig: document.getElementById('lucky-game-orig'),
   luckyGamePub: document.getElementById('lucky-game-pub'),
   luckyBadges: document.getElementById('lucky-badges'),
@@ -1008,6 +1044,41 @@ const dom = {
   luckyOpenDetailBtn: document.getElementById('lucky-open-detail-btn'),
   luckySteamdbLink: document.getElementById('lucky-steamdb-link'),
   luckyStoreLink: document.getElementById('lucky-store-link'),
+
+  // 高評價神價推薦卡片區
+  highRatedShowcase: document.getElementById('high-rated-showcase'),
+  highRatedShowcaseSub: document.getElementById('high-rated-showcase-sub'),
+  showcaseViewAllBtn: document.getElementById('showcase-view-all-btn'),
+  showcaseToggleBtn: document.getElementById('showcase-toggle-btn'),
+  showcaseToggleLabel: document.getElementById('showcase-toggle-label'),
+  highRatedCards: document.getElementById('high-rated-cards'),
+
+  // 稍後觀看管理彈窗
+  watchLaterDialog: document.getElementById('watch-later-dialog'),
+  watchLaterSubtitle: document.getElementById('watch-later-subtitle'),
+  watchLaterCloseBtn: document.getElementById('watch-later-close-btn'),
+  wlCloseFooterBtn: document.getElementById('wl-close-footer-btn'),
+  wlStatCount: document.getElementById('wl-stat-count'),
+  wlStatCountSub: document.getElementById('wl-stat-count-sub'),
+  wlStatBestTotal: document.getElementById('wl-stat-best-total'),
+  wlStatBestSub: document.getElementById('wl-stat-best-sub'),
+  wlStatUsTotal: document.getElementById('wl-stat-us-total'),
+  wlStatSavings: document.getElementById('wl-stat-savings'),
+  wlStatDroppedCount: document.getElementById('wl-stat-dropped-count'),
+  wlStatDroppedSub: document.getElementById('wl-stat-dropped-sub'),
+  wlFilterMainBtn: document.getElementById('wl-filter-main-btn'),
+  wlFilterMainLabel: document.getElementById('wl-filter-main-label'),
+  wlSortSelect: document.getElementById('wl-sort-select'),
+  wlExportJsonBtn: document.getElementById('wl-export-json-btn'),
+  wlImportJsonBtn: document.getElementById('wl-import-json-btn'),
+  wlImportFile: document.getElementById('wl-import-file'),
+  wlExportCsvBtn: document.getElementById('wl-export-csv-btn'),
+  wlClearAllBtn: document.getElementById('wl-clear-all-btn'),
+  wlClearAllLabel: document.getElementById('wl-clear-all-label'),
+  wlLoadingBar: document.getElementById('wl-loading-bar'),
+  wlEmptyState: document.getElementById('wl-empty-state'),
+  wlList: document.getElementById('wl-list'),
+  wlFooterHint: document.getElementById('wl-footer-hint'),
 
   // 視覺特效覆蓋層與背景貓咪圖層
   fxOverlay: document.getElementById('fx-overlay'),
@@ -1213,6 +1284,74 @@ const glassTooltip = (() => {
 })();
 
 /* ==========================================================================
+   全局 Apple 26 Liquid Glass 輕量 Toast 回饋（popover="manual" 彈窗上層可見）
+   ========================================================================== */
+
+const glassToast = (() => {
+  let hideTimer = null;
+
+  function clearTimer() {
+    if (hideTimer !== null) {
+      clearTimeout(hideTimer);
+      hideTimer = null;
+    }
+  }
+
+  function hide() {
+    clearTimer();
+    const toast = dom.glassToast;
+    if (!toast) return;
+    toast.classList.remove('is-visible', 'is-fallback-open');
+    if (supportsPopover) {
+      try {
+        if (toast.matches(':popover-open')) {
+          toast.hidePopover();
+        }
+      } catch {
+        // 忽略已關閉狀態
+      }
+    }
+  }
+
+  function show(message, { icon = 'ig-icon-bookmark', tone = 'amber', durationMs = 2400 } = {}) {
+    const toast = dom.glassToast;
+    const textNode = dom.glassToastText;
+    if (!toast || !textNode || !message) return;
+
+    clearTimer();
+    textNode.textContent = String(message);
+    toast.dataset.tone = tone;
+    if (dom.glassToastIconUse) {
+      dom.glassToastIconUse.setAttribute('href', `#${icon}`);
+    }
+
+    if (supportsPopover) {
+      try {
+        if (toast.matches(':popover-open')) {
+          toast.hidePopover();
+        }
+        toast.showPopover();
+      } catch {
+        toast.classList.add('is-fallback-open');
+      }
+    } else {
+      toast.classList.add('is-fallback-open');
+    }
+
+    requestAnimationFrame(() => {
+      toast.classList.add('is-visible');
+    });
+
+    hideTimer = setTimeout(() => {
+      hideTimer = null;
+      hide();
+    }, Math.max(1000, Number(durationMs) || 2400));
+  }
+
+  return { show, hide };
+})();
+
+/* ==========================================================================
    原生 <dialog open> Top-Layer 游標保護（確保游標在任何彈窗下 100% 可見）
    ========================================================================== */
 
@@ -1220,6 +1359,7 @@ function hasAnyOpenDialog() {
   return Boolean(
     dom.detailDialog?.open ||
       dom.luckyDialog?.open ||
+      dom.watchLaterDialog?.open ||
       document.querySelector('dialog[open]')
   );
 }
@@ -1805,7 +1945,7 @@ const fxEngine = (() => {
     if (!(targetEl instanceof Element)) return 'brand';
     if (
       targetEl.closest(
-        '#topbar-lucky-btn, #filter-lucky-btn, #lucky-reroll-btn, .btn-lucky, .quick-pill-amber'
+        '#topbar-lucky-btn, #filter-lucky-btn, #lucky-reroll-btn, .btn-lucky, .quick-pill-amber, #btn-watch-later, .btn-watch-later, .btn-bookmark'
       )
     ) {
       return 'lucky';
@@ -2760,7 +2900,7 @@ const fxEngine = (() => {
     applyState();
   }
 
-  return { bind, applyState, canRunMotionFx };
+  return { bind, applyState, canRunMotionFx, triggerCatReaction };
 })();
 
 /* ==========================================================================
@@ -2903,6 +3043,12 @@ function applyDisplayCurrency(currency) {
   if (state.currentLuckyItem && dom.luckyDialog.open) {
     renderLuckyResultCard(state.currentLuckyItem);
   }
+  if (state.showcaseItems.length > 0) {
+    renderHighRatedShowcase();
+  }
+  if (dom.watchLaterDialog?.open) {
+    renderWatchLaterDialog();
+  }
 }
 
 function applyAdvancedDrawerState(isOpen) {
@@ -2937,6 +3083,7 @@ function applyContentType(nextType, shouldFetch = true) {
   if (shouldFetch) {
     state.page = 1;
     fetchGames();
+    refreshHighRatedShowcase();
   }
 }
 
@@ -2954,6 +3101,7 @@ function applyNsfwMode(nextMode, shouldFetch = true) {
   if (shouldFetch) {
     state.page = 1;
     fetchGames();
+    refreshHighRatedShowcase();
   }
 }
 
@@ -3149,13 +3297,13 @@ function syncActiveFiltersUi() {
 
   // 2. 建立所有作用中的條件膠囊
   const chips = [];
-  const addChip = (label, onRemove) => {
+  const addChip = (label, onRemove, extraClass = '') => {
     chips.push(
       el(
         'button',
         {
           type: 'button',
-          className: 'active-chip',
+          className: `active-chip${extraClass ? ` ${extraClass}` : ''}`,
           'data-tooltip': `點擊移除「${label}」篩選條件`,
           onClick: () => {
             glassTooltip.hide();
@@ -3173,6 +3321,17 @@ function syncActiveFiltersUi() {
       )
     );
   };
+
+  if (state.filters.onlyWatchLater) {
+    const wlCount = getWatchLaterIds().length;
+    addChip(
+      `僅看稍後觀看 (${wlCount})`,
+      () => {
+        setOnlyWatchLaterFilter(false, { shouldFetch: false });
+      },
+      'active-chip-watch-later'
+    );
+  }
 
   if (state.filters.contentType === 'game') {
     addChip('僅本體', () => applyContentType('all', false));
@@ -3546,6 +3705,8 @@ function renderVpnCurrencyGrids() {
       updateSelectionSummaryUi();
       state.page = 1;
       fetchGames();
+      refreshHighRatedShowcase();
+      refreshWatchLaterLivePrices();
     });
 
     const tags = [];
@@ -3639,6 +3800,7 @@ function syncSingleQuickChips() {
 
 function updateModeHintUi() {
   const extraParts = [];
+  if (state.filters.onlyWatchLater) extraParts.push('僅看稍後觀看');
   if (state.filters.contentType === 'game') extraParts.push('僅本體');
   if (state.filters.contentType === 'dlc') extraParts.push('僅 DLC');
   if (state.filters.nsfwMode === 'sfw') extraParts.push('SFW');
@@ -3687,6 +3849,8 @@ function applyMode(mode, shouldFetch = true) {
   if (shouldFetch) {
     state.page = 1;
     fetchGames();
+    refreshHighRatedShowcase();
+    refreshWatchLaterLivePrices();
   }
 }
 
@@ -3757,6 +3921,16 @@ function buildFilterQueryParams({ includePagination = true, includeSort = true }
   // 高評價推薦
   if (state.filters.highRated) {
     params.set('high_rated', '1');
+  }
+
+  // 僅看稍後觀看清單（本機 API 傳 ids 或 watch_later_empty=1）
+  if (state.filters.onlyWatchLater) {
+    const wlIds = getWatchLaterIds();
+    if (wlIds.length > 0) {
+      params.set('ids', wlIds.join(','));
+    } else {
+      params.set('watch_later_empty', '1');
+    }
   }
 
   // 類型分類多選 tag_id
@@ -4379,7 +4553,46 @@ function normalizeStaticQueryOptions(raw = {}) {
   const order = String(raw.order || 'asc').trim().toLowerCase() === 'desc' ? 'desc' : 'asc';
 
   const page = Math.max(1, Math.trunc(toFiniteNumber(raw.page) || 1));
-  const pageSize = Math.max(1, Math.min(200, Math.trunc(toFiniteNumber(raw.page_size) || 50)));
+  const pageSize = Math.max(
+    1,
+    Math.min(WATCH_LATER_MAX_ITEMS, Math.trunc(toFiniteNumber(raw.page_size) || 50))
+  );
+
+  // 稍後觀看 / 指定商品 ID 篩選（相容 game_ids、ids 與 watch_later_empty）
+  let gameIdSet = null;
+  if (Boolean(raw.watch_later_empty)) {
+    gameIdSet = new Set();
+  } else if (raw.game_ids !== undefined && raw.game_ids !== null) {
+    gameIdSet = new Set();
+    const src =
+      typeof raw.game_ids === 'string'
+        ? raw.game_ids.split(',')
+        : raw.game_ids instanceof Set || Array.isArray(raw.game_ids)
+          ? raw.game_ids
+          : [];
+    for (const entry of src) {
+      const gid = String(entry || '').trim();
+      if (gid) {
+        gameIdSet.add(gid);
+        if (gameIdSet.size >= WATCH_LATER_MAX_ITEMS) break;
+      }
+    }
+  } else if (raw.ids !== undefined && raw.ids !== null) {
+    gameIdSet = new Set();
+    const src =
+      typeof raw.ids === 'string'
+        ? raw.ids.split(',')
+        : raw.ids instanceof Set || Array.isArray(raw.ids)
+          ? raw.ids
+          : [];
+    for (const entry of src) {
+      const gid = String(entry || '').trim();
+      if (gid) {
+        gameIdSet.add(gid);
+        if (gameIdSet.size >= WATCH_LATER_MAX_ITEMS) break;
+      }
+    }
+  }
 
   return {
     mode,
@@ -4404,6 +4617,7 @@ function normalizeStaticQueryOptions(raw = {}) {
     excludeLockedSku: Boolean(raw.exclude_locked_sku),
     excludeThreeCurrency: Boolean(raw.exclude_three_currency),
     tags,
+    gameIdSet,
     sort,
     order,
     page,
@@ -4698,8 +4912,15 @@ async function collectStaticMatches(rawParams) {
   const games = DATA_ENGINE.games;
   const matched = [];
 
+  if (opts.gameIdSet !== null && opts.gameIdSet.size === 0) {
+    return { opts, matched };
+  }
+
   for (let i = 0; i < games.length; i += 1) {
     const g = games[i];
+
+    // 0. 指定商品 ID（稍後觀看篩選）優先極速過濾
+    if (opts.gameIdSet !== null && !opts.gameIdSet.has(g.id)) continue;
 
     // 1. 遊戲層級快速布林／枚舉過濾
     if (opts.contentType === 'game' && g.is_dlc) continue;
@@ -5040,6 +5261,7 @@ function buildCurrentStaticQueryOptions({ includePagination = true, includeSort 
     max_reviews: REVIEW_STOPS[state.filters.maxReviewsIdx],
     high_rated: state.filters.highRated,
     tags: state.filters.tags.size > 0 ? Array.from(state.filters.tags).sort((a, b) => a - b) : null,
+    game_ids: state.filters.onlyWatchLater ? getWatchLaterIds() : null,
     on_sale: state.filters.onSale,
     steam_only: state.filters.steamOnly,
     tw_only: state.filters.twOnly,
@@ -5520,6 +5742,15 @@ function buildSavePriceStack(saveUsd) {
 function renderTableRows(items) {
   glassTooltip.hide();
   if (!items || items.length === 0) {
+    if (state.filters.onlyWatchLater) {
+      const wlTotal = getWatchLaterIds().length;
+      renderEmptyTableState(
+        wlTotal === 0
+          ? '稍後觀看清單目前為空，點擊書籤按鈕加入遊戲，或移除「僅看稍後觀看」條件檢視全站商品。'
+          : '稍後觀看清單中的遊戲皆未命中其他已套用篩選條件（或暫未收錄於目前區域快照），可放寬條件檢視。'
+      );
+      return;
+    }
     renderEmptyTableState('找不到符合目前篩選條件的遊戲，建議放寬雙頭拉桿區間或移除部分已套用條件。');
     return;
   }
@@ -5744,8 +5975,9 @@ function renderTableRows(items) {
     }
     const twdCell = el('td', { className: 'col-num' }, twdContent);
 
-    // 10. 操作區（詳情 + SteamDB Packages 鎖區鑰匙按鈕 + IndieGala 商店）
+    // 10. 操作區（稍後觀看書籤 + 詳情 + SteamDB Packages 鎖區鑰匙按鈕 + IndieGala 商店）
     const actionNodes = [
+      createBookmarkButtonNode(item, { compact: true }),
       el('button', {
         type: 'button',
         className: 'btn btn-secondary btn-xs',
@@ -6094,6 +6326,7 @@ async function openGameDetail(gameId) {
   dom.detailSubtitle.textContent = `ID #${gameId}`;
   dom.detailBadges.replaceChildren();
   dom.detailThumbWrap.replaceChildren();
+  if (dom.detailBookmarkBtn) dom.detailBookmarkBtn.hidden = true;
   dom.detailSteamdbLink.hidden = true;
   dom.detailSteamStoreLink.hidden = true;
   dom.detailSteamBox.hidden = true;
@@ -6164,7 +6397,8 @@ function renderGameDetail(detail) {
 
   populateThumbnail(dom.detailThumbWrap, detail.image_url);
 
-  // 頂部快速外部連結
+  // 頂部快速外部連結與稍後觀看書籤
+  syncDetailBookmarkBtn(detail);
   dom.detailSteamdbLink.href = resolveSteamDbUrl(detail);
   dom.detailSteamdbLink.hidden = false;
 
@@ -7444,6 +7678,7 @@ function renderLuckyResultCard(picked) {
   }
 
   dom.luckyOpenDetailBtn.hidden = false;
+  syncLuckyBookmarkBtn(picked);
   dom.luckySteamdbLink.href = resolveSteamDbUrl(picked);
   dom.luckySteamdbLink.hidden = false;
 
@@ -7587,12 +7822,1571 @@ async function triggerLuckyPick() {
 }
 
 /* ==========================================================================
+   Apple 26 Liquid Glass「稍後觀看（Watch Later）」資料層、降價對比與互動管理
+   ========================================================================== */
+
+const WATCH_LATER_CSV_COLUMNS = Object.freeze([
+  ['id', '商品ID'],
+  ['title', '遊戲名稱'],
+  ['titleZh', '繁中譯名'],
+  ['note', '個人備註'],
+  ['addedAt', '收藏時間'],
+  ['savedUsd', '收藏基準價(USD)'],
+  ['savedCur', '收藏基準幣別'],
+  ['currentUsd', '目前最低價(USD)'],
+  ['currentCur', '目前最低幣別'],
+  ['dropPct', '較收藏時降幅(%)'],
+  ['usUsd', '美區實價(USD)'],
+  ['ratioPct', '佔美區比例(%)'],
+  ['statusText', '商品狀態'],
+  ['steamdbUrl', 'SteamDB Packages連結'],
+  ['link', 'IndieGala連結'],
+]);
+
+function stripControlChars(raw) {
+  return String(raw ?? '').replace(/[\u0000-\u001F\u007F]/g, '');
+}
+
+function safeWatchLaterHttpUrl(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > WATCH_LATER_URL_MAX_LEN) return '';
+  if (/[\u0000-\u001F\u007F\s]/.test(trimmed)) return '';
+  if (!/^https?:\/\//i.test(trimmed)) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.hostname) {
+      return parsed.href;
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+function sanitizeWatchLaterNote(raw) {
+  const cleaned = String(raw ?? '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .trim();
+  return cleaned.length > WATCH_LATER_NOTE_MAX_LEN
+    ? cleaned.slice(0, WATCH_LATER_NOTE_MAX_LEN)
+    : cleaned;
+}
+
+function normalizeAddedAtIso(raw) {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    const d = new Date(raw);
+    if (!Number.isNaN(d.getTime())) return d.toISOString();
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    const d = new Date(raw.trim());
+    if (!Number.isNaN(d.getTime())) return d.toISOString();
+  }
+  return new Date().toISOString();
+}
+
+function sanitizeWatchLaterNumber(raw) {
+  const num = toFiniteNumber(raw);
+  if (num === null || num < 0) return null;
+  return roundDigits(num, 6);
+}
+
+function sanitizeWatchLaterEntry(rawId, rawEntry, { stats = null } = {}) {
+  const obj = rawEntry && typeof rawEntry === 'object' ? rawEntry : null;
+  const candidateId = stripControlChars(rawId || obj?.id || '').trim();
+  if (!candidateId || candidateId.length > 80) return null;
+
+  const rawTitle = stripControlChars(obj?.title ?? '').trim().slice(0, WATCH_LATER_TITLE_MAX_LEN);
+  const rawTitleZh = stripControlChars(obj?.titleZh ?? obj?.title_zh ?? '')
+    .trim()
+    .slice(0, WATCH_LATER_TITLE_MAX_LEN);
+
+  const rawImg = typeof obj?.imageUrl === 'string'
+    ? obj.imageUrl.trim()
+    : typeof obj?.image_url === 'string'
+      ? obj.image_url.trim()
+      : '';
+  const safeImg = safeWatchLaterHttpUrl(rawImg);
+  if (rawImg && !safeImg && stats) {
+    stats.rejectedUrls += 1;
+  }
+
+  const rawLink = typeof obj?.link === 'string' ? obj.link.trim() : '';
+  const safeLink = safeWatchLaterHttpUrl(rawLink);
+  if (rawLink && !safeLink && stats) {
+    stats.rejectedUrls += 1;
+  }
+
+  const rawCur = stripControlChars(obj?.savedCur ?? obj?.saved_cur ?? '')
+    .trim()
+    .toUpperCase();
+  const savedCur = /^[A-Z]{2,6}$/.test(rawCur) ? rawCur : '';
+
+  const savedSymbol = stripControlChars(obj?.savedSymbol ?? obj?.saved_symbol ?? '')
+    .trim()
+    .slice(0, 12);
+
+  const decRaw = toFiniteNumber(obj?.savedDecimals ?? obj?.saved_decimals);
+  const savedDecimals =
+    decRaw !== null && Number.isInteger(Math.trunc(decRaw)) && decRaw >= 0 && decRaw <= 6
+      ? Math.trunc(decRaw)
+      : 2;
+
+  return {
+    id: candidateId,
+    addedAt: normalizeAddedAtIso(obj?.addedAt ?? obj?.added_at),
+    title: rawTitle || `#${candidateId}`,
+    titleZh: rawTitleZh,
+    imageUrl: safeImg,
+    link: safeLink,
+    savedUsd: sanitizeWatchLaterNumber(obj?.savedUsd ?? obj?.saved_usd),
+    savedCur,
+    savedLocal: sanitizeWatchLaterNumber(obj?.savedLocal ?? obj?.saved_local),
+    savedSymbol,
+    savedDecimals,
+    savedUsUsd: sanitizeWatchLaterNumber(obj?.savedUsUsd ?? obj?.saved_us_usd),
+    note: sanitizeWatchLaterNote(obj?.note ?? ''),
+  };
+}
+
+function capWatchLaterEntries(itemsMap) {
+  const entries = Object.values(itemsMap);
+  if (entries.length <= WATCH_LATER_MAX_ITEMS) return itemsMap;
+  entries.sort((a, b) => (a.addedAt > b.addedAt ? -1 : a.addedAt < b.addedAt ? 1 : 0));
+  const capped = {};
+  for (let i = 0; i < WATCH_LATER_MAX_ITEMS; i += 1) {
+    capped[entries[i].id] = entries[i];
+  }
+  return capped;
+}
+
+function loadWatchLaterStore() {
+  const raw = readStorage(WATCH_LATER_STORAGE_KEY, null);
+  if (!raw) return { v: 1, items: {} };
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') {
+      return { v: 1, items: {} };
+    }
+    const rawItems = parsed.items;
+    const items = {};
+    if (rawItems && typeof rawItems === 'object' && !Array.isArray(rawItems)) {
+      for (const [k, v] of Object.entries(rawItems)) {
+        const clean = sanitizeWatchLaterEntry(k, v);
+        if (clean) items[clean.id] = clean;
+      }
+    } else if (Array.isArray(rawItems)) {
+      for (const entry of rawItems) {
+        const clean = sanitizeWatchLaterEntry(entry?.id, entry);
+        if (clean) items[clean.id] = clean;
+      }
+    }
+    return { v: 1, items: capWatchLaterEntries(items) };
+  } catch {
+    return { v: 1, items: {} };
+  }
+}
+
+function saveWatchLaterStore(store = state.watchLater) {
+  const safeStore = {
+    v: 1,
+    items: capWatchLaterEntries(store && typeof store.items === 'object' ? store.items : {}),
+  };
+  writeStorage(WATCH_LATER_STORAGE_KEY, JSON.stringify(safeStore));
+  return safeStore;
+}
+
+function getWatchLaterIds(store = state.watchLater) {
+  if (!store || !store.items || typeof store.items !== 'object') return [];
+  return Object.keys(store.items).slice(0, WATCH_LATER_MAX_ITEMS);
+}
+
+function isInWatchLater(gameId, store = state.watchLater) {
+  const gid = String(gameId || '').trim();
+  if (!gid || !store || !store.items) return false;
+  return Object.prototype.hasOwnProperty.call(store.items, gid);
+}
+
+function buildWatchLaterEntryFromGame(gameItem, existingNote = '') {
+  const gid = String(gameItem?.id || '').trim();
+  if (!gid) return null;
+
+  // 若在靜態模式可精確取得主力最低價；否則優先使用 best_major_* 並退回 target_*
+  const staticGame = DATA_ENGINE.gamesById?.get(gid) || null;
+  const savedUsd = sanitizeWatchLaterNumber(
+    staticGame?.best_major_usd ?? gameItem?.best_major_usd ?? gameItem?.target_usd
+  );
+  const savedCur = String(
+    staticGame?.best_major_currency ?? gameItem?.best_major_currency ?? gameItem?.target_currency ?? ''
+  )
+    .trim()
+    .toUpperCase();
+  const savedLocal = sanitizeWatchLaterNumber(
+    staticGame?.best_major_local ?? gameItem?.best_major_local ?? gameItem?.target_local
+  );
+  const savedSymbol = String(
+    staticGame?.best_major_symbol ?? gameItem?.best_major_symbol ?? gameItem?.target_symbol ?? ''
+  ).trim();
+  const savedDecimalsRaw =
+    staticGame?.best_major_decimals ?? gameItem?.best_major_decimals ?? gameItem?.target_decimals ?? 2;
+  const savedUsUsd = sanitizeWatchLaterNumber(staticGame?.usd_final ?? gameItem?.usd_final);
+
+  return sanitizeWatchLaterEntry(gid, {
+    id: gid,
+    addedAt: new Date().toISOString(),
+    title: gameItem?.title || staticGame?.title || `#${gid}`,
+    titleZh: gameItem?.title_zh || gameItem?.titleZh || staticGame?.title_zh || '',
+    imageUrl: gameItem?.image_url || gameItem?.imageUrl || staticGame?.image_url || '',
+    link: gameItem?.link || staticGame?.link || '',
+    savedUsd,
+    savedCur,
+    savedLocal,
+    savedSymbol,
+    savedDecimals: savedDecimalsRaw,
+    savedUsUsd,
+    note: existingNote,
+  });
+}
+
+function addWatchLaterItem(gameItem, { store = state.watchLater, persist = true } = {}) {
+  const gid = String(gameItem?.id || '').trim();
+  if (!gid) return { ok: false, reason: 'invalid_id', entry: null };
+  const items = store.items || (store.items = {});
+  const already = Object.prototype.hasOwnProperty.call(items, gid);
+  if (!already && Object.keys(items).length >= WATCH_LATER_MAX_ITEMS) {
+    return { ok: false, reason: 'limit_reached', entry: null };
+  }
+  const existingNote = already ? items[gid].note || '' : '';
+  const entry = buildWatchLaterEntryFromGame(gameItem, existingNote);
+  if (!entry) return { ok: false, reason: 'invalid_entry', entry: null };
+  if (already && items[gid].addedAt) {
+    entry.addedAt = items[gid].addedAt;
+  }
+  items[gid] = entry;
+  if (persist) saveWatchLaterStore(store);
+  return { ok: true, added: !already, entry };
+}
+
+function removeWatchLaterItem(gameId, { store = state.watchLater, persist = true } = {}) {
+  const gid = String(gameId || '').trim();
+  if (!gid || !store?.items || !Object.prototype.hasOwnProperty.call(store.items, gid)) {
+    return false;
+  }
+  delete store.items[gid];
+  if (persist) saveWatchLaterStore(store);
+  return true;
+}
+
+function updateWatchLaterNote(gameId, noteText, { store = state.watchLater, persist = true } = {}) {
+  const gid = String(gameId || '').trim();
+  if (!gid || !store?.items || !Object.prototype.hasOwnProperty.call(store.items, gid)) {
+    return null;
+  }
+  const cleaned = sanitizeWatchLaterNote(noteText);
+  store.items[gid].note = cleaned;
+  if (persist) saveWatchLaterStore(store);
+  return cleaned;
+}
+
+function clearWatchLaterItems({ store = state.watchLater, persist = true } = {}) {
+  const prevCount = Object.keys(store?.items || {}).length;
+  store.items = {};
+  if (persist) saveWatchLaterStore(store);
+  return prevCount;
+}
+
+function computeWatchLaterDiff(savedEntry, liveItem) {
+  const savedUsd = toFiniteNumber(savedEntry?.savedUsd);
+  if (!liveItem) {
+    return {
+      status: 'missing',
+      dropped: false,
+      dropUsd: 0,
+      dropPct: 0,
+      savedUsd,
+      currentUsd: null,
+    };
+  }
+  const currentUsd = toFiniteNumber(liveItem?.target_usd ?? liveItem?.best_major_usd);
+  if (savedUsd !== null && currentUsd !== null && currentUsd < savedUsd - 0.005) {
+    const dropUsd = roundDigits(savedUsd - currentUsd, 4);
+    const dropPct = savedUsd > 0 ? roundDigits((dropUsd / savedUsd) * 100, 1) : 0;
+    return {
+      status: 'dropped',
+      dropped: true,
+      dropUsd,
+      dropPct,
+      savedUsd,
+      currentUsd,
+    };
+  }
+  if (savedUsd !== null && currentUsd !== null && currentUsd > savedUsd + 0.005) {
+    const riseUsd = roundDigits(currentUsd - savedUsd, 4);
+    const risePct = savedUsd > 0 ? roundDigits((riseUsd / savedUsd) * 100, 1) : 0;
+    return {
+      status: 'risen',
+      dropped: false,
+      dropUsd: -riseUsd,
+      dropPct: -risePct,
+      savedUsd,
+      currentUsd,
+    };
+  }
+  return {
+    status: 'same',
+    dropped: false,
+    dropUsd: 0,
+    dropPct: 0,
+    savedUsd,
+    currentUsd,
+  };
+}
+
+function computeWatchLaterSummary(store = state.watchLater, liveMap = state.watchLaterLiveMap) {
+  const entries = Object.values(store?.items || {});
+  let availableCount = 0;
+  let missingCount = 0;
+  let bestTotalUsd = 0;
+  let usTotalUsd = 0;
+  let droppedSinceSavedCount = 0;
+  let histDropCount = 0;
+  let alertDropCount = 0;
+
+  for (const entry of entries) {
+    const live = liveMap?.get(entry.id) || null;
+    const diff = computeWatchLaterDiff(entry, live);
+    if (!live) {
+      missingCount += 1;
+      continue;
+    }
+    availableCount += 1;
+    const curBest = toFiniteNumber(live.target_usd ?? live.best_major_usd);
+    const curUs = toFiniteNumber(live.usd_final);
+    if (curBest !== null) bestTotalUsd += curBest;
+    if (curUs !== null) {
+      usTotalUsd += curUs;
+    } else if (curBest !== null) {
+      usTotalUsd += curBest;
+    }
+
+    const histSt = String(live.hist_status || '').toLowerCase();
+    const isHistDrop = histSt === 'new_low' || histSt === 'dropped';
+    if (diff.dropped) droppedSinceSavedCount += 1;
+    if (isHistDrop) histDropCount += 1;
+    if (diff.dropped || isHistDrop) alertDropCount += 1;
+  }
+
+  bestTotalUsd = roundDigits(bestTotalUsd, 2);
+  usTotalUsd = roundDigits(usTotalUsd, 2);
+  const totalSaveUsd = roundDigits(Math.max(0, usTotalUsd - bestTotalUsd), 2);
+
+  return {
+    totalCount: entries.length,
+    availableCount,
+    missingCount,
+    bestTotalUsd,
+    usTotalUsd,
+    totalSaveUsd,
+    droppedSinceSavedCount,
+    histDropCount,
+    alertDropCount,
+  };
+}
+
+function exportWatchLaterJsonPayload(store = state.watchLater) {
+  const cleanItems = {};
+  for (const entry of Object.values(store?.items || {})) {
+    const safe = sanitizeWatchLaterEntry(entry.id, entry);
+    if (safe) cleanItems[safe.id] = safe;
+  }
+  return {
+    app: 'indiegala-price-compare',
+    v: 1,
+    exportedAt: new Date().toISOString(),
+    items: cleanItems,
+  };
+}
+
+function importWatchLaterJsonText(rawText, currentStore = state.watchLater) {
+  if (typeof rawText !== 'string' || !rawText.trim()) {
+    return { ok: false, error: '匯入檔案為空，請選擇有效的 JSON 備份檔。' };
+  }
+  if (rawText.length > WATCH_LATER_IMPORT_MAX_BYTES) {
+    return { ok: false, error: '匯入檔案超過 2 MB 上限，已拒絕載入。' };
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return { ok: false, error: 'JSON 格式無效，無法解析匯入檔案。' };
+  }
+
+  if (!parsed || typeof parsed !== 'object') {
+    return { ok: false, error: '備份檔結構無效（根節點須為 JSON 物件）。' };
+  }
+
+  const rawItems = parsed.items;
+  if (!rawItems || typeof rawItems !== 'object') {
+    return { ok: false, error: '備份檔缺少 items 清單欄位。' };
+  }
+
+  const pairs = Array.isArray(rawItems)
+    ? rawItems.map((entry) => [entry?.id, entry])
+    : Object.entries(rawItems);
+
+  const merged = { v: 1, items: {} };
+  for (const [k, v] of Object.entries(currentStore?.items || {})) {
+    const clean = sanitizeWatchLaterEntry(k, v);
+    if (clean) merged.items[clean.id] = clean;
+  }
+
+  const stats = { added: 0, updated: 0, skipped: 0, rejectedUrls: 0, capped: 0 };
+
+  for (const [rawId, rawEntry] of pairs) {
+    const clean = sanitizeWatchLaterEntry(rawId, rawEntry, { stats });
+    if (!clean) {
+      stats.skipped += 1;
+      continue;
+    }
+    if (Object.prototype.hasOwnProperty.call(merged.items, clean.id)) {
+      const existing = merged.items[clean.id];
+      let touched = false;
+      if (!existing.note && clean.note) {
+        existing.note = clean.note;
+        touched = true;
+      }
+      if (!existing.link && clean.link) {
+        existing.link = clean.link;
+        touched = true;
+      }
+      if (!existing.imageUrl && clean.imageUrl) {
+        existing.imageUrl = clean.imageUrl;
+        touched = true;
+      }
+      if (touched) stats.updated += 1;
+      else stats.skipped += 1;
+    } else if (Object.keys(merged.items).length >= WATCH_LATER_MAX_ITEMS) {
+      stats.capped += 1;
+    } else {
+      merged.items[clean.id] = clean;
+      stats.added += 1;
+    }
+  }
+
+  return { ok: true, store: merged, stats };
+}
+
+function buildWatchLaterCsvString(store = state.watchLater, liveMap = state.watchLaterLiveMap) {
+  const entries = Object.values(store?.items || {});
+  const lines = [WATCH_LATER_CSV_COLUMNS.map(([, header]) => escapeCsvField(header)).join(',')];
+
+  for (const entry of entries) {
+    const live = liveMap?.get(entry.id) || null;
+    const diff = computeWatchLaterDiff(entry, live);
+    const ratioNum = toFiniteNumber(live?.ratio);
+    const rowObj = {
+      id: entry.id,
+      title: live?.title || entry.title || '',
+      titleZh: live?.title_zh || entry.titleZh || '',
+      note: entry.note || '',
+      addedAt: entry.addedAt || '',
+      savedUsd: entry.savedUsd !== null ? entry.savedUsd : '',
+      savedCur: entry.savedCur || '',
+      currentUsd: diff.currentUsd !== null ? diff.currentUsd : '',
+      currentCur: live?.target_currency || live?.best_major_currency || '',
+      dropPct: diff.dropped ? diff.dropPct : '',
+      usUsd: toFiniteNumber(live?.usd_final) ?? entry.savedUsUsd ?? '',
+      ratioPct: ratioNum !== null ? roundDigits(ratioNum * 100, 1) : '',
+      statusText: live ? '在售' : '暫未收錄/可能已下架',
+      steamdbUrl: live
+        ? resolveSteamDbUrl(live)
+        : `https://steamdb.info/search/?a=sub&q=${encodeURIComponent(entry.title || entry.id)}`,
+      link: safeWatchLaterHttpUrl(live?.link || entry.link || ''),
+    };
+    const cells = WATCH_LATER_CSV_COLUMNS.map(([key]) => escapeCsvField(rowObj[key]));
+    lines.push(cells.join(','));
+  }
+
+  return `\uFEFF${lines.join('\r\n')}\r\n`;
+}
+
+function formatWatchLaterMoney(usdVal) {
+  const num = toFiniteNumber(usdVal);
+  if (num === null) return '—';
+  const twdRate = toFiniteNumber(state.meta?.twd_rate);
+  if (state.displayCurrency === 'TWD' && twdRate && twdRate > 0) {
+    return formatTwdConverted(num, twdRate);
+  }
+  return formatUsd(num);
+}
+
+function applyBookmarkBtnState(btn, iconUse, labelEl, saved, { labelAdd = '加入稍後觀看', labelSaved = '已在稍後觀看', pop = false } = {}) {
+  if (!btn) return;
+  btn.classList.toggle('is-saved', saved);
+  btn.setAttribute('aria-pressed', String(saved));
+  btn.setAttribute('data-tip', saved ? '移出稍後觀看' : '加入稍後觀看');
+  if (iconUse) {
+    iconUse.setAttribute('href', saved ? '#ig-icon-bookmark' : '#ig-icon-bookmark-outline');
+  }
+  if (labelEl) {
+    labelEl.textContent = saved ? labelSaved : labelAdd;
+  }
+  if (pop) {
+    btn.classList.remove('is-pop');
+    void btn.offsetWidth;
+    btn.classList.add('is-pop');
+  }
+}
+
+function createBookmarkButtonNode(item, { compact = true, labelAdd = '加入稍後觀看', labelSaved = '已收藏', extraClass = '' } = {}) {
+  const gid = String(item?.id || '').trim();
+  const saved = isInWatchLater(gid);
+  const iconSvg = svgIcon(saved ? 'ig-icon-bookmark' : 'ig-icon-bookmark-outline', {
+    width: compact ? 14 : 14,
+    height: compact ? 14 : 14,
+  });
+  const btnProps = {
+    type: 'button',
+    className: `btn btn-bookmark btn-xs${compact ? ' btn-bookmark-icon' : ''}${saved ? ' is-saved' : ''}${extraClass ? ` ${extraClass}` : ''}`,
+    'aria-pressed': String(saved),
+    'aria-label': saved ? `將 ${formatDisplayTitle(item)} 移出稍後觀看` : `將 ${formatDisplayTitle(item)} 加入稍後觀看`,
+    'data-tip': saved ? '移出稍後觀看' : '加入稍後觀看',
+    dataset: {
+      bookmarkId: gid,
+      bookmarkCompact: compact ? '1' : '0',
+      labelAdd,
+      labelSaved,
+    },
+    onClick: (event) => {
+      event.stopPropagation();
+      toggleWatchLaterItem(item, { triggerPop: true });
+    },
+  };
+  if (compact) {
+    return el('button', btnProps, iconSvg);
+  }
+  return el('button', btnProps, iconSvg, el('span', { className: 'wl-bm-label', text: saved ? labelSaved : labelAdd }));
+}
+
+function syncDetailBookmarkBtn(detail, { pop = false } = {}) {
+  if (!dom.detailBookmarkBtn) return;
+  if (!detail || !detail.id) {
+    dom.detailBookmarkBtn.hidden = true;
+    return;
+  }
+  dom.detailBookmarkBtn.hidden = false;
+  dom.detailBookmarkBtn.dataset.bookmarkId = String(detail.id);
+  const saved = isInWatchLater(detail.id);
+  applyBookmarkBtnState(
+    dom.detailBookmarkBtn,
+    dom.detailBookmarkIconUse,
+    dom.detailBookmarkLabel,
+    saved,
+    { labelAdd: '加入稍後觀看', labelSaved: '已在稍後觀看', pop }
+  );
+}
+
+function syncLuckyBookmarkBtn(picked, { pop = false } = {}) {
+  if (!dom.luckyBookmarkBtn) return;
+  if (!picked || !picked.id) {
+    dom.luckyBookmarkBtn.hidden = true;
+    return;
+  }
+  dom.luckyBookmarkBtn.hidden = false;
+  dom.luckyBookmarkBtn.dataset.bookmarkId = String(picked.id);
+  const saved = isInWatchLater(picked.id);
+  applyBookmarkBtnState(
+    dom.luckyBookmarkBtn,
+    dom.luckyBookmarkIconUse,
+    dom.luckyBookmarkLabel,
+    saved,
+    { labelAdd: '稍後觀看', labelSaved: '已收藏', pop }
+  );
+}
+
+function syncWatchLaterBadgeUi() {
+  const summary = computeWatchLaterSummary(state.watchLater, state.watchLaterLiveMap);
+  const count = summary.totalCount;
+  const hasDrop = summary.alertDropCount > 0;
+
+  if (dom.watchLaterBadge) {
+    dom.watchLaterBadge.textContent = String(count);
+  }
+  if (dom.btnWatchLater) {
+    dom.btnWatchLater.classList.toggle('has-items', count > 0);
+    dom.btnWatchLater.classList.toggle('is-filtering', state.filters.onlyWatchLater);
+    const tipText =
+      count === 0
+        ? '稍後觀看待購清單（目前 0 款）— 點擊書籤加入收藏並追蹤降價'
+        : hasDrop
+          ? `稍後觀看清單：已收藏 ${formatInt(count)} 款（其中 ${formatInt(summary.alertDropCount)} 款較收藏時降價或今日破史低／降價！）`
+          : `稍後觀看清單：已收藏 ${formatInt(count)} 款（自動追蹤較收藏時降價）`;
+    dom.btnWatchLater.setAttribute('data-tip', tipText);
+  }
+  if (dom.watchLaterBtnIconUse) {
+    dom.watchLaterBtnIconUse.setAttribute(
+      'href',
+      count > 0 ? '#ig-icon-bookmark' : '#ig-icon-bookmark-outline'
+    );
+  }
+  if (dom.watchLaterDropDot) {
+    dom.watchLaterDropDot.hidden = !hasDrop;
+  }
+  if (dom.wlFilterMainBtn && dom.wlFilterMainLabel) {
+    dom.wlFilterMainLabel.textContent = state.filters.onlyWatchLater
+      ? '已於主表篩選清單（點此關閉）'
+      : '僅在主表顯示清單';
+  }
+}
+
+function syncAllBookmarkButtonsUi(changedId = null, { pop = false } = {}) {
+  const buttons = document.querySelectorAll('[data-bookmark-id]');
+  for (const btn of buttons) {
+    const gid = btn.dataset.bookmarkId;
+    if (!gid) continue;
+    if (changedId !== null && gid !== changedId) continue;
+    const saved = isInWatchLater(gid);
+    const useEl = btn.querySelector('use');
+    const labelEl = btn.querySelector('.wl-bm-label, #detail-bookmark-label, #lucky-bookmark-label');
+    const isDetail = btn.id === 'detail-bookmark-btn';
+    const isLucky = btn.id === 'lucky-bookmark-btn';
+    applyBookmarkBtnState(btn, useEl, labelEl, saved, {
+      labelAdd: isDetail ? '加入稍後觀看' : isLucky ? '稍後觀看' : btn.dataset.labelAdd || '加入稍後觀看',
+      labelSaved: isDetail ? '已在稍後觀看' : isLucky ? '已收藏' : btn.dataset.labelSaved || '已收藏',
+      pop: pop && gid === changedId,
+    });
+  }
+  syncWatchLaterBadgeUi();
+  if (state.filters.onlyWatchLater) {
+    syncActiveFiltersUi();
+  }
+}
+
+function toggleWatchLaterItem(gameItem, { triggerPop = true } = {}) {
+  const gid = String(gameItem?.id || '').trim();
+  if (!gid) return false;
+  const displayName = formatDisplayTitle(gameItem);
+
+  if (isInWatchLater(gid)) {
+    removeWatchLaterItem(gid);
+    syncAllBookmarkButtonsUi(gid, { pop: triggerPop });
+    glassToast.show(`已移出稍後觀看：${displayName}`, {
+      icon: 'ig-icon-bookmark-outline',
+      tone: 'neutral',
+    });
+    if (dom.watchLaterDialog?.open) {
+      renderWatchLaterDialog();
+    }
+    if (state.filters.onlyWatchLater) {
+      state.page = 1;
+      fetchGames();
+    }
+    return false;
+  }
+
+  const res = addWatchLaterItem(gameItem);
+  if (!res.ok) {
+    if (res.reason === 'limit_reached') {
+      glassToast.show(`稍後觀看已達上限 ${WATCH_LATER_MAX_ITEMS} 款，請先清理後再加入。`, {
+        icon: 'ig-icon-alert',
+        tone: 'danger',
+        durationMs: 3000,
+      });
+    }
+    return false;
+  }
+
+  if (gameItem && (gameItem.target_usd !== undefined || gameItem.best_major_usd !== undefined)) {
+    state.watchLaterLiveMap.set(gid, gameItem);
+  }
+  syncAllBookmarkButtonsUi(gid, { pop: triggerPop });
+
+  const histSt = String(gameItem?.hist_status || '').toLowerCase();
+  if (fxEngine.canRunMotionFx()) {
+    fxEngine.triggerCatReaction(histSt === 'new_low' ? 'star' : 'heart', { hop: true });
+  }
+
+  glassToast.show(`已加入稍後觀看：${displayName}`, {
+    icon: 'ig-icon-bookmark',
+    tone: 'amber',
+  });
+
+  if (dom.watchLaterDialog?.open) {
+    renderWatchLaterDialog();
+  }
+  if (state.filters.onlyWatchLater) {
+    state.page = 1;
+    fetchGames();
+  }
+  return true;
+}
+
+function setOnlyWatchLaterFilter(enabled, { shouldFetch = true, closeDialog = false } = {}) {
+  state.filters.onlyWatchLater = Boolean(enabled);
+  syncWatchLaterBadgeUi();
+  syncActiveFiltersUi();
+  updateModeHintUi();
+  if (closeDialog && dom.watchLaterDialog?.open) {
+    dom.watchLaterDialog.close();
+  }
+  if (shouldFetch) {
+    state.page = 1;
+    fetchGames();
+  }
+}
+
+async function refreshWatchLaterLivePrices({ showLoading = false } = {}) {
+  const ids = getWatchLaterIds();
+  if (ids.length === 0) {
+    state.watchLaterLiveMap.clear();
+    syncWatchLaterBadgeUi();
+    if (dom.watchLaterDialog?.open) renderWatchLaterDialog();
+    return;
+  }
+
+  if (DATA_ENGINE.mode === 'static') {
+    const useAllPrices = staticQueryNeedsAllPrices(
+      normalizeStaticQueryOptions({
+        mode: state.mode,
+        currency: state.singleCurrency,
+        currencies:
+          state.mode === 'multi' && !isUsingDefaultSelection() && state.selectedCurrencies.size > 0
+            ? Array.from(state.selectedCurrencies)
+            : null,
+      })
+    );
+    if (useAllPrices) {
+      if (showLoading && dom.wlLoadingBar) dom.wlLoadingBar.hidden = false;
+      try {
+        await ensureStaticAllPrices();
+      } catch {
+        // 退回既有主力價
+      } finally {
+        if (dom.wlLoadingBar) dom.wlLoadingBar.hidden = true;
+      }
+    }
+
+    const opts = normalizeStaticQueryOptions({
+      mode: state.mode,
+      currency: state.singleCurrency,
+      currencies:
+        state.mode === 'multi' && !isUsingDefaultSelection() && state.selectedCurrencies.size > 0
+          ? Array.from(state.selectedCurrencies)
+          : null,
+    });
+    const allowedCurSet =
+      opts.mode === 'multi' && opts.currencies.length > 0 && !isSameSetAsDefault(opts.currencies)
+        ? new Set(opts.currencies)
+        : null;
+
+    const nextMap = new Map();
+    for (const gid of ids) {
+      const g = DATA_ENGINE.gamesById.get(gid);
+      if (!g) continue;
+      const targetPrice = resolveTargetPriceForGame(g, opts, allowedCurSet, useAllPrices);
+      if (targetPrice) {
+        nextMap.set(gid, buildStaticListItem(g, targetPrice));
+      }
+    }
+    state.watchLaterLiveMap = nextMap;
+    syncWatchLaterBadgeUi();
+    if (dom.watchLaterDialog?.open) renderWatchLaterDialog();
+    return;
+  }
+
+  if (DATA_ENGINE.mode !== 'api') return;
+
+  if (state.watchLaterAbortController) {
+    state.watchLaterAbortController.abort();
+  }
+  const controller = new AbortController();
+  state.watchLaterAbortController = controller;
+
+  if (showLoading && dom.wlLoadingBar) {
+    dom.wlLoadingBar.hidden = false;
+  }
+
+  try {
+    const params = new URLSearchParams();
+    params.set('mode', state.mode);
+    if (state.mode === 'single') {
+      params.set('currency', state.singleCurrency);
+    } else if (!isUsingDefaultSelection() && state.selectedCurrencies.size > 0) {
+      params.set('currencies', Array.from(state.selectedCurrencies).sort().join(','));
+    }
+    params.set('ids', ids.join(','));
+    params.set('page', '1');
+    params.set('page_size', String(WATCH_LATER_MAX_ITEMS));
+
+    const resp = await fetch(`/api/games?${params.toString()}`, {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status}`);
+    }
+    const payload = await resp.json();
+    if (controller.signal.aborted) return;
+
+    const nextMap = new Map();
+    for (const item of Array.isArray(payload?.items) ? payload.items : []) {
+      if (item?.id) nextMap.set(String(item.id), item);
+    }
+    state.watchLaterLiveMap = nextMap;
+    syncWatchLaterBadgeUi();
+    if (dom.watchLaterDialog?.open) renderWatchLaterDialog();
+  } catch (err) {
+    if (err.name === 'AbortError') return;
+    syncWatchLaterBadgeUi();
+  } finally {
+    if (state.watchLaterAbortController === controller) {
+      state.watchLaterAbortController = null;
+    }
+    if (dom.wlLoadingBar) {
+      dom.wlLoadingBar.hidden = true;
+    }
+  }
+}
+
+function resetWatchLaterClearConfirm() {
+  if (state.watchLaterClearConfirmTimer !== null) {
+    clearTimeout(state.watchLaterClearConfirmTimer);
+    state.watchLaterClearConfirmTimer = null;
+  }
+  state.watchLaterClearConfirming = false;
+  dom.wlClearAllBtn?.classList.remove('is-confirming');
+  if (dom.wlClearAllLabel) {
+    dom.wlClearAllLabel.textContent = '清空清單';
+  }
+}
+
+function sortWatchLaterRows(rows, sortKey) {
+  const list = [...rows];
+  list.sort((a, b) => {
+    switch (sortKey) {
+      case 'price_asc': {
+        const diff = cmpNumNullsLast(a.diff.currentUsd, b.diff.currentUsd, 1);
+        if (diff !== 0) return diff;
+        return a.entry.addedAt > b.entry.addedAt ? -1 : 1;
+      }
+      case 'ratio_asc': {
+        const diff = cmpNumNullsLast(
+          toFiniteNumber(a.live?.ratio),
+          toFiniteNumber(b.live?.ratio),
+          1
+        );
+        if (diff !== 0) return diff;
+        return cmpNumNullsLast(a.diff.currentUsd, b.diff.currentUsd, 1);
+      }
+      case 'drop_desc': {
+        const aDrop = a.diff.dropped ? a.diff.dropPct : -999;
+        const bDrop = b.diff.dropped ? b.diff.dropPct : -999;
+        if (bDrop !== aDrop) return bDrop - aDrop;
+        return cmpNumNullsLast(a.diff.currentUsd, b.diff.currentUsd, 1);
+      }
+      case 'added_desc':
+      default:
+        return a.entry.addedAt > b.entry.addedAt ? -1 : a.entry.addedAt < b.entry.addedAt ? 1 : 0;
+    }
+  });
+  return list;
+}
+
+function renderWatchLaterDialog() {
+  if (!dom.wlList || !dom.wlEmptyState) return;
+  const entries = Object.values(state.watchLater.items || {});
+  const summary = computeWatchLaterSummary(state.watchLater, state.watchLaterLiveMap);
+  const twdRate = toFiniteNumber(state.meta?.twd_rate);
+  const useTwd = state.displayCurrency === 'TWD' && twdRate && twdRate > 0;
+
+  if (dom.wlStatCount) dom.wlStatCount.textContent = formatInt(summary.totalCount);
+  if (dom.wlStatCountSub) {
+    dom.wlStatCountSub.textContent = `在售 ${formatInt(summary.availableCount)} · 暫未收錄 ${formatInt(summary.missingCount)}`;
+  }
+  if (dom.wlStatBestTotal) {
+    dom.wlStatBestTotal.textContent = formatWatchLaterMoney(summary.bestTotalUsd);
+  }
+  if (dom.wlStatBestSub) {
+    dom.wlStatBestSub.textContent = useTwd
+      ? `折合 ${formatUsd(summary.bestTotalUsd)}（依目前模式計）`
+      : state.mode === 'single'
+        ? `單區 ${state.singleCurrency} 報價估算`
+        : '多區最低有庫存價加總';
+  }
+  if (dom.wlStatUsTotal) {
+    dom.wlStatUsTotal.textContent = formatWatchLaterMoney(summary.usTotalUsd);
+  }
+  if (dom.wlStatSavings) {
+    dom.wlStatSavings.textContent = `共可省下 ${formatWatchLaterMoney(summary.totalSaveUsd)}`;
+  }
+  if (dom.wlStatDroppedCount) {
+    dom.wlStatDroppedCount.textContent = formatInt(summary.droppedSinceSavedCount);
+  }
+  if (dom.wlStatDroppedSub) {
+    dom.wlStatDroppedSub.textContent = `命中今日新史低／降價 ${formatInt(summary.histDropCount)} 款`;
+  }
+
+  const isEmpty = entries.length === 0;
+  dom.wlEmptyState.hidden = !isEmpty;
+  dom.wlList.hidden = isEmpty;
+  if (dom.wlExportJsonBtn) dom.wlExportJsonBtn.disabled = isEmpty;
+  if (dom.wlExportCsvBtn) dom.wlExportCsvBtn.disabled = isEmpty;
+  if (dom.wlClearAllBtn) dom.wlClearAllBtn.disabled = isEmpty;
+  if (dom.wlFilterMainBtn) {
+    dom.wlFilterMainBtn.disabled = isEmpty && !state.filters.onlyWatchLater;
+  }
+  syncWatchLaterBadgeUi();
+
+  if (isEmpty) {
+    dom.wlList.replaceChildren();
+    return;
+  }
+
+  const rows = entries.map((entry) => {
+    const live = state.watchLaterLiveMap.get(entry.id) || null;
+    const diff = computeWatchLaterDiff(entry, live);
+    return { entry, live, diff };
+  });
+
+  const sorted = sortWatchLaterRows(rows, state.watchLaterSort);
+  const frag = document.createDocumentFragment();
+
+  for (const { entry, live, diff } of sorted) {
+    const isMissing = !live;
+    const displayObj = live || {
+      id: entry.id,
+      title: entry.title,
+      title_zh: entry.titleZh,
+    };
+    const primaryTitle = formatDisplayTitle(displayObj);
+    const showZh = hasDistinctZhTitle(displayObj);
+    const imgUrl = live?.image_url || entry.imageUrl || '';
+    const storeHref = safeWatchLaterHttpUrl(live?.link || entry.link || '');
+    const steamdbUrl = live
+      ? resolveSteamDbUrl(live)
+      : `https://steamdb.info/search/?a=sub&q=${encodeURIComponent(entry.title || entry.id)}`;
+
+    const thumbWrap = buildThumbnailNode(imgUrl, 'wl-thumb-wrap');
+    const thumbBtn = el(
+      'button',
+      {
+        type: 'button',
+        className: 'wl-thumb-btn',
+        disabled: isMissing,
+        'aria-label': isMissing ? `${primaryTitle}（暫未收錄）` : `開啟 ${primaryTitle} 詳情與走勢圖`,
+        onClick: () => {
+          if (isMissing) return;
+          if (dom.watchLaterDialog?.open) dom.watchLaterDialog.close();
+          openGameDetail(entry.id);
+        },
+      },
+      thumbWrap
+    );
+
+    const titleBadges = [];
+    if (live && isNsfwItem(live)) titleBadges.push(buildNsfwBadgeNode());
+    if (live && isDlcItem(live)) titleBadges.push(buildDlcBadgeNode(live));
+    if (live) {
+      const hb = buildHistStatusBadgeNode(live);
+      if (hb) titleBadges.push(hb);
+    }
+
+    const titleBtn = el('button', {
+      type: 'button',
+      className: 'wl-item-title-btn',
+      disabled: isMissing,
+      text: primaryTitle,
+      onClick: () => {
+        if (isMissing) return;
+        if (dom.watchLaterDialog?.open) dom.watchLaterDialog.close();
+        openGameDetail(entry.id);
+      },
+    });
+
+    const priceNodes = [];
+    if (isMissing) {
+      priceNodes.push(
+        el(
+          'span',
+          {
+            className: 'wl-missing-badge',
+            'data-tip': '目前最新快照未收錄此商品或已於所選區域下架，仍保留原始連結與備註',
+          },
+          svgIcon('ig-icon-alert', { width: 12, height: 12 }),
+          el('span', { text: '目前暫未收錄／可能已下架' })
+        )
+      );
+      if (entry.savedUsd !== null) {
+        priceNodes.push(
+          el('span', {
+            className: 'wl-price-sub num',
+            text: `收藏當時：${entry.savedCur ? `${entry.savedCur} ` : ''}${formatWatchLaterMoney(entry.savedUsd)}`,
+          })
+        );
+      }
+    } else {
+      const targetCode = live.target_currency || '—';
+      priceNodes.push(
+        el('span', { className: 'badge badge-currency', text: targetCode }),
+        el('span', {
+          className: 'wl-price-live num',
+          text: `${formatLocalAmount(live.target_local, live.target_symbol, live.target_decimals, targetCode)} (${formatWatchLaterMoney(live.target_usd)})`,
+        }),
+        el('span', {
+          className: getRatioBadgeClass(live.ratio),
+          text: formatRatioPercent(live.ratio),
+        })
+      );
+
+      if (diff.dropped) {
+        const dropText = `較收藏時再降 -${Math.round(diff.dropPct)}%（省 ${formatWatchLaterMoney(diff.dropUsd)}）`;
+        priceNodes.push(
+          el(
+            'span',
+            {
+              className: 'wl-drop-badge num',
+              'data-tip': `收藏基準價 ${formatUsd(diff.savedUsd)} → 目前 ${formatUsd(diff.currentUsd)}`,
+            },
+            svgIcon('ig-icon-trend-down', { width: 12, height: 12 }),
+            el('span', { text: dropText })
+          )
+        );
+      } else if (diff.status === 'risen') {
+        priceNodes.push(
+          el('span', {
+            className: 'wl-rise-badge num',
+            'data-tip': `收藏基準價 ${formatUsd(diff.savedUsd)} → 目前 ${formatUsd(diff.currentUsd)}`,
+            text: `較收藏時 +${Math.round(Math.abs(diff.dropPct))}%`,
+          })
+        );
+      } else if (diff.savedUsd !== null) {
+        priceNodes.push(
+          el('span', {
+            className: 'wl-price-sub num',
+            text: `收藏基準 ${formatWatchLaterMoney(diff.savedUsd)}`,
+          })
+        );
+      }
+    }
+
+    // 單行個人備註欄（blur / Enter 自動儲存至 localStorage，上限 120 字）
+    const savedHint = el('span', { className: 'wl-note-saved', text: '已儲存', hidden: true });
+    let savedHintTimer = null;
+    const noteInput = el('input', {
+      type: 'text',
+      className: 'wl-note-input',
+      maxlength: String(WATCH_LATER_NOTE_MAX_LEN),
+      value: entry.note || '',
+      placeholder: '新增個人備註（如：等 $5 以下入手）…',
+      'aria-label': `${primaryTitle} 個人備註`,
+    });
+
+    const commitNote = () => {
+      const prev = state.watchLater.items[entry.id]?.note || '';
+      const next = updateWatchLaterNote(entry.id, noteInput.value);
+      if (next !== null) {
+        noteInput.value = next;
+        if (next !== prev) {
+          savedHint.hidden = false;
+          if (savedHintTimer !== null) clearTimeout(savedHintTimer);
+          savedHintTimer = setTimeout(() => {
+            savedHint.hidden = true;
+          }, 1500);
+        }
+      }
+    };
+
+    noteInput.addEventListener('blur', commitNote);
+    noteInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        commitNote();
+        noteInput.blur();
+      }
+    });
+
+    const noteRow = el(
+      'div',
+      { className: 'wl-note-row' },
+      svgIcon('ig-icon-note', { width: 13, height: 13, className: 'svg-icon wl-note-icon' }),
+      noteInput,
+      savedHint
+    );
+
+    const actionBtns = [];
+    if (!isMissing) {
+      actionBtns.push(
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-secondary btn-xs',
+            'data-tip': '開啟跨區價格矩陣與歷史雙線走勢圖',
+            onClick: () => {
+              if (dom.watchLaterDialog?.open) dom.watchLaterDialog.close();
+              openGameDetail(entry.id);
+            },
+          },
+          svgIcon('ig-icon-chart-line', { width: 13, height: 13 }),
+          el('span', { text: '走勢詳情' })
+        )
+      );
+    }
+    if (storeHref) {
+      actionBtns.push(
+        el(
+          'a',
+          {
+            className: 'btn btn-ghost btn-xs',
+            href: storeHref,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            'data-tip': '前往 IndieGala 官方商店頁',
+          },
+          el('span', { text: '商店' }),
+          svgIcon('ig-icon-external', { width: 12, height: 12 })
+        )
+      );
+    }
+    actionBtns.push(
+      el(
+        'a',
+        {
+          className: 'btn btn-steamdb btn-xs',
+          href: steamdbUrl,
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          'data-tip': '前往 SteamDB Packages 核對鎖區規則',
+        },
+        svgIcon('ig-icon-package-key', { width: 13, height: 13 }),
+        el('span', { text: 'SteamDB' })
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-danger-ghost btn-xs',
+          'aria-label': `從稍後觀看移除 ${primaryTitle}`,
+          'data-tip': '從稍後觀看清單移除',
+          onClick: () => {
+            glassTooltip.hide();
+            removeWatchLaterItem(entry.id);
+            syncAllBookmarkButtonsUi(entry.id, { pop: false });
+            renderWatchLaterDialog();
+            glassToast.show(`已移出稍後觀看：${primaryTitle}`, {
+              icon: 'ig-icon-trash',
+              tone: 'neutral',
+            });
+            if (state.filters.onlyWatchLater) {
+              state.page = 1;
+              fetchGames();
+            }
+          },
+        },
+        svgIcon('ig-icon-trash', { width: 13, height: 13 })
+      )
+    );
+
+    const cardClass = `wl-item-card${isMissing ? ' is-missing' : diff.dropped ? ' is-dropped' : ''}`;
+    const addedDateStr = entry.addedAt ? formatTimestamp(entry.addedAt) : '';
+
+    frag.append(
+      el(
+        'article',
+        { className: cardClass, role: 'listitem' },
+        thumbBtn,
+        el(
+          'div',
+          { className: 'wl-item-main' },
+          el('div', { className: 'wl-item-title-row' }, titleBtn, ...titleBadges),
+          showZh && displayObj.title
+            ? el('span', { className: 'wl-item-orig', text: displayObj.title })
+            : null,
+          el('div', { className: 'wl-item-prices' }, ...priceNodes),
+          noteRow
+        ),
+        el(
+          'div',
+          { className: 'wl-item-actions' },
+          el('div', { className: 'wl-item-action-row' }, ...actionBtns),
+          addedDateStr
+            ? el('span', { className: 'wl-added-date num', text: `收藏於 ${addedDateStr}` })
+            : null
+        )
+      )
+    );
+  }
+
+  dom.wlList.replaceChildren(frag);
+}
+
+async function openWatchLaterDialog() {
+  if (!dom.watchLaterDialog) return;
+  glassTooltip.hide();
+  resetWatchLaterClearConfirm();
+  state.watchLater = loadWatchLaterStore();
+  renderWatchLaterDialog();
+
+  if (!dom.watchLaterDialog.open) {
+    dom.watchLaterDialog.showModal();
+  }
+  syncDialogCursorGuard();
+
+  await refreshWatchLaterLivePrices({ showLoading: true });
+}
+
+function downloadBlobText(content, filename, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const blobUrl = URL.createObjectURL(blob);
+  const link = el('a', { href: blobUrl, download: filename });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
+}
+
+function bindWatchLaterDialog() {
+  if (!dom.watchLaterDialog) return;
+  bindLightDismissDialog(dom.watchLaterDialog, [dom.watchLaterCloseBtn, dom.wlCloseFooterBtn]);
+
+  dom.watchLaterDialog.addEventListener('close', () => {
+    resetWatchLaterClearConfirm();
+  });
+
+  dom.btnWatchLater?.addEventListener('click', () => {
+    openWatchLaterDialog();
+  });
+
+  dom.detailBookmarkBtn?.addEventListener('click', () => {
+    if (state.currentDetail) {
+      toggleWatchLaterItem(state.currentDetail, { triggerPop: true });
+    }
+  });
+
+  dom.luckyBookmarkBtn?.addEventListener('click', () => {
+    if (state.currentLuckyItem) {
+      toggleWatchLaterItem(state.currentLuckyItem, { triggerPop: true });
+    }
+  });
+
+  dom.wlFilterMainBtn?.addEventListener('click', () => {
+    const next = !state.filters.onlyWatchLater;
+    setOnlyWatchLaterFilter(next, { shouldFetch: true, closeDialog: true });
+    glassToast.show(
+      next ? '已切換主表僅顯示稍後觀看清單' : '已取消僅看稍後觀看篩選，恢復全站檢視',
+      { icon: 'ig-icon-filter', tone: next ? 'emerald' : 'neutral' }
+    );
+  });
+
+  dom.wlSortSelect?.addEventListener('change', () => {
+    state.watchLaterSort = dom.wlSortSelect.value || 'added_desc';
+    renderWatchLaterDialog();
+  });
+
+  dom.wlExportJsonBtn?.addEventListener('click', () => {
+    const payload = exportWatchLaterJsonPayload(state.watchLater);
+    const dateTag = new Date().toISOString().slice(0, 10);
+    downloadBlobText(
+      JSON.stringify(payload, null, 2),
+      `indiegala_watch_later_${dateTag}.json`,
+      'application/json;charset=utf-8'
+    );
+    glassToast.show(`已匯出 ${formatInt(Object.keys(payload.items).length)} 款稍後觀看 JSON 備份`, {
+      icon: 'ig-icon-check',
+      tone: 'emerald',
+    });
+  });
+
+  dom.wlImportJsonBtn?.addEventListener('click', () => {
+    if (!dom.wlImportFile) return;
+    dom.wlImportFile.value = '';
+    dom.wlImportFile.click();
+  });
+
+  dom.wlImportFile?.addEventListener('change', async () => {
+    const file = dom.wlImportFile.files?.[0];
+    if (!file) return;
+    if (file.size > WATCH_LATER_IMPORT_MAX_BYTES) {
+      glassToast.show('匯入檔案超過 2 MB 上限，請選擇正確的 JSON 備份檔。', {
+        icon: 'ig-icon-alert',
+        tone: 'danger',
+        durationMs: 3200,
+      });
+      return;
+    }
+    try {
+      const text = await file.text();
+      const result = importWatchLaterJsonText(text, state.watchLater);
+      if (!result.ok) {
+        glassToast.show(result.error || '匯入失敗', {
+          icon: 'ig-icon-alert',
+          tone: 'danger',
+          durationMs: 3200,
+        });
+        return;
+      }
+      state.watchLater = saveWatchLaterStore(result.store);
+      syncAllBookmarkButtonsUi();
+      await refreshWatchLaterLivePrices({ showLoading: true });
+      renderWatchLaterDialog();
+      if (state.filters.onlyWatchLater) {
+        state.page = 1;
+        fetchGames();
+      }
+      const { added, updated, rejectedUrls, capped } = result.stats;
+      const msgParts = [`新增 ${added} 款`];
+      if (updated > 0) msgParts.push(`更新 ${updated} 款`);
+      if (rejectedUrls > 0) msgParts.push(`已過濾 ${rejectedUrls} 個不合法連結`);
+      if (capped > 0) msgParts.push(`超過上限略過 ${capped} 款`);
+      glassToast.show(`匯入完成：${msgParts.join('，')}`, {
+        icon: 'ig-icon-check',
+        tone: 'emerald',
+        durationMs: 3200,
+      });
+    } catch {
+      glassToast.show('讀取匯入檔案時發生錯誤。', {
+        icon: 'ig-icon-alert',
+        tone: 'danger',
+      });
+    }
+  });
+
+  dom.wlExportCsvBtn?.addEventListener('click', () => {
+    const csvText = buildWatchLaterCsvString(state.watchLater, state.watchLaterLiveMap);
+    const dateTag = new Date().toISOString().slice(0, 10);
+    downloadBlobText(csvText, `indiegala_watch_later_${dateTag}.csv`, 'text/csv;charset=utf-8');
+    glassToast.show('已匯出稍後觀看 CSV（UTF-8 BOM）', {
+      icon: 'ig-icon-check',
+      tone: 'emerald',
+    });
+  });
+
+  // 無阻塞二段確認清空（3 秒自動復位，絕不使用原生阻斷視窗）
+  dom.wlClearAllBtn?.addEventListener('click', () => {
+    if (getWatchLaterIds().length === 0) return;
+    if (!state.watchLaterClearConfirming) {
+      state.watchLaterClearConfirming = true;
+      dom.wlClearAllBtn.classList.add('is-confirming');
+      if (dom.wlClearAllLabel) {
+        dom.wlClearAllLabel.textContent = '再點一次確認清空';
+      }
+      state.watchLaterClearConfirmTimer = setTimeout(() => {
+        resetWatchLaterClearConfirm();
+      }, WATCH_LATER_CLEAR_RESET_MS);
+      return;
+    }
+
+    resetWatchLaterClearConfirm();
+    const removedCount = clearWatchLaterItems();
+    state.watchLaterLiveMap.clear();
+    syncAllBookmarkButtonsUi();
+    renderWatchLaterDialog();
+    if (state.filters.onlyWatchLater) {
+      state.page = 1;
+      fetchGames();
+    }
+    glassToast.show(`已清空稍後觀看清單（共 ${formatInt(removedCount)} 款）`, {
+      icon: 'ig-icon-trash',
+      tone: 'neutral',
+    });
+  });
+
+  // 多分頁 localStorage 即時同步
+  window.addEventListener('storage', (event) => {
+    if (event.key !== WATCH_LATER_STORAGE_KEY) return;
+    state.watchLater = loadWatchLaterStore();
+    syncAllBookmarkButtonsUi();
+    refreshWatchLaterLivePrices();
+    if (state.filters.onlyWatchLater) {
+      state.page = 1;
+      fetchGames();
+    }
+  });
+}
+
+/* ==========================================================================
+   高評價神價推薦卡片區（每張卡片內建書籤按鈕，雙模一致）
+   ========================================================================== */
+
+function applyShowcaseOpenState(isOpen) {
+  state.showcaseOpen = Boolean(isOpen);
+  writeStorage(STORAGE_KEYS.showcaseOpen, state.showcaseOpen ? '1' : '0');
+  if (dom.highRatedCards) dom.highRatedCards.hidden = !state.showcaseOpen;
+  if (dom.showcaseToggleBtn) {
+    dom.showcaseToggleBtn.setAttribute('aria-expanded', String(state.showcaseOpen));
+  }
+  if (dom.showcaseToggleLabel) {
+    dom.showcaseToggleLabel.textContent = state.showcaseOpen ? '收合' : '展開';
+  }
+}
+
+function renderHighRatedShowcase() {
+  if (!dom.highRatedCards) return;
+  const items = state.showcaseItems;
+  if (!Array.isArray(items) || items.length === 0) {
+    dom.highRatedCards.replaceChildren(
+      el('div', {
+        className: 'showcase-empty-msg',
+        text: '目前模式／分級條件下暫無高評價推薦卡片。',
+      })
+    );
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  for (const item of items) {
+    const primaryTitle = formatDisplayTitle(item);
+    const targetCode = item.target_currency || '—';
+    const pct = toFiniteNumber(item.steam_positive_pct);
+    const revCnt = toFiniteNumber(item.steam_review_count) || 0;
+
+    const bookmarkBtn = createBookmarkButtonNode(item, { compact: true });
+
+    const titleBtn = el('button', {
+      type: 'button',
+      className: 'showcase-game-btn',
+      text: primaryTitle,
+      'data-tip': `${primaryTitle} — 點擊檢視完整跨區報價與歷史走勢`,
+      onClick: () => openGameDetail(item.id),
+    });
+
+    const badgeRow = [];
+    if (pct !== null && revCnt > 0) {
+      badgeRow.push(
+        el(
+          'span',
+          {
+            className: getReviewBadgeClass(pct),
+            'data-tip': `Steam ${Math.round(pct)}% 好評（${formatInt(revCnt)} 則評論）`,
+          },
+          svgIcon('ig-icon-star', { width: 10, height: 10 }),
+          el('span', { text: `${Math.round(pct)}%` })
+        )
+      );
+    }
+    if (isNsfwItem(item)) badgeRow.push(buildNsfwBadgeNode());
+    const hb = buildHistStatusBadgeNode(item);
+    if (hb) badgeRow.push(hb);
+
+    const card = el(
+      'article',
+      { className: 'showcase-card', role: 'listitem' },
+      el(
+        'div',
+        { className: 'showcase-card-top' },
+        buildThumbnailNode(item.image_url, 'showcase-thumb-wrap'),
+        el(
+          'div',
+          { className: 'showcase-card-head' },
+          el('div', { className: 'showcase-title-row' }, titleBtn, bookmarkBtn),
+          el('div', { className: 'badge-row' }, ...badgeRow)
+        )
+      ),
+      el(
+        'div',
+        { className: 'showcase-card-meta' },
+        el(
+          'div',
+          { className: 'showcase-price-pair' },
+          el('span', { className: 'badge badge-currency', text: targetCode }),
+          el('span', {
+            className: 'showcase-price-main num',
+            text: formatWatchLaterMoney(item.target_usd),
+          })
+        ),
+        el('span', {
+          className: getRatioBadgeClass(item.ratio),
+          text: formatRatioPercent(item.ratio),
+        })
+      )
+    );
+
+    frag.append(card);
+  }
+
+  dom.highRatedCards.replaceChildren(frag);
+}
+
+async function refreshHighRatedShowcase() {
+  if (!dom.highRatedCards) return;
+  if (state.mode === 'multi' && state.selectedCurrencies.size === 0) {
+    state.showcaseItems = [];
+    renderHighRatedShowcase();
+    return;
+  }
+
+  if (state.showcaseAbortController) {
+    state.showcaseAbortController.abort();
+  }
+  const controller = new AbortController();
+  state.showcaseAbortController = controller;
+
+  try {
+    let data;
+    if (DATA_ENGINE.mode === 'static') {
+      data = await staticQueryGames({
+        mode: state.mode,
+        currency: state.singleCurrency,
+        currencies:
+          state.mode === 'multi' && !isUsingDefaultSelection() && state.selectedCurrencies.size > 0
+            ? Array.from(state.selectedCurrencies).sort()
+            : null,
+        content_type: state.filters.contentType,
+        nsfw_mode: state.filters.nsfwMode,
+        high_rated: true,
+        sort: 'value_score',
+        order: 'desc',
+        page: 1,
+        page_size: 4,
+      });
+    } else if (DATA_ENGINE.mode === 'api') {
+      const params = new URLSearchParams();
+      params.set('mode', state.mode);
+      if (state.mode === 'single') {
+        params.set('currency', state.singleCurrency);
+      } else if (!isUsingDefaultSelection() && state.selectedCurrencies.size > 0) {
+        params.set('currencies', Array.from(state.selectedCurrencies).sort().join(','));
+      }
+      if (state.filters.contentType !== 'all') {
+        params.set('content_type', state.filters.contentType);
+      }
+      if (state.filters.nsfwMode !== 'all') {
+        params.set('nsfw_mode', state.filters.nsfwMode);
+      }
+      params.set('high_rated', '1');
+      params.set('sort', 'value_score');
+      params.set('order', 'desc');
+      params.set('page', '1');
+      params.set('page_size', '4');
+
+      const resp = await fetch(`/api/games?${params.toString()}`, {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      data = await resp.json();
+    } else {
+      return;
+    }
+
+    if (controller.signal.aborted) return;
+    state.showcaseItems = Array.isArray(data?.items) ? data.items : [];
+    renderHighRatedShowcase();
+  } catch (err) {
+    if (err.name === 'AbortError') return;
+  }
+}
+
+/* ==========================================================================
    篩選互動、重設與 CSV 匯出
    ========================================================================== */
 
 function resetAllFilters() {
   glassTooltip.hide();
   state.filters.q = '';
+  state.filters.onlyWatchLater = false;
   state.filters.contentType = 'all';
   state.filters.nsfwMode = 'all';
   state.filters.priceTrend = 'all';
@@ -7634,12 +9428,14 @@ function resetAllFilters() {
   syncPositiveSliderUi();
   syncReviewsSliderUi();
   syncHighRatedUi();
+  syncWatchLaterBadgeUi();
   renderCategoryPills();
   syncActiveFiltersUi();
   updateModeHintUi();
 
   state.page = 1;
   fetchGames();
+  refreshHighRatedShowcase();
 }
 
 async function triggerCsvExport() {
@@ -7762,6 +9558,8 @@ function bindControls() {
     renderVpnCurrencyGrids();
     state.page = 1;
     fetchGames();
+    refreshHighRatedShowcase();
+    refreshWatchLaterLivePrices();
   });
 
   dom.presetAddRub.addEventListener('click', () => {
@@ -7771,6 +9569,8 @@ function bindControls() {
       renderVpnCurrencyGrids();
       state.page = 1;
       fetchGames();
+      refreshHighRatedShowcase();
+      refreshWatchLaterLivePrices();
     }
   });
 
@@ -7786,6 +9586,8 @@ function bindControls() {
     renderVpnCurrencyGrids();
     state.page = 1;
     fetchGames();
+    refreshHighRatedShowcase();
+    refreshWatchLaterLivePrices();
   });
 
   dom.presetClear.addEventListener('click', () => {
@@ -7794,6 +9596,7 @@ function bindControls() {
     renderVpnCurrencyGrids();
     state.page = 1;
     fetchGames();
+    refreshHighRatedShowcase();
   });
 
   dom.vpnCurrencyFilter.addEventListener('input', () => {
@@ -7809,6 +9612,8 @@ function bindControls() {
     updateModeHintUi();
     state.page = 1;
     fetchGames();
+    refreshHighRatedShowcase();
+    refreshWatchLaterLivePrices();
   });
 
   for (const chip of dom.singleQuickChips) {
@@ -7822,6 +9627,8 @@ function bindControls() {
       updateModeHintUi();
       state.page = 1;
       fetchGames();
+      refreshHighRatedShowcase();
+      refreshWatchLaterLivePrices();
     });
   }
 
@@ -7861,7 +9668,7 @@ function bindControls() {
     dom.filterQ.focus();
   });
 
-  // 高評價推薦按鈕 & 統計卡快篩
+  // 高評價推薦按鈕、精選卡操作與統計卡快篩
   const toggleHighRated = () => {
     state.filters.highRated = !state.filters.highRated;
     syncHighRatedUi();
@@ -7872,6 +9679,20 @@ function bindControls() {
 
   dom.filterHighRatedBtn.addEventListener('click', toggleHighRated);
   dom.statHighRatedCard.addEventListener('click', toggleHighRated);
+
+  applyShowcaseOpenState(state.showcaseOpen);
+  dom.showcaseToggleBtn?.addEventListener('click', () => {
+    applyShowcaseOpenState(!state.showcaseOpen);
+  });
+  dom.showcaseViewAllBtn?.addEventListener('click', () => {
+    state.filters.highRated = true;
+    state.filters.onlyWatchLater = false;
+    syncHighRatedUi();
+    syncWatchLaterBadgeUi();
+    updateModeHintUi();
+    setSortAndFetch('value_score', 'desc');
+    dom.priceTable?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
 
   // 神價綜合推薦排序一鍵切換
   dom.sortValueScoreBtn.addEventListener('click', () => {
@@ -8067,17 +9888,24 @@ function bindControls() {
    ========================================================================== */
 
 async function bootstrap() {
+  state.watchLater = loadWatchLaterStore();
   applyTheme(state.theme);
   glassTooltip.bind();
   fxEngine.bind();
   bindSortableTable();
   bindDetailDialog();
   bindLuckyDialog();
+  bindWatchLaterDialog();
   bindControls();
+  syncWatchLaterBadgeUi();
 
   try {
     await fetchMeta();
-    await fetchGames();
+    await Promise.all([
+      fetchGames(),
+      refreshHighRatedShowcase(),
+      refreshWatchLaterLivePrices(),
+    ]);
   } catch (err) {
     showErrorBanner(err.message || '初始化失敗，請確認本機伺服器或靜態資料包是否可正常讀取。');
     renderEmptyTableState(
@@ -8093,6 +9921,10 @@ if (typeof globalThis !== 'undefined' && globalThis.__IG_TEST_MODE__) {
     DATA_ENGINE,
     CSV_COLUMNS,
     HIST_STATUS_CSV_LABELS,
+    WATCH_LATER_STORAGE_KEY,
+    WATCH_LATER_MAX_ITEMS,
+    WATCH_LATER_NOTE_MAX_LEN,
+    WATCH_LATER_CSV_COLUMNS,
     state,
     initStaticEngineFromPayloads,
     staticQueryGames,
@@ -8107,6 +9939,23 @@ if (typeof globalThis !== 'undefined' && globalThis.__IG_TEST_MODE__) {
     computePriceMetrics,
     staticQueryNeedsAllPrices,
     normalizeStaticQueryOptions,
+    safeWatchLaterHttpUrl,
+    sanitizeWatchLaterNote,
+    sanitizeWatchLaterEntry,
+    loadWatchLaterStore,
+    saveWatchLaterStore,
+    getWatchLaterIds,
+    isInWatchLater,
+    buildWatchLaterEntryFromGame,
+    addWatchLaterItem,
+    removeWatchLaterItem,
+    updateWatchLaterNote,
+    clearWatchLaterItems,
+    computeWatchLaterDiff,
+    computeWatchLaterSummary,
+    exportWatchLaterJsonPayload,
+    importWatchLaterJsonText,
+    buildWatchLaterCsvString,
   };
 } else {
   bootstrap();

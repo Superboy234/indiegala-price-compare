@@ -47,6 +47,7 @@
 - **修復發行商數字 ID 與 FTS5 全文檢索**：自動以 Steam 官方發行商取代 IndieGala RSS 中的純數字發行商 ID，並將英文原名、繁中譯名、發行商、開發商、商品 ID 與中文標籤全部納入 SQLite FTS5 全文檢索，直接搜尋 `Shiravune`、`Persona`、`拔作島` 或繁中譯名即可秒速命中。
 - **直達 SteamDB Packages 鎖區頁**：於清單列與詳情彈窗提供一鍵直達 `https://steamdb.info/app/<appid>/subs/`（非 Steam 或無效 AppID 自動回退至 SteamDB Packages 安全搜尋頁），快速核對 Steam CD Key 啟用區域與鎖區限制。
 - **4 組雙頭區間拉桿與兩層收折佈局**：主工具列保持極簡整齊並以可單項移除的條件膠囊（Active Filter Chips）呈現生效條件；可收折的「進階篩選」面板以 2×2 工整卡片網格收納 **4 組原生雙頭 `<input type="range">` 區間拉桿**——佔美區比例（`0%–150%`）、美區實價（`$0–$100+`）、Steam 好評率（`0%–100%`）與 Steam 評論數（15 檔非線性分段刻度），附快捷按鈕、開合狀態記憶與完整鍵盤無障礙支援。
+- **稍後觀看（Watch Later）待購清單與收藏基準價追蹤**：本機 API 與 GitHub Pages 靜態版雙模 100% 一致，使用 `localStorage`（`ig_watch_later_v1`，上限 500 款，支援同瀏覽器多分頁即時同步）保存待購遊戲與加入當下基準價；於主表操作列、高評價神價推薦卡片區、詳情彈窗與幸運挑選結果四處提供純 SVG 一鍵書籤切換（附微彈跳動效、Liquid Glass Toast 與小雪白貓互動），自動比對最新價格並標示「較收藏時再降 -XX%」與降價脈動翡翠提醒；原生液態玻璃彈窗內提供預估最低總價 vs 美區總原價（隨 USD/TWD 即時換算）、單行個人備註（120 字自動儲存）、JSON 備份與嚴格消毒合併匯入、清單 CSV 匯出、二段無阻塞清空，以及「**僅在主表顯示清單**」與全部篩選／排序／幸運挑選／CSV 匯出深度聯動。
 - **幸運挑選（Lucky Pick）與 CSV 匯出**：依照目前套用的所有篩選條件從篩選池隨機抽取推薦遊戲，附輪盤定格動畫與結果卡片，快速發掘低價好片；同時支援匯出帶 UTF-8 BOM 的 `indiegala_prices.csv`（Excel 直接開啟不亂碼）。
 - **Apple 26 Liquid Glass 液態玻璃視覺與純 SVG 美術**：以通透毛玻璃表面（`backdrop-filter` 搭配鏡面高光內外描邊與不支援環境降級實底）、圓潤膠囊幾何、彈性質感微互動與全局 Liquid Glass 氣泡 Tooltip 打造深淺雙主題介面；全站統一採用內嵌 SVG Sprite（零 emoji 取代主圖示、零外部圖檔／CDN），搭配等距幾何底紋與立體純 SVG 動態幾何背景（純 CSS GPU 合成動畫、切換背景分頁自動暫停）、指尖熱點精準對齊的水晶純 SVG 游標、極光軌跡、背景貓咪跟隨夥伴、中鍵自動捲動錨點與點擊星芒粒子回饋，支援一鍵切換開關、原生 `<dialog>` 游標防隱形保護並尊重 `prefers-reduced-motion` 與觸控裝置設定。
 
@@ -281,16 +282,18 @@ python build_static_site.py --db data/indiegala.db --out dist
 | `min_reviews` / `max_reviews` | int ≥ 0（可選） | Steam 評論數下限 / 上限（若下限 > 上限會自動交換正規化，非整數或負數回 `400`） |
 | `high_rated` | `1` / `true` | 高評價推薦（要求 Steam 好評率 ≥ 85% 且評論數 ≥ 100；若同時指定更高門檻取較嚴格者） |
 | `tags` | 逗號分隔正整數（可選） | 依 Steam `tag_id` 篩選遊戲類型（例如 `tags=3799,122`，多選採交集） |
+| `ids` | 逗號分隔商品 ID（可選，上限 500） | 限定僅查詢指定商品 ID 清單（供「稍後觀看」主表聯動與即時報價刷新使用）；明確傳 `ids=` 空值安全回傳 0 筆，超過 500 個 ID 回 `400 Bad Request` |
+| `watch_later_empty` | `1` / `true` | 標記空稍後觀看清單篩選，安全回傳 0 筆結果 |
 | `sort` | 預設 `ratio` | 排序欄位：`ratio`、`target_usd`、`save_usd`、`usd_final`、`usd_discount_pct`、`twd_final`、`title`、`review_pct`、`review_count`、`value_score`、`price_drop_pct` |
 | `order` | `asc` \| `desc`（預設 `asc`） | 遞增或遞減排序 |
 | `page` | int ≥ 1（預設 `1`） | 頁碼 |
-| `page_size` | int 1..200（預設 `50`） | 每頁筆數 |
+| `page_size` | int 1..500（預設 `50`） | 每頁筆數（上限 500，支援稍後觀看清單一次拉取最新報價） |
 
 ### `GET /api/games/<game_id>`
 回傳單一遊戲完整資料、內容類型標記（`is_dlc`、`parent_game_id`）、成人分級（`is_nsfw`）、資料來源標記（`data_source`）、歷史價格摘要與完整走勢物件 `price_history`（含 `tracked_days`、`latest_day`、`lo_usd`、`lo_cur`、`lo_date`、`us_lo`、`prev_usd` 與 `points: [{date, best_usd, best_cur, usd_final}]`）、Steam 繁中簡介（`short_desc_zh`）、完整類型標籤、SteamDB Packages 與 Steam 商店連結、禁售國清單（`not_available_regions`）、有庫存國清單（`region_stock_available`）以及全部幣別價格矩陣（依有庫存優先、折合 USD 由低到高排列）。找不到時回傳 `404`。
 
 ### `GET /api/lucky`
-依照與 `/api/games` 相同的篩選參數（含 `content_type`、`nsfw_mode`、`price_trend`、`min_ratio`、`max_ratio`、`min_usd`、`max_usd`、`on_sale`、`steam_only`、`tw_only`、`exclude_locked_sku`、`exclude_three_currency`、`min_positive_pct`、`max_positive_pct`、`min_reviews`、`max_reviews`、`high_rated`、`tags`）從符合條件的遊戲池中隨機抽選一款幸運遊戲：
+依照與 `/api/games` 相同的篩選參數（含 `ids`、`watch_later_empty`、`content_type`、`nsfw_mode`、`price_trend`、`min_ratio`、`max_ratio`、`min_usd`、`max_usd`、`on_sale`、`steam_only`、`tw_only`、`exclude_locked_sku`、`exclude_three_currency`、`min_positive_pct`、`max_positive_pct`、`min_reviews`、`max_reviews`、`high_rated`、`tags`）從符合條件的遊戲池中隨機抽選一款幸運遊戲：
 - 有命中時回傳 `200 OK` JSON：`{"pool_size": N, "picked": {...}, "reel": [...]}`（`reel` 最多包含 12 筆候選供前端輪盤滾動動畫使用）。
 - 篩選池為空時同樣回傳 `200 OK` JSON：`{"pool_size": 0, "picked": null, "reel": []}`，便於前端顯示友善空池提示。
 

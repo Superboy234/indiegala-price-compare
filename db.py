@@ -16,6 +16,7 @@ from currency_map import DEFAULT_SELECTED_CURRENCIES
 DEFAULT_DB_PATH: Path = Path(__file__).resolve().parent / "data" / "indiegala.db"
 
 EXPORT_MAX_ROWS: int = 20000
+MAX_GAME_IDS: int = 500
 
 _ALLOWED_MODES: frozenset[str] = frozenset({"multi", "single"})
 _ALLOWED_ORDERS: frozenset[str] = frozenset({"asc", "desc"})
@@ -838,6 +839,29 @@ def _normalize_tags_param(
     return result
 
 
+def _normalize_game_ids_param(
+    game_ids: Iterable[str] | str | None,
+) -> list[str] | None:
+    if game_ids is None:
+        return None
+    if isinstance(game_ids, str):
+        raw_items: Iterable[Any] = game_ids.split(",")
+    else:
+        raw_items = game_ids
+    seen: set[str] = set()
+    result: list[str] = []
+    for item in raw_items:
+        gid = str(item or "").strip()
+        if gid and gid not in seen:
+            seen.add(gid)
+            result.append(gid)
+    if len(result) > MAX_GAME_IDS:
+        raise ValueError(
+            f"game_ids 數量不可超過 {MAX_GAME_IDS} 筆（目前 {len(result)} 筆）"
+        )
+    return result
+
+
 def _build_fts_match(q: str) -> str | None:
     tokens = _FTS_TOKEN_RE.findall(q)
     if not tokens:
@@ -946,6 +970,7 @@ def _build_games_query(
     nsfw_mode: str = "all",
     price_trend: str = "all",
     tags: Iterable[int | str] | str | None = None,
+    game_ids: Iterable[str] | str | None = None,
     sort: str = "ratio",
     order: str = "asc",
     include_short_desc: bool = False,
@@ -979,6 +1004,7 @@ def _build_games_query(
     norm_currency = (currency or "UAH").strip().upper()
     norm_currencies = _normalize_currencies_param(currencies)
     norm_tags = _normalize_tags_param(tags)
+    norm_game_ids = _normalize_game_ids_param(game_ids)
 
     # 區間上下限防呆正規化
     eff_min_ratio = float(min_ratio) if min_ratio is not None else None
@@ -1002,6 +1028,14 @@ def _build_games_query(
     # 先收集所有純 games 層級篩選條件，供自訂多幣別模式先行以 filtered_games CTE 縮減候選集
     game_where_clauses: list[str] = []
     game_params: list[Any] = []
+
+    if norm_game_ids is not None:
+        if not norm_game_ids:
+            game_where_clauses.append("1 = 0")
+        else:
+            id_placeholders = ",".join("?" for _ in norm_game_ids)
+            game_where_clauses.append(f"g.id IN ({id_placeholders})")
+            game_params.extend(norm_game_ids)
 
     # 關鍵字檢索（ASCII 走 FTS5 + 主鍵覆蓋索引極速路徑；含 CJK 等非 ASCII 同步支援中文字串任意子字串命中）
     q_clean = (q or "").strip()
@@ -1379,6 +1413,7 @@ def query_games(
     nsfw_mode: str = "all",
     price_trend: str = "all",
     tags: Iterable[int | str] | str | None = None,
+    game_ids: Iterable[str] | str | None = None,
     sort: str = "ratio",
     order: str = "asc",
     page: int = 1,
@@ -1386,7 +1421,7 @@ def query_games(
 ) -> dict[str, Any]:
     """分頁查詢跨區比價遊戲清單。"""
     norm_page = max(1, int(page))
-    norm_page_size = max(1, min(200, int(page_size)))
+    norm_page_size = max(1, min(MAX_GAME_IDS, int(page_size)))
     offset = (norm_page - 1) * norm_page_size
 
     _, window_sql, count_sql, params, order_by_sql = _build_games_query(
@@ -1412,6 +1447,7 @@ def query_games(
         nsfw_mode=nsfw_mode,
         price_trend=price_trend,
         tags=tags,
+        game_ids=game_ids,
         sort=sort,
         order=order,
     )
@@ -1470,6 +1506,7 @@ def pick_lucky_game(
         nsfw_mode=filters.get("nsfw_mode", "all"),
         price_trend=filters.get("price_trend", "all"),
         tags=filters.get("tags"),
+        game_ids=filters.get("game_ids"),
         sort="ratio",
         order="asc",
         include_short_desc=True,
@@ -1719,6 +1756,7 @@ def iter_export_rows(
         nsfw_mode=filters.get("nsfw_mode", "all"),
         price_trend=filters.get("price_trend", "all"),
         tags=filters.get("tags"),
+        game_ids=filters.get("game_ids"),
         sort=filters.get("sort", "ratio"),
         order=filters.get("order", "asc"),
     )

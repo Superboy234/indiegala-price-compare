@@ -37,6 +37,7 @@ from db import (  # noqa: E402
     ALLOWED_PRICE_TRENDS,
     ALLOWED_SORTS,
     DEFAULT_DB_PATH,
+    MAX_GAME_IDS,
     get_connection,
     get_game_detail,
     get_meta,
@@ -247,6 +248,29 @@ def _parse_tags(params: dict[str, list[str]]) -> list[int] | None:
     return result or None
 
 
+def _parse_game_ids(params: dict[str, list[str]]) -> list[str] | None:
+    watch_later_empty = _parse_bool(params, "watch_later_empty")
+    has_ids_param = "ids" in params
+    if not has_ids_param and not watch_later_empty:
+        return None
+
+    seen: set[str] = set()
+    result: list[str] = []
+    for chunk in params.get("ids") or []:
+        for item in chunk.split(","):
+            gid = item.strip()
+            if gid and gid not in seen:
+                seen.add(gid)
+                result.append(gid)
+                if len(result) > MAX_GAME_IDS:
+                    raise BadRequestError(
+                        f"參數 ids 數量不可超過 {MAX_GAME_IDS} 筆，請縮減稍後觀看清單後再試"
+                    )
+    if watch_later_empty:
+        return []
+    return result
+
+
 def parse_common_filters(params: dict[str, list[str]]) -> dict[str, Any]:
     """解析 /api/games、/api/export.csv 與 /api/lucky 共用的篩選參數。"""
     mode = _first_param(params, "mode", "multi").strip().lower() or "multi"
@@ -315,6 +339,7 @@ def parse_common_filters(params: dict[str, list[str]]) -> dict[str, Any]:
 
     high_rated = _parse_bool(params, "high_rated")
     tags = _parse_tags(params)
+    game_ids = _parse_game_ids(params)
 
     return {
         "mode": mode,
@@ -339,6 +364,7 @@ def parse_common_filters(params: dict[str, list[str]]) -> dict[str, Any]:
         "price_trend": price_trend,
         "high_rated": high_rated,
         "tags": tags,
+        "game_ids": game_ids,
     }
 
 
@@ -723,7 +749,7 @@ class PriceCompareHandler(BaseHTTPRequestHandler):
         params = parse_qs(query_string, keep_blank_values=True)
         filters = parse_game_filters(params)
         page = _parse_int(params, "page", 1, minimum=1)
-        page_size = _parse_int(params, "page_size", 50, minimum=1, maximum=200)
+        page_size = _parse_int(params, "page_size", 50, minimum=1, maximum=MAX_GAME_IDS)
 
         with open_db(self.server.db_path) as conn:
             data = query_games(conn, **filters, page=page, page_size=page_size)
