@@ -10,6 +10,37 @@
  * - 支援 Invoker Commands API (command="--sort") 與 <dialog closedby="any"> 及雙重 fallback
  */
 
+import {
+  SUPPORTED_LANGS,
+  LANG_META,
+  LANG_STORAGE_KEY,
+  USER_REGION_STORAGE_KEY,
+  MAJOR_REGIONS,
+  TIMEZONE_TO_REGION,
+  TAG_I18N,
+  STEAM_REVIEW_I18N,
+  MESSAGES,
+  normalizeLang,
+  detectLang,
+  initLang,
+  getLang,
+  setLang,
+  getIntlLocale,
+  shouldPreferZhTitle,
+  t,
+  getRegionInfoByCountry,
+  getRegionInfoByCurrency,
+  getRegionName,
+  getRegionShortName,
+  getLocalizedCurrencyName,
+  getLocalizedTagName,
+  getLocalizedSteamReviewLabel,
+  detectUserRegion,
+  getSavedUserRegionSetting,
+  saveUserRegionSetting,
+  applyDomI18n,
+} from './i18n.js';
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 const STATIC_LINK_PREFIX = 'https://www.indiegala.com/store/game/';
@@ -114,7 +145,74 @@ const SORT_LABELS = Object.freeze({
   ratio: '佔美區 %',
   save_usd: '省下金額',
   twd_final: '台區實價',
+  home_final: '本地實價',
 });
+
+function getSortLabel(sortKey) {
+  switch (sortKey) {
+    case 'title':
+      return t('table.colGame');
+    case 'review_pct':
+      return t('table.colReview');
+    case 'review_count':
+      return t('sliders.reviewsTitle');
+    case 'value_score':
+      return t('controls.valueSortBtn');
+    case 'price_drop_pct':
+      return t('table.sortOptDrop');
+    case 'usd_final':
+      return t('table.colUsd');
+    case 'usd_discount_pct':
+      return t('table.colDiscount');
+    case 'target_usd':
+      return isLocalDisplayActive()
+        ? t('table.colBaseLocal', { currency: getHomeCurrencyCode() })
+        : t('table.colBaseUsd');
+    case 'ratio':
+      return t('table.colRatio');
+    case 'save_usd':
+      return t('table.colSave');
+    case 'twd_final':
+    case 'home_final':
+      return t('table.colHomePrice', {
+        regionShort: getRegionShortName(state.userRegion.country),
+      });
+    default:
+      return SORT_LABELS[sortKey] || sortKey;
+  }
+}
+
+function getPriceTrendLabel(trendKey) {
+  switch (trendKey) {
+    case 'any_drop':
+      return t('histBadge.trendAnyDrop');
+    case 'new_low':
+      return t('histBadge.trendNewLow');
+    case 'dropped':
+      return t('histBadge.trendDropped');
+    case 'at_low':
+      return t('histBadge.trendAtLow');
+    default:
+      return PRICE_TREND_LABELS[trendKey] || trendKey;
+  }
+}
+
+function getHistStatusCsvLabel(statusCode) {
+  switch (statusCode) {
+    case 'new_low':
+      return t('histBadge.csvNewLow');
+    case 'dropped':
+      return t('histBadge.csvDropped');
+    case 'at_low':
+      return t('histBadge.csvAtLow');
+    case 'normal':
+      return t('histBadge.csvNormal');
+    case 'baseline':
+      return t('histBadge.csvBaseline');
+    default:
+      return HIST_STATUS_CSV_LABELS[statusCode] || statusCode;
+  }
+}
 
 const DEFAULT_DESC_SORTS = new Set([
   'save_usd',
@@ -313,9 +411,16 @@ function toFiniteNumber(val) {
   return Number.isFinite(num) ? num : null;
 }
 
+const intFormattersCache = new Map();
+
 function formatInt(val) {
   const num = toFiniteNumber(val);
-  return num === null ? '—' : intFormatter.format(Math.round(num));
+  if (num === null) return '—';
+  const loc = getIntlLocale();
+  if (!intFormattersCache.has(loc)) {
+    intFormattersCache.set(loc, new Intl.NumberFormat(loc));
+  }
+  return intFormattersCache.get(loc).format(Math.round(num));
 }
 
 function formatCompactCount(val) {
@@ -330,7 +435,7 @@ function formatCompactCount(val) {
 function formatReviewStop(idx) {
   const safeIdx = Math.max(0, Math.min(REVIEW_SLIDER_MAX, Math.round(idx)));
   const val = REVIEW_STOPS[safeIdx];
-  if (val === null) return '不限';
+  if (val === null) return t('sliders.unlimited');
   if (val >= 1000) return `${val / 1000}k`;
   return String(val);
 }
@@ -355,6 +460,68 @@ function formatTwdExact(twdVal) {
   const num = toFiniteNumber(twdVal);
   if (num === null) return '—';
   return `NT$${twdFlexFormatter.format(num)}`;
+}
+
+function getHomeCurrencyCode() {
+  return String(state.userRegion?.currency || 'TWD').toUpperCase();
+}
+
+function getHomeCountryCode() {
+  return String(state.userRegion?.country || 'TW').toUpperCase();
+}
+
+function getHomeCurrencyMeta() {
+  const code = getHomeCurrencyCode();
+  const fromMap = state.currencyMap.get(code);
+  if (fromMap) return fromMap;
+  const fromMajor = getRegionInfoByCurrency(code);
+  return {
+    currency: code,
+    symbol: fromMajor?.symbol || code,
+    decimals: Number.isInteger(fromMajor?.decimals) ? fromMajor.decimals : 2,
+    usd_rate: code === 'TWD' ? toFiniteNumber(state.meta?.twd_rate) : code === 'USD' ? 1.0 : null,
+  };
+}
+
+function getHomeCurrencyRate() {
+  const code = getHomeCurrencyCode();
+  if (code === 'USD') return 1.0;
+  const meta = getHomeCurrencyMeta();
+  const rate = toFiniteNumber(meta?.usd_rate);
+  if (rate !== null && rate > 0) return rate;
+  if (code === 'TWD') {
+    const fallback = toFiniteNumber(state.meta?.twd_rate);
+    if (fallback !== null && fallback > 0) return fallback;
+  }
+  return null;
+}
+
+function isLocalDisplayActive() {
+  if (state.displayCurrency === 'USD') return false;
+  const code = getHomeCurrencyCode();
+  if (code === 'USD') return false;
+  const rate = getHomeCurrencyRate();
+  return rate !== null && rate > 0;
+}
+
+function formatHomeConverted(usdVal) {
+  const num = toFiniteNumber(usdVal);
+  const rate = getHomeCurrencyRate();
+  if (num === null || rate === null || rate <= 0) return null;
+  const meta = getHomeCurrencyMeta();
+  const code = getHomeCurrencyCode();
+  const converted = num * rate;
+  const sign = converted < 0 ? '-' : '';
+  const absVal = Math.abs(converted);
+  const decimals = Number.isInteger(meta.decimals) ? meta.decimals : 2;
+  const displayVal = decimals === 0 ? Math.round(absVal) : absVal;
+  return `${sign}${formatLocalAmount(displayVal, meta.symbol, decimals, code)}`;
+}
+
+function formatHomeZero() {
+  const meta = getHomeCurrencyMeta();
+  const code = getHomeCurrencyCode();
+  return formatLocalAmount(0, meta.symbol, meta.decimals, code);
 }
 
 function formatLocalAmount(val, symbol, decimals, currencyCode) {
@@ -395,6 +562,7 @@ function formatRatioPercent(ratio) {
 }
 
 function hasDistinctZhTitle(item) {
+  if (!shouldPreferZhTitle()) return false;
   const zh = String(item?.title_zh || '').trim();
   const orig = String(item?.title || '').trim();
   if (!zh) return false;
@@ -412,7 +580,7 @@ function formatTimestamp(raw) {
   if (Number.isNaN(parsed.getTime())) {
     return String(raw);
   }
-  return parsed.toLocaleString('zh-TW', {
+  return parsed.toLocaleString(getIntlLocale(), {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
@@ -427,14 +595,14 @@ function formatCountdown(raw) {
   const target = new Date(raw);
   if (Number.isNaN(target.getTime())) return null;
   const diffMs = target.getTime() - Date.now();
-  if (diffMs <= 0) return '已到期';
+  if (diffMs <= 0) return t('countdown.expired');
   const totalMinutes = Math.floor(diffMs / 60000);
   const days = Math.floor(totalMinutes / 1440);
   const hours = Math.floor((totalMinutes % 1440) / 60);
   const minutes = totalMinutes % 60;
-  if (days > 0) return `剩 ${days} 天 ${hours} 小時`;
-  if (hours > 0) return `剩 ${hours} 小時 ${minutes} 分`;
-  return `剩 ${Math.max(1, minutes)} 分鐘`;
+  if (days > 0) return t('countdown.daysHours', { days, hours });
+  if (hours > 0) return t('countdown.hoursMins', { hours, mins: minutes });
+  return t('countdown.mins', { mins: Math.max(1, minutes) });
 }
 
 function parsePlatforms(raw) {
@@ -473,15 +641,15 @@ function formatDrmLabel(drm) {
   return clean;
 }
 
-const SKU_LOCK_LABELS = Object.freeze({
-  US_SKU: 'US 鎖區 SKU',
-  EU_SKU: 'EU 鎖區 SKU',
-  LATAM_SKU: 'LATAM 鎖區 SKU',
-  EMEA_SKU: 'EMEA 鎖區 SKU',
-  JP_SKU: 'JP 鎖區 SKU',
-  RU_SKU: 'RU/CIS 鎖區 SKU',
-  CN_SKU: 'CN 鎖區 SKU',
-  ROW_SKU: 'ROW 鎖區 SKU',
+const SKU_LOCK_REGIONS = Object.freeze({
+  US_SKU: 'US',
+  EU_SKU: 'EU',
+  LATAM_SKU: 'LATAM',
+  EMEA_SKU: 'EMEA',
+  JP_SKU: 'JP',
+  RU_SKU: 'RU/CIS',
+  CN_SKU: 'CN',
+  ROW_SKU: 'ROW',
 });
 
 function parseRegionLockHint(rawHint) {
@@ -492,17 +660,18 @@ function parseRegionLockHint(rawHint) {
   if (code === 'RESTRICTED') {
     return {
       level: 'restricted',
-      badgeText: '部分限區',
-      detailText: '此商品有部分國家／地區禁售（RESTRICTED），請展開下方禁售清單或前往 SteamDB Packages 確認可啟用地區。',
+      badgeText: t('lock.restrictedBadge'),
+      detailText: t('lock.restrictedDetail'),
     };
   }
-  const readable =
-    SKU_LOCK_LABELS[code] ||
-    (code.endsWith('_SKU') ? `${code.replace(/_SKU$/, '')} 鎖區 SKU` : `鎖區提示（${code}）`);
+  const regionTag = SKU_LOCK_REGIONS[code] || (code.endsWith('_SKU') ? code.replace(/_SKU$/, '') : '');
+  const readable = regionTag
+    ? t('lock.skuBadge', { region: regionTag })
+    : t('lock.genericBadge', { code });
   return {
     level: 'sku',
     badgeText: readable,
-    detailText: `疑似特定區域鎖定版本（${readable}，代碼：${code}），購買與啟用前請務必前往 SteamDB Packages 確認 CD Key 鎖區規則。`,
+    detailText: t('lock.skuDetail', { label: readable, code }),
   };
 }
 
@@ -517,8 +686,8 @@ function isDlcItem(item) {
 function buildDlcBadgeNode(item) {
   const parentId = String(item?.parent_game_id || '').trim();
   const tip = parentId
-    ? `DLC 擴充內容（對應母遊戲 ID：#${parentId}）`
-    : 'DLC 擴充內容／季票／原聲帶（需搭配遊戲本體）';
+    ? t('table.badgeDlcParentTip', { parentId })
+    : t('table.badgeDlcTip');
   return el('span', {
     className: 'badge badge-dlc',
     'data-tooltip': tip,
@@ -537,7 +706,7 @@ function isNsfwItem(item) {
 function buildNsfwBadgeNode() {
   return el('span', {
     className: 'badge badge-nsfw',
-    'data-tip': '成人向 / NSFW 內容',
+    'data-tip': t('table.badgeNsfwTip'),
     text: '18+',
   });
 }
@@ -550,13 +719,13 @@ function buildHistStatusTooltip(item) {
   const dropPct = toFiniteNumber(item?.price_drop_pct) || 0;
   const parts = [];
   if (lowUsd !== null) {
-    const curTag = lowCur ? `（${lowCur}${lowDate ? ` · ${lowDate}` : ''}）` : lowDate ? `（${lowDate}）` : '';
-    parts.push(`歷史最低：${formatUsd(lowUsd)}${curTag}`);
+    const meta = lowCur ? ` (${lowCur}${lowDate ? ` · ${lowDate}` : ''})` : lowDate ? ` (${lowDate})` : '';
+    parts.push(t('histBadge.tipLow', { usd: formatUsd(lowUsd), meta }));
   }
   if (dropUsd >= 0.005 || dropPct >= 0.5) {
-    parts.push(`較前日降 ${formatUsd(dropUsd)}（-${Math.round(dropPct)}%）`);
+    parts.push(t('histBadge.tipDrop', { usd: formatUsd(dropUsd), pct: Math.round(dropPct) }));
   }
-  return parts.join('｜') || '歷史價格低點追蹤標記';
+  return parts.join(' | ') || t('histBadge.tipFallback');
 }
 
 function buildHistStatusBadgeNode(item) {
@@ -565,7 +734,7 @@ function buildHistStatusBadgeNode(item) {
   const tip = buildHistStatusTooltip(item);
 
   if (status === 'new_low') {
-    const label = dropPct >= 1 ? `新史低 -${Math.round(dropPct)}%` : '新史低';
+    const label = dropPct >= 1 ? t('histBadge.newLowPct', { pct: Math.round(dropPct) }) : t('histBadge.newLow');
     return el(
       'span',
       {
@@ -577,7 +746,7 @@ function buildHistStatusBadgeNode(item) {
     );
   }
   if (status === 'dropped') {
-    const label = dropPct >= 1 ? `-${Math.round(dropPct)}%` : '今日降價';
+    const label = dropPct >= 1 ? `-${Math.round(dropPct)}%` : t('histBadge.dropped');
     return el(
       'span',
       {
@@ -596,7 +765,7 @@ function buildHistStatusBadgeNode(item) {
         'data-tip': tip,
       },
       svgIcon('ig-icon-diamond', { width: 11, height: 11 }),
-      el('span', { text: '平史低' })
+      el('span', { text: t('histBadge.atLow') })
     );
   }
   return null;
@@ -726,9 +895,26 @@ function resolveInitialFxEnabled() {
    應用程式狀態與 DOM 參照
    ========================================================================== */
 
+function resolveInitialUserRegionState() {
+  const setting = getSavedUserRegionSetting();
+  if (setting !== 'auto') {
+    return detectUserRegion({ savedRegion: setting });
+  }
+  if (typeof globalThis !== 'undefined' && globalThis.__IG_TEST_MODE__) {
+    return { country: 'TW', currency: 'TWD', source: 'fallback', manual: false };
+  }
+  return detectUserRegion({ savedRegion: 'auto' });
+}
+
 const state = {
+  lang: getLang(),
+  userRegionSetting: getSavedUserRegionSetting(),
+  userRegion: resolveInitialUserRegionState(),
   theme: readStorage(STORAGE_KEYS.theme, 'auto'),
-  displayCurrency: readStorage(STORAGE_KEYS.displayCurrency, 'USD') === 'TWD' ? 'TWD' : 'USD',
+  displayCurrency: (() => {
+    const saved = String(readStorage(STORAGE_KEYS.displayCurrency, 'USD') || 'USD').toUpperCase();
+    return saved === 'LOCAL' || saved === 'TWD' ? 'LOCAL' : 'USD';
+  })(),
   mode: readStorage(STORAGE_KEYS.mode, 'multi') === 'single' ? 'single' : 'multi',
   singleCurrency: (readStorage(STORAGE_KEYS.singleCurrency, 'UAH') || 'UAH').toUpperCase(),
   fxEnabled: resolveInitialFxEnabled(),
@@ -814,7 +1000,12 @@ const dom = {
 
   // 頂部列
   metaTimestamps: document.getElementById('meta-timestamps'),
+  fxRateBadge: document.getElementById('fx-rate-badge'),
   fxRateValue: document.getElementById('fx-rate-value'),
+  langSelect: document.getElementById('lang-select'),
+  userRegionSelect: document.getElementById('user-region-select'),
+  displayCurrencyGroup: document.getElementById('display-currency-group'),
+  displayCurrencyLocalBtn: document.getElementById('display-currency-local-btn'),
   footerBuildInfo: document.getElementById('footer-build-info'),
   btnWatchLater: document.getElementById('btn-watch-later'),
   watchLaterBtnIconUse: document.getElementById('watch-later-btn-icon-use'),
@@ -865,6 +1056,8 @@ const dom = {
   filterHighRatedBtn: document.getElementById('filter-high-rated-btn'),
   filterOnSale: document.getElementById('filter-on-sale'),
   filterSteamOnly: document.getElementById('filter-steam-only'),
+  filterHomeOnlyLabel: document.getElementById('filter-home-only-label'),
+  filterHomeOnlyText: document.getElementById('filter-home-only-text'),
   filterTwOnly: document.getElementById('filter-tw-only'),
   sortValueScoreBtn: document.getElementById('sort-value-score-btn'),
 
@@ -942,6 +1135,7 @@ const dom = {
   tableLoadingPill: document.getElementById('table-loading-pill'),
   valueSortPill: document.getElementById('value-sort-pill'),
   quickSortSelect: document.getElementById('quick-sort-select'),
+  sortOptHomeFinal: document.getElementById('sort-opt-home-final'),
   pageSizeSelect: document.getElementById('page-size-select'),
   pagerTop: document.getElementById('pager-top'),
   pagerBottom: document.getElementById('pager-bottom'),
@@ -955,6 +1149,7 @@ const dom = {
   priceTbody: document.getElementById('price-tbody'),
   targetColLabel: document.getElementById('target-col-label'),
   baseColLabel: document.getElementById('base-col-label'),
+  homeColLabel: document.getElementById('home-col-label'),
 
   // 詳情彈窗
   detailDialog: document.getElementById('detail-dialog'),
@@ -979,6 +1174,7 @@ const dom = {
   detailSteamDesc: document.getElementById('detail-steam-desc'),
   detailUsdPrice: document.getElementById('detail-usd-price'),
   detailUsdSub: document.getElementById('detail-usd-sub'),
+  detailHomeKpiLabel: document.getElementById('detail-home-kpi-label'),
   detailTwPrice: document.getElementById('detail-tw-price'),
   detailTwSub: document.getElementById('detail-tw-sub'),
   detailSaleStatus: document.getElementById('detail-sale-status'),
@@ -3018,10 +3214,213 @@ function applyTheme(choice) {
   }
 }
 
-function applyDisplayCurrency(currency) {
-  const valid = currency === 'TWD' ? 'TWD' : 'USD';
+function renderUserRegionOptions() {
+  if (!dom.userRegionSelect) return;
+  const autoDetected = detectUserRegion({ savedRegion: 'auto' });
+  const autoRegionName = getRegionName(autoDetected.country);
+  const frag = document.createDocumentFragment();
+  frag.append(
+    el('option', {
+      value: 'auto',
+      text: t('topbar.regionAutoOption', {
+        name: autoRegionName,
+        currency: autoDetected.currency,
+      }),
+    })
+  );
+  for (const reg of MAJOR_REGIONS) {
+    frag.append(
+      el('option', {
+        value: reg.country,
+        text: t('topbar.regionOption', {
+          name: getRegionName(reg.country),
+          currency: reg.currency,
+        }),
+      })
+    );
+  }
+  dom.userRegionSelect.replaceChildren(frag);
+  dom.userRegionSelect.value = state.userRegionSetting || 'auto';
+}
+
+function syncPageSizeOptionsUi() {
+  if (!dom.pageSizeSelect) return;
+  for (const opt of Array.from(dom.pageSizeSelect.options)) {
+    const num = Number(opt.value);
+    if (Number.isFinite(num) && num > 0) {
+      opt.textContent = t('table.perPageOpt', { count: num });
+    }
+  }
+}
+
+function syncUserRegionUi() {
+  const homeCountry = getHomeCountryCode();
+  const homeCurrency = getHomeCurrencyCode();
+  const regionName = getRegionName(homeCountry);
+  const regionShort = getRegionShortName(homeCountry);
+  const curName = getLocalizedCurrencyName(
+    homeCurrency,
+    state.currencyMap.get(homeCurrency)?.name_zh || ''
+  );
+
+  // 1. 表頭本地實價欄與排序選單
+  if (dom.homeColLabel) {
+    dom.homeColLabel.textContent = t('table.colHomePrice', { regionShort });
+  }
+  if (dom.sortOptHomeFinal) {
+    dom.sortOptHomeFinal.textContent = t('table.sortOptHomeFinal', { regionShort });
+  }
+
+  // 2. 快捷開關：「{region}可售」與 tooltip
+  if (dom.filterHomeOnlyText) {
+    dom.filterHomeOnlyText.textContent = t('controls.homeAvailBtn', { region: regionName });
+  }
+  if (dom.filterHomeOnlyLabel) {
+    const tip = t('controls.homeAvailBtnTip', { region: regionName, country: homeCountry });
+    dom.filterHomeOnlyLabel.setAttribute('data-tooltip', tip);
+    dom.filterHomeOnlyLabel.setAttribute('data-tip', tip);
+  }
+
+  // 3. 右上角顯示幣別切換（USD ↔ 本地幣別；本地即 USD 時隱藏第二鈕）
+  const isUsdHome = homeCurrency === 'USD';
+  if (dom.displayCurrencyLocalBtn) {
+    dom.displayCurrencyLocalBtn.hidden = isUsdHome;
+    dom.displayCurrencyLocalBtn.textContent = homeCurrency;
+    const localTip = t('topbar.displayCurrencyLocalTip', {
+      name: curName,
+      currency: homeCurrency,
+    });
+    dom.displayCurrencyLocalBtn.setAttribute('data-tooltip', localTip);
+    dom.displayCurrencyLocalBtn.setAttribute('data-tip', localTip);
+  }
+  if (isUsdHome && state.displayCurrency !== 'USD') {
+    state.displayCurrency = 'USD';
+  }
+
+  // 4. 頂欄即時匯率膠囊（USD → 本地幣別）
+  const rate = getHomeCurrencyRate();
+  if (dom.fxRateValue) {
+    if (isUsdHome) {
+      dom.fxRateValue.textContent = t('topbar.fxValueUsd');
+    } else if (rate !== null && rate > 0) {
+      const rateFmt = rate >= 100 ? rate.toFixed(1) : rate >= 10 ? rate.toFixed(2) : rate.toFixed(3);
+      dom.fxRateValue.textContent = t('topbar.fxValue', { rate: rateFmt, currency: homeCurrency });
+    } else {
+      dom.fxRateValue.textContent = t('topbar.fxValueMissing', { currency: homeCurrency });
+    }
+  }
+  if (dom.fxRateBadge) {
+    const fxTip = isUsdHome
+      ? t('topbar.fxTipUsd')
+      : t('topbar.fxTip', { currency: homeCurrency, name: curName });
+    dom.fxRateBadge.setAttribute('data-tooltip', fxTip);
+    dom.fxRateBadge.setAttribute('data-tip', fxTip);
+  }
+
+  // 5. 詳情彈窗 KPI 第 2 格標題
+  if (dom.detailHomeKpiLabel) {
+    dom.detailHomeKpiLabel.textContent = t('detail.kpiHomeTitle', { region: regionName });
+  }
+}
+
+function applyUserRegion(countryOrAuto, { persist = true, shouldFetch = true } = {}) {
+  const normalizedSetting = persist
+    ? saveUserRegionSetting(countryOrAuto)
+    : (() => {
+        const clean = String(countryOrAuto || 'auto').trim().toUpperCase();
+        if (!clean || clean === 'AUTO') return 'auto';
+        const byCc = getRegionInfoByCountry(clean);
+        if (byCc) return byCc.country;
+        const byCur = getRegionInfoByCurrency(clean);
+        return byCur ? byCur.country : 'auto';
+      })();
+
+  state.userRegionSetting = normalizedSetting;
+  state.userRegion =
+    normalizedSetting === 'auto'
+      ? detectUserRegion({ savedRegion: 'auto' })
+      : detectUserRegion({ savedRegion: normalizedSetting });
+
+  if (dom.userRegionSelect) {
+    dom.userRegionSelect.value = state.userRegionSetting;
+  }
+
+  syncUserRegionUi();
+  applyDisplayCurrency(state.displayCurrency, { persist: false });
+  syncActiveFiltersUi();
+
+  if (state.currentDetail && dom.detailDialog?.open) {
+    renderGameDetail(state.currentDetail);
+  }
+  if (shouldFetch && DATA_ENGINE.mode) {
+    state.page = 1;
+    fetchGames();
+  }
+}
+
+function applyLang(nextLang, { persist = true, rerender = true } = {}) {
+  const valid = setLang(nextLang, { persist });
+  state.lang = valid;
+  if (dom.langSelect) {
+    dom.langSelect.value = valid;
+  }
+  applyDomI18n(document, valid);
+  syncPageSizeOptionsUi();
+  renderUserRegionOptions();
+  syncUserRegionUi();
+
+  if (!rerender) return;
+
+  if (state.meta) {
+    renderMetaSummary();
+  }
+  if (state.currencies.length > 0) {
+    renderVpnCurrencyGrids();
+    renderSingleCurrencyOptions();
+  }
+  renderCategoryPills();
+  syncRatioSliderUi();
+  syncUsdSliderUi();
+  syncPositiveSliderUi();
+  syncReviewsSliderUi();
+  syncActiveFiltersUi();
+  updateModeHintUi();
+  syncWatchLaterBadgeUi();
+  applyShowcaseOpenState(state.showcaseOpen);
+  applyDisplayCurrency(state.displayCurrency, { persist: false });
+
+  if (state.lastResponse) {
+    renderTableRows(state.lastResponse.items || []);
+    renderPagination(
+      Number(state.lastResponse.total) || 0,
+      Number(state.lastResponse.page) || 1,
+      Number(state.lastResponse.page_size) || state.pageSize,
+      Number(state.lastResponse.total_pages) || 0
+    );
+  }
+  if (state.showcaseItems.length > 0) {
+    renderHighRatedShowcase();
+  }
+  if (state.currentDetail && dom.detailDialog?.open) {
+    renderGameDetail(state.currentDetail);
+  }
+  if (state.currentLuckyItem && dom.luckyDialog?.open) {
+    renderLuckyResultCard(state.currentLuckyItem);
+  }
+  if (dom.watchLaterDialog?.open) {
+    renderWatchLaterDialog();
+  }
+}
+
+function applyDisplayCurrency(currency, { persist = true } = {}) {
+  const raw = String(currency || 'USD').toUpperCase();
+  const wantLocal = raw === 'LOCAL' || raw === 'TWD';
+  const homeCurrency = getHomeCurrencyCode();
+  const valid = wantLocal && homeCurrency !== 'USD' ? 'LOCAL' : 'USD';
   state.displayCurrency = valid;
-  writeStorage(STORAGE_KEYS.displayCurrency, valid);
+  if (persist) {
+    writeStorage(STORAGE_KEYS.displayCurrency, valid);
+  }
 
   for (const btn of dom.displayCurrencyButtons) {
     const active = btn.dataset.displayCurrency === valid;
@@ -3029,18 +3428,26 @@ function applyDisplayCurrency(currency) {
     btn.setAttribute('aria-pressed', String(active));
   }
 
-  const hasTwdRate = toFiniteNumber(state.meta?.twd_rate) > 0;
-  dom.baseColLabel.textContent = valid === 'TWD' && hasTwdRate ? '折合 TWD' : '折合 USD';
-  dom.matrixBaseCol.textContent = valid === 'TWD' && hasTwdRate ? '折合 TWD / USD' : '折合 USD';
+  const showLocal = isLocalDisplayActive();
+  if (dom.baseColLabel) {
+    dom.baseColLabel.textContent = showLocal
+      ? t('table.colBaseLocal', { currency: homeCurrency })
+      : t('table.colBaseUsd');
+  }
+  if (dom.matrixBaseCol) {
+    dom.matrixBaseCol.textContent = showLocal
+      ? t('detail.matrixColBaseLocal', { currency: homeCurrency })
+      : t('detail.matrixColBaseUsd');
+  }
 
   if (state.lastResponse) {
     renderTableRows(state.lastResponse.items || []);
   }
-  if (state.currentDetail && dom.detailDialog.open) {
+  if (state.currentDetail && dom.detailDialog?.open) {
     renderDetailPriceHistory(state.currentDetail);
     renderDetailMatrix();
   }
-  if (state.currentLuckyItem && dom.luckyDialog.open) {
+  if (state.currentLuckyItem && dom.luckyDialog?.open) {
     renderLuckyResultCard(state.currentLuckyItem);
   }
   if (state.showcaseItems.length > 0) {
@@ -3140,7 +3547,7 @@ function syncRatioSliderUi(activeThumb = null) {
   dom.ratioMaxRange.value = String(maxVal);
 
   const minLabel = `${minVal}%`;
-  const maxLabel = maxVal >= RATIO_SLIDER_MAX ? '不限' : `${maxVal}%`;
+  const maxLabel = maxVal >= RATIO_SLIDER_MAX ? t('sliders.unlimited') : `${maxVal}%`;
   dom.ratioMinRange.setAttribute('aria-valuetext', minLabel);
   dom.ratioMaxRange.setAttribute('aria-valuetext', maxLabel);
   dom.ratioRangeReadout.textContent = `${minLabel} — ${maxLabel}`;
@@ -3171,7 +3578,7 @@ function syncUsdSliderUi(activeThumb = null) {
   dom.usdMaxRange.value = String(maxVal);
 
   const minLabel = `$${minVal}`;
-  const maxLabel = maxVal >= USD_SLIDER_MAX ? '不限' : `$${maxVal}`;
+  const maxLabel = maxVal >= USD_SLIDER_MAX ? t('sliders.unlimited') : `$${maxVal}`;
   dom.usdMinRange.setAttribute('aria-valuetext', minLabel);
   dom.usdMaxRange.setAttribute('aria-valuetext', maxLabel);
   dom.usdRangeReadout.textContent = `${minLabel} — ${maxLabel}`;
@@ -3206,7 +3613,9 @@ function syncPositiveSliderUi(activeThumb = null) {
   dom.positiveMinRange.setAttribute('aria-valuetext', minLabel);
   dom.positiveMaxRange.setAttribute('aria-valuetext', maxLabel);
   dom.positiveRangeReadout.textContent =
-    minVal === 0 && maxVal === POSITIVE_SLIDER_MAX ? '全部（0% — 100%）' : `${minLabel} — ${maxLabel}`;
+    minVal === 0 && maxVal === POSITIVE_SLIDER_MAX
+      ? t('sliders.positiveAllReadout')
+      : `${minLabel} — ${maxLabel}`;
 
   const startPct = (minVal / POSITIVE_SLIDER_MAX) * 100;
   const endPct = (maxVal / POSITIVE_SLIDER_MAX) * 100;
@@ -3237,11 +3646,15 @@ function syncReviewsSliderUi(activeThumb = null) {
   const maxLabel = formatReviewStop(maxIdx);
   dom.reviewsMinRange.setAttribute(
     'aria-valuetext',
-    REVIEW_STOPS[minIdx] === null ? '不限' : `${minLabel} 則評論`
+    REVIEW_STOPS[minIdx] === null
+      ? t('sliders.unlimited')
+      : t('sliders.reviewsCountAria', { val: minLabel })
   );
   dom.reviewsMaxRange.setAttribute(
     'aria-valuetext',
-    REVIEW_STOPS[maxIdx] === null ? '不限' : `${maxLabel} 則評論`
+    REVIEW_STOPS[maxIdx] === null
+      ? t('sliders.unlimited')
+      : t('sliders.reviewsCountAria', { val: maxLabel })
   );
   dom.reviewsRangeReadout.textContent = `${minLabel} — ${maxLabel}`;
 
@@ -3304,7 +3717,7 @@ function syncActiveFiltersUi() {
         {
           type: 'button',
           className: `active-chip${extraClass ? ` ${extraClass}` : ''}`,
-          'data-tooltip': `點擊移除「${label}」篩選條件`,
+          'data-tooltip': t('controls.removeChipTip', { label }),
           onClick: () => {
             glassTooltip.hide();
             onRemove();
@@ -3325,7 +3738,7 @@ function syncActiveFiltersUi() {
   if (state.filters.onlyWatchLater) {
     const wlCount = getWatchLaterIds().length;
     addChip(
-      `僅看稍後觀看 (${wlCount})`,
+      t('chips.onlyWatchLater', { count: wlCount }),
       () => {
         setOnlyWatchLaterFilter(false, { shouldFetch: false });
       },
@@ -3334,31 +3747,31 @@ function syncActiveFiltersUi() {
   }
 
   if (state.filters.contentType === 'game') {
-    addChip('僅本體', () => applyContentType('all', false));
+    addChip(t('chips.onlyGame'), () => applyContentType('all', false));
   } else if (state.filters.contentType === 'dlc') {
-    addChip('僅 DLC', () => applyContentType('all', false));
+    addChip(t('chips.onlyDlc'), () => applyContentType('all', false));
   }
 
   if (state.filters.nsfwMode === 'sfw') {
-    addChip('僅 SFW（全年齡）', () => applyNsfwMode('all', false));
+    addChip(t('chips.onlySfw'), () => applyNsfwMode('all', false));
   } else if (state.filters.nsfwMode === 'nsfw') {
-    addChip('僅 NSFW（18+）', () => applyNsfwMode('all', false));
+    addChip(t('chips.onlyNsfw'), () => applyNsfwMode('all', false));
   }
 
   if (state.filters.priceTrend !== 'all') {
-    const trendLabel = PRICE_TREND_LABELS[state.filters.priceTrend] || state.filters.priceTrend;
-    addChip(`價格動態：${trendLabel}`, () => applyPriceTrend('all', false));
+    const trendLabel = getPriceTrendLabel(state.filters.priceTrend);
+    addChip(t('chips.priceTrend', { label: trendLabel }), () => applyPriceTrend('all', false));
   }
 
   if (state.filters.highRated) {
-    addChip('高評價推薦', () => {
+    addChip(t('chips.highRated'), () => {
       state.filters.highRated = false;
       syncHighRatedUi();
     });
   }
 
   if (state.filters.onSale) {
-    addChip('特價中', () => {
+    addChip(t('chips.onSale'), () => {
       state.filters.onSale = false;
       dom.filterOnSale.checked = false;
       syncActiveFiltersUi();
@@ -3366,7 +3779,7 @@ function syncActiveFiltersUi() {
   }
 
   if (state.filters.steamOnly) {
-    addChip('僅 Steam Key', () => {
+    addChip(t('chips.steamOnly'), () => {
       state.filters.steamOnly = false;
       dom.filterSteamOnly.checked = false;
       syncActiveFiltersUi();
@@ -3374,7 +3787,7 @@ function syncActiveFiltersUi() {
   }
 
   if (state.filters.twOnly) {
-    addChip('台灣可售', () => {
+    addChip(t('chips.homeAvailable', { region: getRegionName(getHomeCountryCode()) }), () => {
       state.filters.twOnly = false;
       dom.filterTwOnly.checked = false;
       syncActiveFiltersUi();
@@ -3382,8 +3795,11 @@ function syncActiveFiltersUi() {
   }
 
   if (state.filters.minRatioPct > 0 || state.filters.maxRatioPct < RATIO_SLIDER_MAX) {
-    const maxTxt = state.filters.maxRatioPct >= RATIO_SLIDER_MAX ? '不限' : `${state.filters.maxRatioPct}%`;
-    addChip(`比例 ${state.filters.minRatioPct}%–${maxTxt}`, () => {
+    const maxTxt =
+      state.filters.maxRatioPct >= RATIO_SLIDER_MAX
+        ? t('sliders.unlimited')
+        : `${state.filters.maxRatioPct}%`;
+    addChip(t('chips.ratioRange', { min: state.filters.minRatioPct, max: maxTxt }), () => {
       state.filters.minRatioPct = 0;
       state.filters.maxRatioPct = RATIO_SLIDER_MAX;
       syncRatioSliderUi();
@@ -3391,8 +3807,11 @@ function syncActiveFiltersUi() {
   }
 
   if (state.filters.minUsd > 0 || state.filters.maxUsd < USD_SLIDER_MAX) {
-    const maxTxt = state.filters.maxUsd >= USD_SLIDER_MAX ? '不限' : `$${state.filters.maxUsd}`;
-    addChip(`美區 $${state.filters.minUsd}–${maxTxt}`, () => {
+    const maxTxt =
+      state.filters.maxUsd >= USD_SLIDER_MAX
+        ? t('sliders.unlimited')
+        : `$${state.filters.maxUsd}`;
+    addChip(t('chips.usdRange', { min: state.filters.minUsd, max: maxTxt }), () => {
       state.filters.minUsd = 0;
       state.filters.maxUsd = USD_SLIDER_MAX;
       syncUsdSliderUi();
@@ -3400,16 +3819,25 @@ function syncActiveFiltersUi() {
   }
 
   if (state.filters.minPositivePct > 0 || state.filters.maxPositivePct < POSITIVE_SLIDER_MAX) {
-    addChip(`好評 ${state.filters.minPositivePct}%–${state.filters.maxPositivePct}%`, () => {
-      state.filters.minPositivePct = 0;
-      state.filters.maxPositivePct = POSITIVE_SLIDER_MAX;
-      syncPositiveSliderUi();
-    });
+    addChip(
+      t('chips.positiveRange', {
+        min: state.filters.minPositivePct,
+        max: state.filters.maxPositivePct,
+      }),
+      () => {
+        state.filters.minPositivePct = 0;
+        state.filters.maxPositivePct = POSITIVE_SLIDER_MAX;
+        syncPositiveSliderUi();
+      }
+    );
   }
 
   if (state.filters.minReviewsIdx > 0 || state.filters.maxReviewsIdx < REVIEW_SLIDER_MAX) {
     addChip(
-      `評論 ${formatReviewStop(state.filters.minReviewsIdx)}–${formatReviewStop(state.filters.maxReviewsIdx)}`,
+      t('chips.reviewsRange', {
+        min: formatReviewStop(state.filters.minReviewsIdx),
+        max: formatReviewStop(state.filters.maxReviewsIdx),
+      }),
       () => {
         state.filters.minReviewsIdx = 0;
         state.filters.maxReviewsIdx = REVIEW_SLIDER_MAX;
@@ -3419,7 +3847,7 @@ function syncActiveFiltersUi() {
   }
 
   if (state.filters.excludeLockedSku) {
-    addChip('排除鎖區 SKU', () => {
+    addChip(t('chips.excludeLocked'), () => {
       state.filters.excludeLockedSku = false;
       dom.filterExcludeLocked.checked = false;
       syncActiveFiltersUi();
@@ -3427,7 +3855,7 @@ function syncActiveFiltersUi() {
   }
 
   if (state.filters.excludeThreeCurrency) {
-    addChip('排除純 3 幣別', () => {
+    addChip(t('chips.excludeThree'), () => {
       state.filters.excludeThreeCurrency = false;
       dom.filterExcludeThree.checked = false;
       syncActiveFiltersUi();
@@ -3436,7 +3864,7 @@ function syncActiveFiltersUi() {
 
   for (const tagId of state.filters.tags) {
     const cat = state.categoryMap.get(tagId);
-    const label = cat ? cat.name : `類型 #${tagId}`;
+    const label = getLocalizedTagName(tagId, cat ? cat.name : '');
     addChip(label, () => {
       state.filters.tags.delete(tagId);
       renderCategoryPills();
@@ -3451,7 +3879,7 @@ function syncActiveFiltersUi() {
     !isUsingDefaultSelection()
   ) {
     const curCount = state.selectedCurrencies.size;
-    addChip(`自訂 VPN（${curCount} 幣別）`, () => {
+    addChip(t('chips.customVpn', { count: curCount }), () => {
       state.selectedCurrencies = new Set(state.defaultSelectedSet);
       persistSelectedCurrencies();
       renderVpnCurrencyGrids();
@@ -3500,7 +3928,7 @@ function renderCategoryPills() {
 
   if (!Array.isArray(categories) || categories.length === 0) {
     dom.categoryPills.replaceChildren(
-      el('span', { className: 'region-code-empty', text: '尚無 Steam 類型分類資料' })
+      el('span', { className: 'region-code-empty', text: t('advanced.catEmpty') })
     );
     dom.toggleMoreCategoriesBtn.hidden = true;
     return;
@@ -3510,8 +3938,8 @@ function renderCategoryPills() {
   dom.toggleMoreCategoriesBtn.hidden = !hasMore;
   dom.toggleMoreCategoriesBtn.setAttribute('aria-expanded', String(state.categoriesExpanded));
   dom.toggleMoreCategoriesLabel.textContent = state.categoriesExpanded
-    ? '收合分類'
-    : `展開更多分類（共 ${categories.length} 類）`;
+    ? t('advanced.catCollapse')
+    : t('advanced.catMoreCount', { count: categories.length });
 
   const visibleList = state.categoriesExpanded
     ? categories
@@ -3524,6 +3952,7 @@ function renderCategoryPills() {
     const tagId = Number(cat.tag_id);
     const active = state.filters.tags.has(tagId);
     const symbolId = getCategorySymbolId(cat.icon);
+    const localizedName = getLocalizedTagName(tagId, cat.name);
 
     const btn = el(
       'button',
@@ -3532,11 +3961,11 @@ function renderCategoryPills() {
         className: `cat-pill${active ? ' is-active' : ''}`,
         'aria-pressed': String(active),
         dataset: { tagId: String(tagId) },
-        'data-tooltip': `${cat.name}（收錄 ${formatInt(cat.count)} 款遊戲，可多選交集篩選）`,
+        'data-tooltip': t('advanced.catPillTip', { name: localizedName, count: formatInt(cat.count) }),
         onClick: () => toggleCategoryTag(tagId),
       },
       svgIcon(symbolId, { width: 14, height: 14 }),
-      el('span', { text: cat.name }),
+      el('span', { text: localizedName }),
       el('span', { className: 'cat-pill-count num', text: formatInt(cat.count) })
     );
     frag.append(btn);
@@ -3629,11 +4058,14 @@ function updateSelectionSummaryUi() {
   const isDefault = isUsingDefaultSelection();
 
   if (count === 0) {
-    dom.currencySelectionSummary.textContent = '未選擇任何幣別';
+    dom.currencySelectionSummary.textContent = t('advanced.vpnSummaryEmpty');
   } else if (isDefault) {
-    dom.currencySelectionSummary.textContent = `預設主力區（${count} 區，不含 RUB）`;
+    dom.currencySelectionSummary.textContent = t('advanced.vpnSummaryDefault', { count });
   } else {
-    dom.currencySelectionSummary.textContent = `自訂已選 ${count} 種幣別（${hasRub ? '含 RUB' : '不含 RUB'}）`;
+    dom.currencySelectionSummary.textContent = t('advanced.vpnSummaryCustom', {
+      count,
+      rubStatus: hasRub ? t('advanced.vpnWithRub') : t('advanced.vpnWithoutRub'),
+    });
   }
 
   dom.vpnEmptyWarning.hidden = count > 0;
@@ -3641,10 +4073,10 @@ function updateSelectionSummaryUi() {
   if (hasRub) {
     dom.presetAddRub.replaceChildren(
       svgIcon('ig-icon-check', { width: 13, height: 13 }),
-      el('span', { text: '已加入 RUB' })
+      el('span', { text: t('advanced.vpnPresetAddedRub') })
     );
   } else {
-    dom.presetAddRub.replaceChildren(el('span', { text: '加入 RUB' }));
+    dom.presetAddRub.replaceChildren(el('span', { text: t('advanced.vpnPresetAddRub') }));
   }
 
   const isEmptyMulti = state.mode === 'multi' && count === 0;
@@ -3678,13 +4110,17 @@ function renderVpnCurrencyGrids() {
   const otherNodes = [];
 
   for (const cur of state.currencies) {
+    const locName = getLocalizedCurrencyName(cur.currency, cur.name_zh || '');
+    const regName = getRegionName(cur.currency);
     if (needle) {
       const codeMatch = cur.currency.toLowerCase().includes(needle);
-      const nameMatch = (cur.name_zh || '').toLowerCase().includes(needle);
+      const nameZhMatch = (cur.name_zh || '').toLowerCase().includes(needle);
+      const locNameMatch = locName.toLowerCase().includes(needle);
+      const regNameMatch = regName.toLowerCase().includes(needle);
       const countriesMatch = Array.isArray(cur.country_codes)
         ? cur.country_codes.some((cc) => String(cc).toLowerCase().includes(needle))
         : false;
-      if (!codeMatch && !nameMatch && !countriesMatch) continue;
+      if (!codeMatch && !nameZhMatch && !locNameMatch && !regNameMatch && !countriesMatch) continue;
     }
 
     const checked = state.selectedCurrencies.has(cur.currency);
@@ -3711,30 +4147,30 @@ function renderVpnCurrencyGrids() {
 
     const tags = [];
     if (cur.is_anomaly_fx) {
-      tags.push(el('span', { className: 'currency-tag currency-tag-warn', text: '異常匯率' }));
+      tags.push(el('span', { className: 'currency-tag currency-tag-warn', text: t('advanced.tagAnomalyFx') }));
     } else if (cur.currency === 'RUB') {
-      tags.push(el('span', { className: 'currency-tag currency-tag-rub', text: '預設排除' }));
+      tags.push(el('span', { className: 'currency-tag currency-tag-rub', text: t('advanced.tagDefaultExcluded') }));
     }
 
-    const tooltipParts = [`${cur.currency} ${cur.name_zh || ''}`.trim()];
+    const tooltipParts = [`${cur.currency} ${locName}`.trim()];
     if (Array.isArray(cur.country_codes) && cur.country_codes.length > 0) {
-      tooltipParts.push(`國碼：${cur.country_codes.join(', ')}`);
+      tooltipParts.push(t('advanced.countryCodesLabel', { codes: cur.country_codes.join(', ') }));
     }
     if (toFiniteNumber(cur.usd_rate) !== null) {
       tooltipParts.push(`1 USD = ${cur.usd_rate} ${cur.currency}`);
     } else {
-      tooltipParts.push('匯率缺漏');
+      tooltipParts.push(t('advanced.fxMissing'));
     }
 
     const labelNode = el(
       'label',
       {
         className: `currency-check${checked ? ' is-checked' : ''}`,
-        'data-tooltip': tooltipParts.join('｜'),
+        'data-tooltip': tooltipParts.join(' | '),
       },
       checkbox,
       el('span', { className: 'currency-check-code', text: cur.currency }),
-      el('span', { className: 'currency-check-name', text: cur.name_zh || cur.currency }),
+      el('span', { className: 'currency-check-name', text: locName || cur.currency }),
       ...tags
     );
 
@@ -3748,30 +4184,31 @@ function renderVpnCurrencyGrids() {
   dom.vpnMajorGrid.replaceChildren(
     ...(majorNodes.length
       ? majorNodes
-      : [el('span', { className: 'region-code-empty', text: '沒有符合篩選的主力幣別' })])
+      : [el('span', { className: 'region-code-empty', text: t('advanced.vpnMajorEmpty') })])
   );
   dom.vpnOtherGrid.replaceChildren(
     ...(otherNodes.length
       ? otherNodes
-      : [el('span', { className: 'region-code-empty', text: '沒有符合篩選的其他幣別' })])
+      : [el('span', { className: 'region-code-empty', text: t('advanced.vpnOtherEmpty') })])
   );
 
   updateSelectionSummaryUi();
 }
 
 function renderSingleCurrencyOptions() {
-  const majorGroup = el('optgroup', { label: '主力 VPN 區' });
-  const otherGroup = el('optgroup', { label: '其他地區幣別' });
+  const majorGroup = el('optgroup', { label: t('advanced.vpnMajorTitle') });
+  const otherGroup = el('optgroup', { label: t('advanced.vpnOtherTitle') });
 
   for (const cur of state.currencies) {
+    const locName = getLocalizedCurrencyName(cur.currency, cur.name_zh || '');
     const suffix = cur.is_anomaly_fx
-      ? ' [異常匯率]'
+      ? ` [${t('advanced.tagAnomalyFx')}]`
       : cur.currency === 'RUB'
-        ? ' [預設排除]'
+        ? ` [${t('advanced.tagDefaultExcluded')}]`
         : '';
     const option = el('option', {
       value: cur.currency,
-      text: `${cur.currency} — ${cur.name_zh || cur.currency}${suffix}`,
+      text: `${cur.currency} — ${locName || cur.currency}${suffix}`,
     });
     if (cur.tier === 'major') {
       majorGroup.append(option);
@@ -3793,36 +4230,42 @@ function renderSingleCurrencyOptions() {
 
 function syncSingleQuickChips() {
   for (const chip of dom.singleQuickChips) {
-    const active = chip.dataset.singleCurrency === state.singleCurrency;
+    const code = chip.dataset.singleCurrency;
+    const active = code === state.singleCurrency;
     chip.classList.toggle('is-active', active);
+    if (code) {
+      const regName = getRegionName(code);
+      chip.textContent = regName && regName !== code ? `${code} ${regName}` : code;
+    }
   }
 }
 
 function updateModeHintUi() {
   const extraParts = [];
-  if (state.filters.onlyWatchLater) extraParts.push('僅看稍後觀看');
-  if (state.filters.contentType === 'game') extraParts.push('僅本體');
-  if (state.filters.contentType === 'dlc') extraParts.push('僅 DLC');
+  if (state.filters.onlyWatchLater) extraParts.push(t('chips.onlyWatchLaterShort'));
+  if (state.filters.contentType === 'game') extraParts.push(t('chips.onlyGame'));
+  if (state.filters.contentType === 'dlc') extraParts.push(t('chips.onlyDlc'));
   if (state.filters.nsfwMode === 'sfw') extraParts.push('SFW');
   if (state.filters.nsfwMode === 'nsfw') extraParts.push('NSFW');
   if (state.filters.priceTrend !== 'all') {
-    extraParts.push(PRICE_TREND_LABELS[state.filters.priceTrend] || state.filters.priceTrend);
+    extraParts.push(getPriceTrendLabel(state.filters.priceTrend));
   }
-  if (state.filters.highRated) extraParts.push('高評價');
-  if (state.filters.tags.size > 0) extraParts.push(`${state.filters.tags.size} 類型`);
+  if (state.filters.highRated) extraParts.push(t('chips.highRatedShort'));
+  if (state.filters.tags.size > 0) extraParts.push(t('chips.hintTagsCount', { count: state.filters.tags.size }));
   const extraSuffix = extraParts.length > 0 ? ` · ${extraParts.join(' / ')}` : '';
 
   if (state.mode === 'multi') {
-    dom.targetColLabel.textContent = '最低價區（當地價）';
+    dom.targetColLabel.textContent = t('table.colTargetMulti');
     const baseText = isUsingDefaultSelection()
-      ? '多區：預設主力（不含 RUB）'
-      : `多區：已選 ${state.selectedCurrencies.size} 幣別`;
+      ? t('stats.modeHintMultiDefault')
+      : t('stats.modeHintMultiCustom', { count: state.selectedCurrencies.size });
     dom.statModeHint.textContent = `${baseText}${extraSuffix}`;
   } else {
     const info = state.currencyMap.get(state.singleCurrency);
-    const label = info ? `${info.currency} ${info.name_zh || ''}`.trim() : state.singleCurrency;
-    dom.targetColLabel.textContent = `${state.singleCurrency} 區（當地價）`;
-    dom.statModeHint.textContent = `單區：${label}${extraSuffix}`;
+    const curName = getLocalizedCurrencyName(state.singleCurrency, info?.name_zh || '');
+    const label = `${state.singleCurrency} ${curName}`.trim();
+    dom.targetColLabel.textContent = t('table.colTargetSingle', { currency: state.singleCurrency });
+    dom.statModeHint.textContent = `${t('stats.modeHintSingle', { label })}${extraSuffix}`;
   }
 }
 
@@ -3840,7 +4283,7 @@ function applyMode(mode, shouldFetch = true) {
   dom.singleCurrencyWrap.hidden = isMulti;
   dom.panelMulti.hidden = !isMulti;
   dom.panelSingle.hidden = isMulti;
-  dom.advTabVpnLabel.textContent = isMulti ? '自訂 VPN 國家' : '熱門單區快捷';
+  dom.advTabVpnLabel.textContent = isMulti ? t('advanced.tabVpnMulti') : t('advanced.tabVpnSingle');
 
   dom.exportCsvBtn.disabled = isMulti && state.selectedCurrencies.size === 0;
   syncActiveFiltersUi();
@@ -3941,7 +4384,12 @@ function buildFilterQueryParams({ includePagination = true, includeSort = true }
 
   params.set('on_sale', state.filters.onSale ? '1' : '0');
   params.set('steam_only', state.filters.steamOnly ? '1' : '0');
-  params.set('tw_only', state.filters.twOnly ? '1' : '0');
+  const homeCur = getHomeCurrencyCode();
+  const homeCc = getHomeCountryCode();
+  params.set('home_currency', homeCur);
+  params.set('home_country', homeCc);
+  params.set('home_only', state.filters.twOnly ? '1' : '0');
+  params.set('tw_only', state.filters.twOnly && homeCur === 'TWD' && homeCc === 'TW' ? '1' : '0');
   params.set('exclude_locked_sku', state.filters.excludeLockedSku ? '1' : '0');
   params.set('exclude_three_currency', state.filters.excludeThreeCurrency ? '1' : '0');
 
@@ -3976,7 +4424,7 @@ async function readApiErrorMessage(response, fallbackPrefix) {
   } catch {
     // 維持 HTTP 狀態碼文字
   }
-  return `${fallbackPrefix}：${detailMsg}`;
+  return `${fallbackPrefix}: ${detailMsg}`;
 }
 
 /* ==========================================================================
@@ -4001,6 +4449,7 @@ const DATA_ENGINE = {
   allPricesPromise: null,
   detailsExtraByGame: null,
   detailsExtraPromise: null,
+  bannedRegionSetCache: new Map(),
   priceHistoryPayload: null,
   priceHistoryPromise: null,
 };
@@ -4030,14 +4479,14 @@ async function fetchGzipJson(relPath, { signal } = {}) {
   const url = appendVersionQuery(toRelativeStaticPath(relPath));
   const response = await fetch(url, { signal });
   if (!response.ok) {
-    throw new Error(`無法載入靜態資料檔 ${relPath}（HTTP ${response.status}）`);
+    throw new Error(t('err.staticFileLoad', { file: relPath, status: response.status }));
   }
   const buf = await response.arrayBuffer();
   const bytes = new Uint8Array(buf);
   // 檢查 Gzip 魔術位元組 0x1F 0x8B，原生 DecompressionStream('gzip') 零外部依賴解壓
   if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
     if (typeof DecompressionStream === 'undefined') {
-      throw new Error('此瀏覽器不支援原生 DecompressionStream("gzip")，請更新至現代瀏覽器後重試。');
+      throw new Error(t('err.noDecompressionStream'));
     }
     const ds = new DecompressionStream('gzip');
     const decompressedStream = new Blob([bytes]).stream().pipeThrough(ds);
@@ -4304,6 +4753,7 @@ function initStaticEngineFromPayloads(
     DATA_ENGINE.allPricesPromise = null;
   }
 
+  DATA_ENGINE.bannedRegionSetCache = new Map();
   if (detailsExtraPayload) {
     DATA_ENGINE.detailsExtraByGame = detailsExtraPayload;
   } else {
@@ -4350,6 +4800,7 @@ async function ensureStaticDetailsExtra() {
     DATA_ENGINE.detailsExtraPromise = fetchGzipJson(fileRel)
       .then((payload) => {
         DATA_ENGINE.detailsExtraByGame = payload || {};
+        DATA_ENGINE.bannedRegionSetCache = new Map();
       })
       .catch((err) => {
         DATA_ENGINE.detailsExtraPromise = null;
@@ -4594,6 +5045,23 @@ function normalizeStaticQueryOptions(raw = {}) {
     }
   }
 
+  const homeCurRaw = String(raw.home_currency || 'TWD').trim().toUpperCase();
+  const homeCurrency = /^[A-Z]{3}$/.test(homeCurRaw) ? homeCurRaw : 'TWD';
+  const homeCcRaw = String(raw.home_country || '').trim().toUpperCase();
+  let homeCountry = /^[A-Z]{2}$/.test(homeCcRaw) ? homeCcRaw : '';
+  if (!homeCountry) {
+    const curMeta = state.currencyMap.get(homeCurrency);
+    if (curMeta && Array.isArray(curMeta.country_codes) && curMeta.country_codes.length > 0) {
+      homeCountry = String(curMeta.country_codes[0]).trim().toUpperCase();
+    } else {
+      const regInfo = getRegionInfoByCurrency(homeCurrency);
+      homeCountry = regInfo ? regInfo.country : 'TW';
+    }
+  }
+  const twOnly = Boolean(raw.tw_only);
+  const homeOnly =
+    Boolean(raw.home_only) || (twOnly && homeCurrency === 'TWD' && homeCountry === 'TW');
+
   return {
     mode,
     currency,
@@ -4613,7 +5081,10 @@ function normalizeStaticQueryOptions(raw = {}) {
     priceTrend,
     onSale: Boolean(raw.on_sale),
     steamOnly: Boolean(raw.steam_only),
-    twOnly: Boolean(raw.tw_only),
+    twOnly,
+    homeCurrency,
+    homeCountry,
+    homeOnly,
     excludeLockedSku: Boolean(raw.exclude_locked_sku),
     excludeThreeCurrency: Boolean(raw.exclude_three_currency),
     tags,
@@ -4634,6 +5105,13 @@ function isSameSetAsDefault(currenciesList) {
 }
 
 function staticQueryNeedsAllPrices(opts) {
+  if (
+    opts.homeCurrency &&
+    !(opts.homeCurrency === 'TWD' && opts.homeCountry === 'TW') &&
+    !DATA_ENGINE.majorCurSet.has(opts.homeCurrency)
+  ) {
+    return true;
+  }
   if (opts.mode === 'single') {
     return !DATA_ENGINE.majorCurSet.has(opts.currency);
   }
@@ -4644,6 +5122,105 @@ function staticQueryNeedsAllPrices(opts) {
     if (!DATA_ENGINE.majorCurSet.has(opts.currencies[i])) return true;
   }
   return false;
+}
+
+function isCountryBannedForGame(gameId, countryCode) {
+  const cc = String(countryCode || '').trim().toUpperCase();
+  if (!cc || !DATA_ENGINE.detailsExtraByGame) return false;
+  const gid = String(gameId || '');
+  let bannedSet = DATA_ENGINE.bannedRegionSetCache.get(gid);
+  if (bannedSet === undefined) {
+    const extra = DATA_ENGINE.detailsExtraByGame[gid];
+    const rawStr = extra ? String(extra[1] || '').trim() : '';
+    if (!rawStr) {
+      bannedSet = null;
+    } else {
+      bannedSet = new Set();
+      const parts = rawStr.split(',');
+      for (let i = 0; i < parts.length; i += 1) {
+        const code = parts[i].trim().toUpperCase();
+        if (code) bannedSet.add(code);
+      }
+    }
+    DATA_ENGINE.bannedRegionSetCache.set(gid, bannedSet);
+  }
+  return bannedSet !== null && bannedSet.has(cc);
+}
+
+function resolveHomePriceForGame(game, homeCurrency = 'TWD', homeCountry = 'TW') {
+  const curCode = String(homeCurrency || 'TWD').trim().toUpperCase() || 'TWD';
+  const cc = String(homeCountry || 'TW').trim().toUpperCase() || 'TW';
+  const curInfo = state.currencyMap.get(curCode);
+  const regFallback = getRegionInfoByCurrency(curCode);
+  const homeSymbol = curInfo?.symbol || regFallback?.symbol || curCode;
+  const homeDecimals = Number.isInteger(curInfo?.decimals)
+    ? curInfo.decimals
+    : Number.isInteger(regFallback?.decimals)
+      ? regFallback.decimals
+      : 2;
+
+  if (curCode === 'TWD' && cc === 'TW') {
+    return {
+      home_currency: 'TWD',
+      home_country: 'TW',
+      home_symbol: homeSymbol,
+      home_decimals: homeDecimals,
+      home_final: game.twd_final,
+      home_usd: game.twd_usd,
+      home_available: Boolean(game.tw_available),
+      home_banned: isCountryBannedForGame(game.id, 'TW'),
+    };
+  }
+
+  const banned = isCountryBannedForGame(game.id, cc);
+  if (banned) {
+    return {
+      home_currency: curCode,
+      home_country: cc,
+      home_symbol: homeSymbol,
+      home_decimals: homeDecimals,
+      home_final: null,
+      home_usd: null,
+      home_available: false,
+      home_banned: true,
+    };
+  }
+
+  const useMajor = DATA_ENGINE.majorCurSet.has(curCode);
+  const curList = useMajor ? DATA_ENGINE.majorCurList : DATA_ENGINE.allCurList;
+  const priceMap = useMajor ? DATA_ENGINE.majorPricesByGame : DATA_ENGINE.allPricesByGame;
+  const entries = priceMap ? priceMap[game.id] : null;
+  if (entries && entries.length > 0 && curList) {
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i];
+      if (!useMajor && !entry[3]) continue;
+      if (curList[entry[0]] !== curCode) continue;
+      const finalPrice = Number(entry[1]);
+      const basePrice = Number(entry[2]);
+      const metrics = computePriceMetrics(finalPrice, basePrice, curInfo, game.usd_final);
+      return {
+        home_currency: curCode,
+        home_country: cc,
+        home_symbol: homeSymbol,
+        home_decimals: homeDecimals,
+        home_final: finalPrice,
+        home_usd: metrics.finalUsd,
+        home_available: true,
+        home_banned: false,
+      };
+    }
+  }
+
+  return {
+    home_currency: curCode,
+    home_country: cc,
+    home_symbol: homeSymbol,
+    home_decimals: homeDecimals,
+    home_final: null,
+    home_usd: null,
+    home_available: false,
+    home_banned: false,
+  };
 }
 
 function resolveTargetPriceForGame(game, opts, allowedCurSet, useAllPrices) {
@@ -4726,7 +5303,8 @@ function resolveTargetPriceForGame(game, opts, allowedCurSet, useAllPrices) {
   return best;
 }
 
-function buildStaticListItem(game, targetPrice, { includeShortDesc = false } = {}) {
+function buildStaticListItem(game, targetPrice, { includeShortDesc = false, homePrice = null } = {}) {
+  const hp = homePrice || resolveHomePriceForGame(game, 'TWD', 'TW');
   const item = {
     id: game.id,
     title: game.title,
@@ -4747,6 +5325,14 @@ function buildStaticListItem(game, targetPrice, { includeShortDesc = false } = {
     twd_final: game.twd_final,
     twd_usd: game.twd_usd,
     tw_available: game.tw_available,
+    home_currency: hp.home_currency,
+    home_country: hp.home_country,
+    home_symbol: hp.home_symbol,
+    home_decimals: hp.home_decimals,
+    home_final: hp.home_final,
+    home_usd: hp.home_usd,
+    home_available: hp.home_available,
+    home_banned: hp.home_banned,
     currency_count: game.currency_count,
     region_lock_hint: game.region_lock_hint,
     target_currency: targetPrice.target_currency,
@@ -4850,6 +5436,12 @@ function sortStaticMatches(matches, sortKey, order) {
         diff = cmpNumNullsLast(pa.ratio, pb.ratio, 1);
         if (diff !== 0) return diff;
         return cmpStrAscii(ga.id, gb.id, 1);
+      case 'home_final':
+        diff = cmpNumNullsLast(a.home?.home_final, b.home?.home_final, dir);
+        if (diff !== 0) return diff;
+        diff = cmpNumNullsLast(pa.ratio, pb.ratio, 1);
+        if (diff !== 0) return diff;
+        return cmpStrAscii(ga.id, gb.id, 1);
       case 'title':
         diff = cmpStrAscii(ga._titleLower, gb._titleLower, dir);
         if (diff !== 0) return diff;
@@ -4897,8 +5489,20 @@ function sortStaticMatches(matches, sortKey, order) {
 async function collectStaticMatches(rawParams) {
   const opts = normalizeStaticQueryOptions(rawParams);
   const useAllPrices = staticQueryNeedsAllPrices(opts);
+  const needsHomeBannedInfo =
+    !(opts.homeCurrency === 'TWD' && opts.homeCountry === 'TW') &&
+    !DATA_ENGINE.detailsExtraByGame &&
+    Boolean(DATA_ENGINE.manifest);
+
+  const lazyLoads = [];
   if (useAllPrices) {
-    await ensureStaticAllPrices();
+    lazyLoads.push(ensureStaticAllPrices());
+  }
+  if (needsHomeBannedInfo) {
+    lazyLoads.push(ensureStaticDetailsExtra().catch(() => null));
+  }
+  if (lazyLoads.length > 0) {
+    await Promise.all(lazyLoads);
   }
 
   const allowedCurSet =
@@ -4963,8 +5567,8 @@ async function collectStaticMatches(rawParams) {
     // 4. Steam 類型標籤多選交集（AND）
     if (tagLen > 0) {
       let allTagsHit = true;
-      for (let t = 0; t < tagLen; t += 1) {
-        if (!g.tagSet.has(opts.tags[t])) {
+      for (let tIdx = 0; tIdx < tagLen; tIdx += 1) {
+        if (!g.tagSet.has(opts.tags[tIdx])) {
           allTagsHit = false;
           break;
         }
@@ -4984,6 +5588,10 @@ async function collectStaticMatches(rawParams) {
       if (!allTermsHit) continue;
     }
 
+    // 5.5 本地地區實價與可售判定
+    const homePrice = resolveHomePriceForGame(g, opts.homeCurrency, opts.homeCountry);
+    if (opts.homeOnly && !homePrice.home_available) continue;
+
     // 6. 目標區價格解析與佔美區比例區間篩選
     const targetPrice = resolveTargetPriceForGame(g, opts, allowedCurSet, useAllPrices);
     if (!targetPrice) continue;
@@ -4995,7 +5603,7 @@ async function collectStaticMatches(rawParams) {
       if (targetPrice.ratio === null || targetPrice.ratio > opts.maxRatio) continue;
     }
 
-    matched.push({ game: g, price: targetPrice });
+    matched.push({ game: g, price: targetPrice, home: homePrice });
   }
 
   return { opts, matched };
@@ -5017,7 +5625,9 @@ async function staticQueryGames(rawParams) {
   const totalPages = total > 0 ? Math.ceil(total / opts.pageSize) : 0;
   const offset = (opts.page - 1) * opts.pageSize;
   const slice = matched.slice(offset, offset + opts.pageSize);
-  const items = slice.map((entry) => buildStaticListItem(entry.game, entry.price));
+  const items = slice.map((entry) =>
+    buildStaticListItem(entry.game, entry.price, { homePrice: entry.home })
+  );
 
   return {
     total,
@@ -5032,7 +5642,7 @@ async function staticGetGameDetail(gameId) {
   const gid = String(gameId || '').trim();
   const game = DATA_ENGINE.gamesById.get(gid);
   if (!game) {
-    throw new Error(`找不到遊戲：${gid}`);
+    throw new Error(t('err.detailNotFound', { id: gid }));
   }
 
   await Promise.all([
@@ -5173,7 +5783,10 @@ async function staticPickLucky(rawParams) {
     chosen.push(matched[indices[i]]);
   }
 
-  const picked = buildStaticListItem(chosen[0].game, chosen[0].price, { includeShortDesc: true });
+  const picked = buildStaticListItem(chosen[0].game, chosen[0].price, {
+    includeShortDesc: true,
+    homePrice: chosen[0].home,
+  });
   const reel = chosen.map((entry) => ({
     id: entry.game.id,
     title: entry.game.title,
@@ -5192,17 +5805,23 @@ async function staticPickLucky(rawParams) {
 
 function formatStaticCsvCell(key, value) {
   if (value === null || value === undefined) return '';
-  if (key === 'on_sale' || key === 'tw_available') return value ? '是' : '否';
-  if (key === 'is_dlc') return value ? 'DLC' : '本體';
+  if (key === 'on_sale' || key === 'tw_available' || key === 'home_available') {
+    return value ? t('csv.yes') : t('csv.no');
+  }
+  if (key === 'is_dlc') return value ? t('csv.dlc') : t('csv.baseGame');
   if (key === 'is_nsfw') return value ? 'NSFW' : 'SFW';
   if (key === 'hist_status') {
     const code = String(value || '').trim().toLowerCase();
-    return HIST_STATUS_CSV_LABELS[code] || code;
+    return getHistStatusCsvLabel(code);
   }
   if (key === 'tags') {
     if (Array.isArray(value)) {
       return value
-        .map((t) => (t && typeof t === 'object' ? String(t.name || '').trim() : String(t || '').trim()))
+        .map((tg) =>
+          tg && typeof tg === 'object'
+            ? getLocalizedTagName(tg.id, tg.name || '')
+            : String(tg || '').trim()
+        )
         .filter(Boolean)
         .join('/');
     }
@@ -5223,16 +5842,42 @@ function escapeCsvField(raw) {
 }
 
 function buildStaticCsvString(items) {
-  const lines = [CSV_COLUMNS.map(([, header]) => escapeCsvField(header)).join(',')];
+  const isZhHant = getLang() === 'zh-Hant';
+  const homeCur = getHomeCurrencyCode();
+  const homeCc = getHomeCountryCode();
+  const homeRegionName = getRegionName(homeCc);
+  const useHomeCols = !(homeCur === 'TWD' && homeCc === 'TW');
+
+  const cols = CSV_COLUMNS.map(([key, defaultHeader]) => {
+    let effKey = key;
+    let header = defaultHeader;
+    if (useHomeCols && key === 'twd_final') {
+      effKey = 'home_final';
+      header = t('csv.col.home_final', { currency: homeCur });
+    } else if (useHomeCols && key === 'twd_usd') {
+      effKey = 'home_usd';
+      header = t('csv.col.home_usd');
+    } else if (useHomeCols && key === 'tw_available') {
+      effKey = 'home_available';
+      header = t('csv.col.home_available', { region: homeRegionName });
+    } else if (!isZhHant) {
+      header = t(`csv.col.${key}`);
+    }
+    return [effKey, header];
+  });
+
+  const lines = [cols.map(([, header]) => escapeCsvField(header)).join(',')];
   for (let i = 0; i < items.length; i += 1) {
     const row = items[i];
-    const cells = CSV_COLUMNS.map(([key]) => escapeCsvField(formatStaticCsvCell(key, row[key])));
+    const cells = cols.map(([key]) => escapeCsvField(formatStaticCsvCell(key, row[key])));
     lines.push(cells.join(','));
   }
   return `\uFEFF${lines.join('\r\n')}\r\n`;
 }
 
 function buildCurrentStaticQueryOptions({ includePagination = true, includeSort = true } = {}) {
+  const homeCur = getHomeCurrencyCode();
+  const homeCc = getHomeCountryCode();
   const opts = {
     mode: state.mode,
     currency: state.singleCurrency,
@@ -5264,7 +5909,10 @@ function buildCurrentStaticQueryOptions({ includePagination = true, includeSort 
     game_ids: state.filters.onlyWatchLater ? getWatchLaterIds() : null,
     on_sale: state.filters.onSale,
     steam_only: state.filters.steamOnly,
-    tw_only: state.filters.twOnly,
+    home_currency: homeCur,
+    home_country: homeCc,
+    home_only: state.filters.twOnly,
+    tw_only: state.filters.twOnly && homeCur === 'TWD' && homeCc === 'TW',
     exclude_locked_sku: state.filters.excludeLockedSku,
     exclude_three_currency: state.filters.excludeThreeCurrency,
   };
@@ -5296,7 +5944,8 @@ async function loadStaticModeFromManifest(manifest) {
     ? `v=${encodeURIComponent(String(manifest.version))}`
     : '';
 
-  setInitialLoadingStatus('正在載入全站 13,478 款精簡價格資料…');
+  const totalCountStr = manifest?.total_games ? formatInt(manifest.total_games) : formatInt(13478);
+  setInitialLoadingStatus(t('brand.loadingStaticData', { count: totalCountStr }));
 
   const catalogFile = manifest?.files?.catalog || 'data/catalog.json.gz';
   const pricesMajorFile = manifest?.files?.prices_major || 'data/prices_major.json.gz';
@@ -5338,8 +5987,8 @@ async function fetchMeta() {
     if (!manifestResp.ok) {
       throw new Error(
         isLocalHostEnvironment()
-          ? '無法連線本機 API（/api/meta），且找不到靜態資料清單（./data/manifest.json）。'
-          : `無法載入靜態資料清單 ./data/manifest.json（HTTP ${manifestResp.status}）`
+          ? t('err.noBackendOrStatic')
+          : t('err.manifestLoadFailed', { status: manifestResp.status })
       );
     }
     const manifest = await manifestResp.json();
@@ -5348,11 +5997,13 @@ async function fetchMeta() {
   }
 
   loadSavedCurrenciesFromStorage();
+  renderUserRegionOptions();
+  syncUserRegionUi();
   renderMetaSummary();
   renderCategoryPills();
   renderVpnCurrencyGrids();
   renderSingleCurrencyOptions();
-  applyDisplayCurrency(state.displayCurrency);
+  applyDisplayCurrency(state.displayCurrency, { persist: false });
   applyMode(state.mode, false);
 }
 
@@ -5379,7 +6030,6 @@ function renderMetaSummary() {
   const catalogRegions = Array.isArray(m.catalog_regions)
     ? m.catalog_regions.filter(Boolean).map(String)
     : [];
-  const twdRate = toFiniteNumber(m.twd_rate);
 
   // 更新 SFW / NSFW 三態切換氣泡提示款數
   for (const btn of dom.nsfwModeButtons) {
@@ -5387,20 +6037,23 @@ function renderMetaSummary() {
     if (modeVal === 'all') {
       const tip =
         sfwGamesCount !== null && nsfwGamesCount !== null
-          ? `顯示全部商品（全年齡 SFW ${formatInt(sfwGamesCount)} 款 ＋ 成人向 NSFW ${formatInt(nsfwGamesCount)} 款）`
-          : '顯示全部商品（包含全年齡 SFW 與成人向 NSFW 內容）';
+          ? t('controls.nsfwAllTipCount', {
+              sfw: formatInt(sfwGamesCount),
+              nsfw: formatInt(nsfwGamesCount),
+            })
+          : t('controls.nsfwAllTip');
       btn.setAttribute('data-tip', tip);
     } else if (modeVal === 'sfw') {
       const tip =
         sfwGamesCount !== null
-          ? `僅顯示全年齡一般遊戲（SFW，共 ${formatInt(sfwGamesCount)} 款），隱藏成人向內容`
-          : '僅顯示全年齡一般遊戲（SFW），隱藏成人向內容';
+          ? t('controls.nsfwSfwTipCount', { count: formatInt(sfwGamesCount) })
+          : t('controls.nsfwSfwTip');
       btn.setAttribute('data-tip', tip);
     } else if (modeVal === 'nsfw') {
       const tip =
         nsfwGamesCount !== null
-          ? `僅顯示成人向內容（NSFW / 18+，共 ${formatInt(nsfwGamesCount)} 款）`
-          : '僅顯示成人向內容（NSFW / 18+）';
+          ? t('controls.nsfwNsfwTipCount', { count: formatInt(nsfwGamesCount) })
+          : t('controls.nsfwNsfwTip');
       btn.setAttribute('data-tip', tip);
     }
   }
@@ -5409,19 +6062,13 @@ function renderMetaSummary() {
   for (const btn of dom.priceTrendButtons) {
     const tVal = btn.dataset.priceTrend;
     if (tVal === 'any_drop') {
-      btn.setAttribute(
-        'data-tip',
-        `僅顯示較前次追蹤日降價的商品（今日共 ${formatInt(anyDropGames)} 款，含破新史低與一般降價）`
-      );
+      btn.setAttribute('data-tip', t('controls.trendAnyDropTipCount', { count: formatInt(anyDropGames) }));
     } else if (tVal === 'new_low') {
-      btn.setAttribute(
-        'data-tip',
-        `僅顯示跌破歷史最低價的新史低商品（今日共 ${formatInt(newLowGames)} 款）`
-      );
+      btn.setAttribute('data-tip', t('controls.trendNewLowTipCount', { count: formatInt(newLowGames) }));
     } else if (tVal === 'at_low') {
       btn.setAttribute(
         'data-tip',
-        `僅顯示處於歷史最低價的商品（今日共 ${formatInt(newLowGames + atLowGames)} 款，含平史低與破新史低）`
+        t('controls.trendAtLowTipCount', { count: formatInt(newLowGames + atLowGames) })
       );
     }
   }
@@ -5429,20 +6076,20 @@ function renderMetaSummary() {
   // 更新歷史追蹤狀態摘要條
   if (dom.historyTrackedSummary) {
     if (historyTrackedDays <= 0) {
-      dom.historyTrackedSummary.textContent = '尚無歷史價格追蹤資料';
+      dom.historyTrackedSummary.textContent = t('history.empty');
     } else if (historyTrackedDays === 1) {
       const dateStr = historyLatest || historySince;
       dom.historyTrackedSummary.textContent = dateStr
-        ? `歷史價格追蹤 1 天（${dateStr}）· 每日自動記錄跨區最低價與史低變動`
-        : '歷史價格追蹤 1 天 · 每日自動記錄跨區最低價與史低變動';
+        ? t('history.day1WithDate', { date: dateStr })
+        : t('history.day1NoDate');
     } else {
       const rangeStr =
         historySince && historyLatest && historySince !== historyLatest
           ? `${historySince} ~ ${historyLatest}`
           : historyLatest || historySince;
       dom.historyTrackedSummary.textContent = rangeStr
-        ? `歷史價格已連續追蹤 ${formatInt(historyTrackedDays)} 天（${rangeStr}）`
-        : `歷史價格已連續追蹤 ${formatInt(historyTrackedDays)} 天`;
+        ? t('history.daysRange', { days: formatInt(historyTrackedDays), range: rangeStr })
+        : t('history.daysOnly', { days: formatInt(historyTrackedDays) });
     }
   }
   if (dom.historyBaselinePill) {
@@ -5464,44 +6111,53 @@ function renderMetaSummary() {
   dom.statTotalGames.textContent = formatInt(totalGames);
   const totalSubParts = [];
   if (baseGamesCount !== null && dlcGamesCount !== null) {
-    totalSubParts.push(`本體 ${formatInt(baseGamesCount)} · DLC ${formatInt(dlcGamesCount)}`);
+    totalSubParts.push(
+      t('stats.baseDlcFmt', { base: formatInt(baseGamesCount), dlc: formatInt(dlcGamesCount) })
+    );
   } else {
-    totalSubParts.push(`價格紀錄 ${formatInt(totalPrices)} 筆`);
+    totalSubParts.push(t('stats.totalPricesFmt', { count: formatInt(totalPrices) }));
   }
   if (catalogOnlyGames && catalogOnlyGames > 0) {
-    totalSubParts.push(`補錄 ${formatInt(catalogOnlyGames)}`);
+    totalSubParts.push(t('stats.catalogAddedFmt', { count: formatInt(catalogOnlyGames) }));
   }
   dom.statTotalPrices.textContent = totalSubParts.join(' · ');
 
   dom.statMultiGames.textContent = formatInt(multiGames);
   if (totalGames && totalGames > 0 && multiGames !== null) {
-    dom.statMultiRatio.textContent = `佔全站 ${((multiGames / totalGames) * 100).toFixed(1)}%`;
+    dom.statMultiRatio.textContent = t('stats.multiRatioFmt', {
+      pct: ((multiGames / totalGames) * 100).toFixed(1),
+    });
   } else {
-    dom.statMultiRatio.textContent = '佔全站 —%';
+    dom.statMultiRatio.textContent = t('stats.multiRatioEmpty');
   }
   dom.statOnSale.textContent = formatInt(onSaleGames);
   dom.statHighRated.textContent = highRatedGames !== null ? formatInt(highRatedGames) : '—';
   dom.statSteamEnriched.textContent =
-    steamEnriched !== null ? `Steam 補齊 ${formatInt(steamEnriched)} 款` : '好評 ≥85% · 評論 ≥100';
+    steamEnriched !== null
+      ? t('stats.steamEnrichedFmt', { count: formatInt(steamEnriched) })
+      : t('stats.highRatedFallbackSub');
 
-  dom.fxRateValue.textContent =
-    twdRate && twdRate > 0 ? `1 USD ≈ ${twdRate.toFixed(2)} TWD` : '1 USD ≈ — TWD';
+  syncUserRegionUi();
 
   const parts = [];
-  if (m.fetched_at) parts.push(`抓庫：${formatTimestamp(m.fetched_at)}`);
-  if (m.fx_updated_at) parts.push(`匯率：${formatTimestamp(m.fx_updated_at)}`);
-  if (m.steam_updated_at) parts.push(`Steam：${formatTimestamp(m.steam_updated_at)}`);
-  if (catalogRegions.length > 0) parts.push(`商店補錄區：${catalogRegions.join(', ')}`);
-  if (DATA_ENGINE.mode === 'static') parts.push('純前端靜態秒搜版');
-  dom.metaTimestamps.textContent = parts.length ? parts.join(' ｜ ') : '本地資料庫已連線';
+  if (m.fetched_at) parts.push(t('brand.fetchedAt', { time: formatTimestamp(m.fetched_at) }));
+  if (m.fx_updated_at) parts.push(t('brand.fxUpdatedAt', { time: formatTimestamp(m.fx_updated_at) }));
+  if (m.steam_updated_at) parts.push(t('brand.steamUpdatedAt', { time: formatTimestamp(m.steam_updated_at) }));
+  if (catalogRegions.length > 0) {
+    parts.push(t('brand.catalogRegions', { regions: catalogRegions.join(', ') }));
+  }
+  if (DATA_ENGINE.mode === 'static') parts.push(t('brand.staticEdition'));
+  dom.metaTimestamps.textContent = parts.length ? parts.join(' ｜ ') : t('brand.localDbConnected');
 
   if (DATA_ENGINE.mode === 'static' && DATA_ENGINE.manifest?.version) {
     const snapTime = formatTimestamp(DATA_ENGINE.manifest.version);
     dom.footerBuildInfo.textContent = m.rss_build_date
-      ? `靜態快照：${snapTime} ｜ RSS：${formatTimestamp(m.rss_build_date)}`
-      : `靜態快照：${snapTime}`;
+      ? t('brand.footerStaticSnapRss', { snap: snapTime, rss: formatTimestamp(m.rss_build_date) })
+      : t('brand.footerStaticSnap', { snap: snapTime });
   } else if (m.rss_build_date) {
-    dom.footerBuildInfo.textContent = `RSS 建立時間：${formatTimestamp(m.rss_build_date)}`;
+    dom.footerBuildInfo.textContent = t('brand.footerRssBuild', {
+      rss: formatTimestamp(m.rss_build_date),
+    });
   }
 }
 
@@ -5514,7 +6170,7 @@ async function fetchGames({ scrollToTable = false } = {}) {
     hideErrorBanner();
     state.lastResponse = { total: 0, page: 1, page_size: state.pageSize, total_pages: 0, items: [] };
     dom.statMatched.textContent = '0';
-    renderEmptyTableState('尚未勾選任何目標幣別，請打開「進階篩選 → 自訂 VPN 國家」至少勾選 1 個幣別。');
+    renderEmptyTableState(t('table.emptyNoCurrency'));
     renderPagination(0, 1, state.pageSize, 0);
     return;
   }
@@ -5535,7 +6191,9 @@ async function fetchGames({ scrollToTable = false } = {}) {
     staticQueryNeedsAllPrices(normalizeStaticQueryOptions(staticOpts));
 
   if (!isStatic || needsLazyAllPrices) {
-    dom.tableLoadingPill.textContent = needsLazyAllPrices ? '載入全 109 幣別價格…' : '更新中…';
+    dom.tableLoadingPill.textContent = needsLazyAllPrices
+      ? t('table.loadingAllPrices')
+      : t('table.updating');
     dom.tableLoadingPill.hidden = false;
     dom.priceTable.classList.add('is-loading');
   }
@@ -5553,7 +6211,7 @@ async function fetchGames({ scrollToTable = false } = {}) {
         signal: controller.signal,
       });
       if (!response.ok) {
-        throw new Error(await readApiErrorMessage(response, '查詢比價資料失敗'));
+        throw new Error(await readApiErrorMessage(response, t('err.queryFailed')));
       }
       data = await response.json();
     }
@@ -5577,15 +6235,13 @@ async function fetchGames({ scrollToTable = false } = {}) {
     }
   } catch (err) {
     if (err.name === 'AbortError') return;
-    showErrorBanner(err.message || '讀取比價清單時發生網路錯誤。');
+    showErrorBanner(err.message || t('err.networkError'));
     renderEmptyTableState(
-      DATA_ENGINE.mode === 'static'
-        ? '無法載入靜態比價資料包，請檢查網路連線後點選「重試」。'
-        : '無法取得比價資料，請確認本機伺服器已啟動並點選「重試」。'
+      DATA_ENGINE.mode === 'static' ? t('err.staticPackRetry') : t('err.serverRetry')
     );
   } finally {
     if (state.gamesAbortController === controller) {
-      dom.tableLoadingPill.textContent = '更新中…';
+      dom.tableLoadingPill.textContent = t('table.updating');
       dom.tableLoadingPill.hidden = true;
       dom.priceTable.classList.remove('is-loading');
     }
@@ -5638,21 +6294,21 @@ function buildThumbnailNode(imageUrl, wrapClass) {
 function buildSteamReviewBadgeNode(item, { compact = true } = {}) {
   const pct = toFiniteNumber(item?.steam_positive_pct);
   const count = toFiniteNumber(item?.steam_review_count) || 0;
-  const label = String(item?.steam_review_label || '').trim();
+  const label = getLocalizedSteamReviewLabel(item?.steam_review_score, item?.steam_review_label, count);
 
   if (pct === null || count <= 0) {
-    return el('span', { className: 'price-sub', 'data-tooltip': '尚無 Steam 評價資料', text: '—' });
+    return el('span', { className: 'price-sub', 'data-tooltip': t('review.noData'), text: '—' });
   }
 
   const tooltip = [
-    label || 'Steam 玩家評價',
-    `${Math.round(pct)}% 好評`,
-    `${formatInt(count)} 則評論`,
+    label || t('review.playerReviews'),
+    t('review.pctPositive', { pct: Math.round(pct) }),
+    t('review.reviewsCount', { count: formatInt(count) }),
   ].join(' · ');
 
   const badgeText = compact
     ? `${Math.round(pct)}% · ${formatCompactCount(count)}`
-    : `${Math.round(pct)}% 好評（${formatInt(count)} 則評論）`;
+    : t('review.fullBadge', { pct: Math.round(pct), count: formatInt(count) });
 
   const badge = el(
     'span',
@@ -5682,19 +6338,21 @@ function buildSteamReviewBadgeNode(item, { compact = true } = {}) {
 }
 
 function buildBasePriceStack(usdVal) {
-  const twdRate = toFiniteNumber(state.meta?.twd_rate);
   const usdNum = toFiniteNumber(usdVal);
   if (usdNum === null) {
     return el('span', { className: 'price-sub', text: '—' });
   }
 
-  if (state.displayCurrency === 'TWD' && twdRate && twdRate > 0) {
-    return el(
-      'div',
-      { className: 'price-stack num' },
-      el('span', { className: 'price-main', text: formatTwdConverted(usdNum, twdRate) }),
-      el('span', { className: 'price-sub', text: formatUsd(usdNum) })
-    );
+  if (isLocalDisplayActive()) {
+    const localStr = formatHomeConverted(usdNum);
+    if (localStr) {
+      return el(
+        'div',
+        { className: 'price-stack num' },
+        el('span', { className: 'price-main', text: localStr }),
+        el('span', { className: 'price-sub', text: formatUsd(usdNum) })
+      );
+    }
   }
 
   return el(
@@ -5706,7 +6364,6 @@ function buildBasePriceStack(usdVal) {
 
 function buildSavePriceStack(saveUsd) {
   const num = toFiniteNumber(saveUsd);
-  const twdRate = toFiniteNumber(state.meta?.twd_rate);
   if (num === null) {
     return el('span', { className: 'price-sub', text: '—' });
   }
@@ -5715,24 +6372,30 @@ function buildSavePriceStack(saveUsd) {
   const isNegative = num < -0.005;
   const cls = isPositive ? 'save-positive' : isNegative ? 'save-negative' : 'price-sub';
 
-  if (state.displayCurrency === 'TWD' && twdRate && twdRate > 0) {
-    const twdAbs = formatTwdConverted(Math.abs(num), twdRate);
-    const primaryText = isPositive ? `省 ${twdAbs}` : isNegative ? `+${twdAbs}` : 'NT$0';
-    const subUsd = isPositive
-      ? `(${formatUsd(num)})`
-      : isNegative
-        ? `(+${formatUsd(Math.abs(num))})`
-        : '($0.00)';
-    return el(
-      'div',
-      { className: 'price-stack num' },
-      el('span', { className: cls, text: primaryText }),
-      el('span', { className: 'price-sub', text: subUsd })
-    );
+  if (isLocalDisplayActive()) {
+    const localAbs = formatHomeConverted(Math.abs(num));
+    if (localAbs) {
+      const primaryText = isPositive
+        ? t('table.savePrefix', { amount: localAbs })
+        : isNegative
+          ? `+${localAbs}`
+          : formatHomeZero();
+      const subUsd = isPositive
+        ? `(${formatUsd(num)})`
+        : isNegative
+          ? `(+${formatUsd(Math.abs(num))})`
+          : '($0.00)';
+      return el(
+        'div',
+        { className: 'price-stack num' },
+        el('span', { className: cls, text: primaryText }),
+        el('span', { className: 'price-sub', text: subUsd })
+      );
+    }
   }
 
   const text = isPositive
-    ? `省 ${formatUsd(num)}`
+    ? t('table.savePrefix', { amount: formatUsd(num) })
     : isNegative
       ? `+${formatUsd(Math.abs(num))}`
       : '$0.00';
@@ -5745,13 +6408,11 @@ function renderTableRows(items) {
     if (state.filters.onlyWatchLater) {
       const wlTotal = getWatchLaterIds().length;
       renderEmptyTableState(
-        wlTotal === 0
-          ? '稍後觀看清單目前為空，點擊書籤按鈕加入遊戲，或移除「僅看稍後觀看」條件檢視全站商品。'
-          : '稍後觀看清單中的遊戲皆未命中其他已套用篩選條件（或暫未收錄於目前區域快照），可放寬條件檢視。'
+        wlTotal === 0 ? t('table.emptyWatchLaterNone') : t('table.emptyWatchLaterFiltered')
       );
       return;
     }
-    renderEmptyTableState('找不到符合目前篩選條件的遊戲，建議放寬雙頭拉桿區間或移除部分已套用條件。');
+    renderEmptyTableState(t('table.emptyNoMatch'));
     return;
   }
 
@@ -5759,7 +6420,6 @@ function renderTableRows(items) {
 
   for (const item of items) {
     const onSale = Boolean(item.on_sale);
-    const twAvailable = Boolean(item.tw_available);
     const discountPct = toFiniteNumber(item.usd_discount_pct) || 0;
     const usdBase = toFiniteNumber(item.usd_base);
     const usdFinal = toFiniteNumber(item.usd_final);
@@ -5783,7 +6443,10 @@ function renderTableRows(items) {
       badges.push(el('span', { className: 'badge badge-drm', text: drmLabel }));
     }
     if (onSale) {
-      const saleText = discountPct > 0 ? `特價 -${Math.round(discountPct)}%` : '特價中';
+      const saleText =
+        discountPct > 0
+          ? t('table.badgeSalePct', { pct: Math.round(discountPct) })
+          : t('table.badgeSale');
       badges.push(el('span', { className: 'badge badge-sale', text: saleText }));
     }
     const lockInfo = parseRegionLockHint(item.region_lock_hint);
@@ -5808,32 +6471,39 @@ function renderTableRows(items) {
       badges.push(
         el('span', {
           className: 'badge badge-catalog',
-          'data-tooltip': '此商品未收錄於官方多幣別 RSS，僅含已透過 --catalog-region 掃描之區域價格',
-          text: '商店補錄',
+          'data-tooltip': t('table.badgeCatalogTip'),
+          text: t('table.badgeCatalog'),
         })
       );
     } else if (currencyCount !== null && currencyCount <= 3) {
       badges.push(
         el('span', {
           className: 'badge badge-neutral',
-          'data-tooltip': '此商品僅收錄 3 種以下幣別，無獨立區域定價',
-          text: '3 幣別',
+          'data-tooltip': t('table.badgeThreeCurTip'),
+          text: t('table.badgeThreeCur'),
         })
       );
     }
 
+    const titleTooltipText = showZh
+      ? t('table.gameTitleTipZh', { primary: primaryTitle, orig: item.title })
+      : t('table.gameTitleTip', { title: primaryTitle });
     const titleBtn = el('button', {
       type: 'button',
       className: 'game-title-btn',
       text: primaryTitle,
-      'data-tooltip': showZh ? `${primaryTitle}（${item.title}）— 點擊檢視完整跨區價格` : `${primaryTitle} — 點擊檢視完整跨區價格`,
+      'data-tooltip': titleTooltipText,
       onClick: () => openGameDetail(item.id),
     });
 
     const sublineItems = [];
     if (item.publisher) {
       sublineItems.push(
-        el('span', { className: 'game-publisher', 'data-tooltip': `發行商：${item.publisher}`, text: item.publisher })
+        el('span', {
+          className: 'game-publisher',
+          'data-tooltip': t('table.publisherTip', { publisher: item.publisher }),
+          text: item.publisher,
+        })
       );
     }
     sublineItems.push(el('span', { className: 'num', text: `#${item.id}` }));
@@ -5847,11 +6517,12 @@ function renderTableRows(items) {
             ...itemTags.map((tg) => {
               const tid = Number(tg.id);
               const isSelected = state.filters.tags.has(tid);
+              const tagLabel = getLocalizedTagName(tid, tg.name);
               return el('button', {
                 type: 'button',
                 className: `tag-mini-btn${isSelected ? ' is-selected' : ''}`,
-                'data-tooltip': `點擊篩選「${tg.name}」類型`,
-                text: tg.name,
+                'data-tooltip': t('table.tagClickTip', { tag: tagLabel }),
+                text: tagLabel,
                 onClick: () => toggleCategoryTag(tid),
               });
             })
@@ -5909,7 +6580,8 @@ function renderTableRows(items) {
     // 5. 目標／最低價區
     const targetCode = item.target_currency || '—';
     const targetInfo = state.currencyMap.get(targetCode);
-    const targetTip = targetInfo ? `${targetCode} ${targetInfo.name_zh || ''}`.trim() : targetCode;
+    const targetName = targetInfo ? getLocalizedCurrencyName(targetCode, targetInfo.name_zh || '') : '';
+    const targetTip = targetName && targetName !== targetCode ? `${targetCode} ${targetName}` : targetCode;
     const localPriceChildren = [
       el('span', {
         className: 'price-main num',
@@ -5952,28 +6624,63 @@ function renderTableRows(items) {
     // 8. 省下金額
     const saveCell = el('td', { className: 'col-num' }, buildSavePriceStack(item.save_usd));
 
-    // 9. 台區實價
-    const twdFinal = toFiniteNumber(item.twd_final);
-    const twdUsd = toFiniteNumber(item.twd_usd);
-    let twdContent;
-    if (!twAvailable) {
-      twdContent = el(
+    // 9. 使用者本地地區實價（支援全 37 主力區動態切換與禁售標示）
+    const hasHomeFields = item.home_available !== undefined;
+    const homeCountry = String(item.home_country || getHomeCountryCode()).toUpperCase();
+    const homeCurrency = String(item.home_currency || getHomeCurrencyCode()).toUpperCase();
+    const homeMeta = state.currencyMap.get(homeCurrency) || getRegionInfoByCurrency(homeCurrency);
+    const homeSymbol = item.home_symbol ?? homeMeta?.symbol ?? homeCurrency;
+    const homeDecimals = Number.isInteger(item.home_decimals)
+      ? item.home_decimals
+      : Number.isInteger(homeMeta?.decimals)
+        ? homeMeta.decimals
+        : 2;
+    const homeAvailable = hasHomeFields ? Boolean(item.home_available) : Boolean(item.tw_available);
+    const homeBanned = Boolean(item.home_banned);
+    const homeFinal = toFiniteNumber(hasHomeFields ? item.home_final : item.twd_final);
+    const homeUsd = toFiniteNumber(hasHomeFields ? item.home_usd : item.twd_usd);
+    const homeRegionName = getRegionName(homeCountry);
+
+    let homeContent;
+    if (!homeAvailable) {
+      if (homeBanned || homeFinal !== null || (homeCountry === 'TW' && !item.tw_available)) {
+        homeContent = el(
+          'div',
+          { className: 'price-stack num' },
+          el('span', {
+            className: 'tw-banned',
+            text: t('table.homeBanned', { region: homeRegionName }),
+          }),
+          homeFinal !== null
+            ? el('span', {
+                className: 'price-sub',
+                text: formatLocalAmount(homeFinal, homeSymbol, homeDecimals, homeCurrency),
+              })
+            : null
+        );
+      } else {
+        homeContent = el('span', {
+          className: 'price-sub',
+          'data-tooltip': t('table.homeUnavailable'),
+          text: '—',
+        });
+      }
+    } else if (homeFinal !== null) {
+      homeContent = el(
         'div',
         { className: 'price-stack num' },
-        el('span', { className: 'tw-banned', text: '台灣禁售' }),
-        twdFinal !== null ? el('span', { className: 'price-sub', text: formatTwdExact(twdFinal) }) : null
-      );
-    } else if (twdFinal !== null) {
-      twdContent = el(
-        'div',
-        { className: 'price-stack num' },
-        el('span', { className: 'price-main', text: formatTwdExact(twdFinal) }),
-        twdUsd !== null ? el('span', { className: 'price-sub', text: `≈ ${formatUsd(twdUsd)}` }) : null
+        el('span', {
+          className: 'price-main',
+          text: formatLocalAmount(homeFinal, homeSymbol, homeDecimals, homeCurrency),
+        }),
+        homeCurrency !== 'USD' && homeUsd !== null
+          ? el('span', { className: 'price-sub', text: `≈ ${formatUsd(homeUsd)}` })
+          : null
       );
     } else {
-      twdContent = el('span', { className: 'price-sub', text: '—' });
+      homeContent = el('span', { className: 'price-sub', text: '—' });
     }
-    const twdCell = el('td', { className: 'col-num' }, twdContent);
+    const homeCell = el('td', { className: 'col-num' }, homeContent);
 
     // 10. 操作區（稍後觀看書籤 + 詳情 + SteamDB Packages 鎖區鑰匙按鈕 + IndieGala 商店）
     const actionNodes = [
@@ -5981,8 +6688,8 @@ function renderTableRows(items) {
       el('button', {
         type: 'button',
         className: 'btn btn-secondary btn-xs',
-        text: '詳情',
-        'data-tooltip': '展開全幣別跨區價格矩陣與禁售國明細',
+        text: t('table.btnDetails'),
+        'data-tooltip': t('table.btnDetailsTip'),
         onClick: () => openGameDetail(item.id),
       }),
       el(
@@ -5992,7 +6699,7 @@ function renderTableRows(items) {
           href: resolveSteamDbUrl(item),
           target: '_blank',
           rel: 'noopener noreferrer',
-          'data-tooltip': '前往 SteamDB Packages 查看 CD Key 鎖區規則',
+          'data-tooltip': t('table.btnSteamDbTip'),
         },
         svgIcon('ig-icon-package-key', { width: 13, height: 13 }),
         el('span', { text: 'SteamDB' })
@@ -6001,6 +6708,7 @@ function renderTableRows(items) {
 
     const storeHref = safeHttpUrl(item.link);
     if (storeHref) {
+      const storeTipText = t('table.btnStoreTip', { title: primaryTitle });
       actionNodes.push(
         el(
           'a',
@@ -6009,9 +6717,9 @@ function renderTableRows(items) {
             href: storeHref,
             target: '_blank',
             rel: 'noopener noreferrer',
-            'data-tooltip': `前往 IndieGala 檢視 ${primaryTitle}`,
+            'data-tooltip': storeTipText,
           },
-          el('span', { text: '商店' }),
+          el('span', { text: t('table.btnStore') }),
           svgIcon('ig-icon-external', { width: 12, height: 12 })
         )
       );
@@ -6035,7 +6743,7 @@ function renderTableRows(items) {
         baseCell,
         ratioCell,
         saveCell,
-        twdCell,
+        homeCell,
         actionCell
       )
     );
@@ -6085,7 +6793,7 @@ function buildPagerNav(page, totalPages, scrollOnClick) {
     el('button', {
       type: 'button',
       className: 'pager-btn',
-      text: '上一頁',
+      text: t('table.prevPage'),
       disabled: disabledAll || page <= 1,
       onClick: () => {
         if (state.page > 1) {
@@ -6124,7 +6832,7 @@ function buildPagerNav(page, totalPages, scrollOnClick) {
     el('button', {
       type: 'button',
       className: 'pager-btn',
-      text: '下一頁',
+      text: t('table.nextPage'),
       disabled: disabledAll || page >= totalPages,
       onClick: () => {
         if (state.page < totalPages) {
@@ -6141,11 +6849,17 @@ function buildPagerNav(page, totalPages, scrollOnClick) {
 function renderPagination(total, page, pageSize, totalPages) {
   let summaryText;
   if (total <= 0) {
-    summaryText = '共 0 筆結果';
+    summaryText = t('table.rangeEmpty');
   } else {
     const start = (page - 1) * pageSize + 1;
     const end = Math.min(total, page * pageSize);
-    summaryText = `第 ${formatInt(start)}–${formatInt(end)} 筆，共 ${formatInt(total)} 筆（第 ${formatInt(page)} / ${formatInt(Math.max(1, totalPages))} 頁）`;
+    summaryText = t('table.rangeSummary', {
+      start: formatInt(start),
+      end: formatInt(end),
+      total: formatInt(total),
+      page: formatInt(page),
+      totalPages: formatInt(Math.max(1, totalPages)),
+    });
   }
 
   dom.resultRangeText.textContent = summaryText;
@@ -6185,9 +6899,9 @@ function setSortAndFetch(sortKey, forcedOrder = null) {
 
   updateTableAriaSort();
 
-  const label = SORT_LABELS[state.sort] || state.sort;
-  const dirText = state.order === 'asc' ? '由低到高（遞增）' : '由高到低（遞減）';
-  dom.sortStatus.textContent = `已依「${label}」${dirText}排序`;
+  const label = getSortLabel(state.sort);
+  const dirText = state.order === 'asc' ? t('table.sortDirAsc') : t('table.sortDirDesc');
+  dom.sortStatus.textContent = t('table.sortStatusAnnounce', { label, dir: dirText });
 
   state.page = 1;
   fetchGames();
@@ -6296,12 +7010,12 @@ function bindDetailDialog() {
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         await navigator.clipboard.writeText(String(id));
-        dom.detailCopyFeedback.textContent = `已複製 ID：${id}`;
+        dom.detailCopyFeedback.textContent = t('detail.copiedId', { id });
       } else {
-        dom.detailCopyFeedback.textContent = `遊戲 ID：${id}`;
+        dom.detailCopyFeedback.textContent = t('detail.gameIdFallback', { id });
       }
     } catch {
-      dom.detailCopyFeedback.textContent = `遊戲 ID：${id}`;
+      dom.detailCopyFeedback.textContent = t('detail.gameIdFallback', { id });
     }
   });
 }
@@ -6321,7 +7035,7 @@ async function openGameDetail(gameId) {
   dom.matrixSearch.value = '';
   dom.detailCopyFeedback.textContent = '';
 
-  dom.detailTitle.textContent = '載入遊戲詳情…';
+  dom.detailTitle.textContent = t('detail.loadingTitle');
   dom.detailNsfwSlot?.replaceChildren();
   dom.detailSubtitle.textContent = `ID #${gameId}`;
   dom.detailBadges.replaceChildren();
@@ -6333,8 +7047,8 @@ async function openGameDetail(gameId) {
   dom.detailLoading.textContent =
     DATA_ENGINE.mode === 'static' &&
     (!DATA_ENGINE.allPricesByGame || !DATA_ENGINE.detailsExtraByGame || !DATA_ENGINE.priceHistoryPayload)
-      ? '首次開啟詳情，正在載入全 109 幣別價格、簡介與歷史走勢…'
-      : '正在讀取跨區完整報價…';
+      ? t('detail.loadingStaticFirst')
+      : t('detail.loadingInitial');
   dom.detailLoading.hidden = false;
   dom.detailContent.hidden = true;
   dom.detailStoreLink.hidden = true;
@@ -6354,7 +7068,7 @@ async function openGameDetail(gameId) {
         signal: controller.signal,
       });
       if (!response.ok) {
-        throw new Error(await readApiErrorMessage(response, '無法取得遊戲詳情'));
+        throw new Error(await readApiErrorMessage(response, t('err.detailFailed')));
       }
       detail = await response.json();
     }
@@ -6364,8 +7078,8 @@ async function openGameDetail(gameId) {
     renderGameDetail(detail);
   } catch (err) {
     if (err.name === 'AbortError') return;
-    dom.detailTitle.textContent = '讀取失敗';
-    dom.detailLoading.textContent = err.message || '載入遊戲跨區詳情時發生錯誤。';
+    dom.detailTitle.textContent = t('detail.loadFailedTitle');
+    dom.detailLoading.textContent = err.message || t('detail.loadFailedMsg');
     dom.detailLoading.hidden = false;
     dom.detailContent.hidden = true;
   }
@@ -6387,12 +7101,12 @@ function renderGameDetail(detail) {
 
   const subtitleParts = [];
   if (showZh && detail.title) subtitleParts.push(detail.title);
-  if (detail.publisher) subtitleParts.push(`發行商：${detail.publisher}`);
+  if (detail.publisher) subtitleParts.push(t('detail.publisherFmt', { name: detail.publisher }));
   if (detail.developer && detail.developer !== detail.publisher) {
-    subtitleParts.push(`開發商：${detail.developer}`);
+    subtitleParts.push(t('detail.developerFmt', { name: detail.developer }));
   }
-  subtitleParts.push(`ID：${detail.id}`);
-  if (detail.sku) subtitleParts.push(`SKU：${detail.sku}`);
+  subtitleParts.push(`ID: ${detail.id}`);
+  if (detail.sku) subtitleParts.push(`SKU: ${detail.sku}`);
   dom.detailSubtitle.textContent = subtitleParts.join(' ｜ ');
 
   populateThumbnail(dom.detailThumbWrap, detail.image_url);
@@ -6429,7 +7143,7 @@ function renderGameDetail(detail) {
     badgeNodes.push(
       el('span', {
         className: 'badge badge-sale',
-        text: pct > 0 ? `特價 -${Math.round(pct)}%` : '特價中',
+        text: pct > 0 ? t('table.badgeSalePct', { pct: Math.round(pct) }) : t('table.badgeSale'),
       })
     );
   }
@@ -6437,8 +7151,8 @@ function renderGameDetail(detail) {
     badgeNodes.push(
       el('span', {
         className: 'badge badge-catalog',
-        'data-tooltip': '此商品未收錄於官方多幣別 RSS，僅含已透過 --catalog-region 掃描之區域價格',
-        text: '商店補錄',
+        'data-tooltip': t('table.badgeCatalogTip'),
+        text: t('table.badgeCatalog'),
       })
     );
   }
@@ -6453,36 +7167,38 @@ function renderGameDetail(detail) {
     dom.detailStoreLink.hidden = true;
   }
 
-  // Steam 評價、繁中簡介與全部類型標籤
+  // Steam 評價、簡介與全部類型標籤（簡介僅在中文語系顯示繁中摘要，避免英日文殘留中文）
   const hasReview =
     toFiniteNumber(detail.steam_positive_pct) !== null &&
     (toFiniteNumber(detail.steam_review_count) || 0) > 0;
   const detailTags = Array.isArray(detail.tags) ? detail.tags : [];
-  const descText = String(detail.short_desc_zh || '').trim();
+  const descText = shouldPreferZhTitle() ? String(detail.short_desc_zh || '').trim() : '';
 
   if (hasReview || detailTags.length > 0 || descText) {
     dom.detailSteamBox.hidden = false;
     dom.detailSteamReview.replaceChildren(
       hasReview
         ? buildSteamReviewBadgeNode(detail, { compact: false })
-        : el('span', { className: 'price-sub', text: '尚無 Steam 評價統計' })
+        : el('span', { className: 'price-sub', text: t('detail.noReviewStats') })
     );
 
     dom.detailSteamTags.replaceChildren(
-      ...detailTags.map((tg) =>
-        el('button', {
+      ...detailTags.map((tg) => {
+        const tid = Number(tg.id);
+        const tagLabel = getLocalizedTagName(tid, tg.name);
+        return el('button', {
           type: 'button',
-          className: `tag-mini-btn${state.filters.tags.has(Number(tg.id)) ? ' is-selected' : ''}`,
-          'data-tooltip': `點擊篩選「${tg.name}」類型`,
-          text: tg.name,
+          className: `tag-mini-btn${state.filters.tags.has(tid) ? ' is-selected' : ''}`,
+          'data-tooltip': t('table.tagClickTip', { tag: tagLabel }),
+          text: tagLabel,
           onClick: () => {
             if (dom.detailDialog.open) dom.detailDialog.close();
-            if (!state.filters.tags.has(Number(tg.id))) {
-              toggleCategoryTag(tg.id, { shouldFetch: true });
+            if (!state.filters.tags.has(tid)) {
+              toggleCategoryTag(tid, { shouldFetch: true });
             }
           },
-        })
-      )
+        });
+      })
     );
 
     if (descText) {
@@ -6495,18 +7211,46 @@ function renderGameDetail(detail) {
     dom.detailSteamBox.hidden = true;
   }
 
+  // 本地地區可售與報價解析
+  const prices = Array.isArray(detail.prices) ? detail.prices : [];
+  const banned = Array.isArray(detail.not_available_regions) ? detail.not_available_regions : [];
+  const bannedUpper = new Set(banned.map((c) => String(c || '').trim().toUpperCase()));
+
+  const homeCountry = getHomeCountryCode();
+  const homeCurrency = getHomeCurrencyCode();
+  const homeRegionName = getRegionName(homeCountry);
+  const homeCurMeta = state.currencyMap.get(homeCurrency) || getRegionInfoByCurrency(homeCurrency);
+  const homePriceEntry =
+    prices.find((p) => String(p.currency || '').toUpperCase() === homeCurrency) || null;
+  const homeSymbol = homePriceEntry?.symbol ?? homeCurMeta?.symbol ?? homeCurrency;
+  const homeDecimals = Number.isInteger(homePriceEntry?.decimals)
+    ? homePriceEntry.decimals
+    : Number.isInteger(homeCurMeta?.decimals)
+      ? homeCurMeta.decimals
+      : 2;
+
+  const isTwHome = homeCountry === 'TW' && homeCurrency === 'TWD';
+  const homeBanned = bannedUpper.has(homeCountry);
+  const homeAvailable = isTwHome
+    ? Boolean(detail.tw_available)
+    : !homeBanned && Boolean(homePriceEntry?.stock_available);
+  const homeFinal = isTwHome
+    ? (toFiniteNumber(detail.twd_final) ?? toFiniteNumber(homePriceEntry?.final_price))
+    : toFiniteNumber(homePriceEntry?.final_price);
+  const homeUsd = isTwHome
+    ? (toFiniteNumber(detail.twd_usd) ?? toFiniteNumber(homePriceEntry?.final_usd))
+    : toFiniteNumber(homePriceEntry?.final_usd);
+
   // 提示警示區
   const alertNodes = [];
-  const currencyCount = toFiniteNumber(detail.currency_count) ?? (detail.prices?.length || 0);
+  const currencyCount = toFiniteNumber(detail.currency_count) ?? (prices.length || 0);
   if (detail.data_source === 'catalog') {
     alertNodes.push(
       el(
         'div',
         { className: 'alert-box alert-box-info' },
         svgIcon('ig-icon-info', { width: 15, height: 15 }),
-        el('span', {
-          text: '此商品為商店全目錄補錄（未收錄於官方多幣別 RSS），目前僅包含已透過 --catalog-region 掃描之區域價格；切換 VPN 並執行 python fetch_data.py --catalog-region 可疊加更多地區報價。',
-        })
+        el('span', { text: t('detail.alertCatalog') })
       )
     );
   } else if (currencyCount <= 3) {
@@ -6515,9 +7259,7 @@ function renderGameDetail(detail) {
         'div',
         { className: 'alert-box alert-box-info' },
         svgIcon('ig-icon-info', { width: 15, height: 15 }),
-        el('span', {
-          text: `此商品無獨立區域定價：僅收錄 ${currencyCount} 種基準幣別，跨區 VPN 通常無顯著價差。`,
-        })
+        el('span', { text: t('detail.alertThreeCur', { count: currencyCount }) })
       )
     );
   }
@@ -6541,13 +7283,15 @@ function renderGameDetail(detail) {
       )
     );
   }
-  if (!detail.tw_available) {
+  if (!homeAvailable && (homeBanned || isTwHome || homePriceEntry !== null)) {
     alertNodes.push(
       el(
         'div',
         { className: 'alert-box alert-box-danger' },
         svgIcon('ig-icon-alert', { width: 15, height: 15 }),
-        el('span', { text: '台灣地區（TW）目前列於無庫存或禁售名單，請留意 Key 啟用限制。' })
+        el('span', {
+          text: t('detail.alertHomeUnavailable', { region: homeRegionName, country: homeCountry }),
+        })
       )
     );
   }
@@ -6559,35 +7303,52 @@ function renderGameDetail(detail) {
   dom.detailUsdPrice.textContent = formatUsd(usdFinal);
   if (usdBase !== null && usdFinal !== null && usdBase > usdFinal + 0.005) {
     const pct = toFiniteNumber(detail.usd_discount_pct) || 0;
-    dom.detailUsdSub.textContent = `原價 ${formatUsd(usdBase)}（-${Math.round(pct)}%）`;
+    dom.detailUsdSub.textContent = t('detail.kpiUsdOrigPct', {
+      price: formatUsd(usdBase),
+      pct: Math.round(pct),
+    });
   } else {
-    dom.detailUsdSub.textContent = '目前為美區原價';
+    dom.detailUsdSub.textContent = t('detail.kpiUsdNormal');
   }
 
-  const twdFinal = toFiniteNumber(detail.twd_final);
-  const twdUsd = toFiniteNumber(detail.twd_usd);
-  if (detail.tw_available) {
-    dom.detailTwPrice.textContent = twdFinal !== null ? formatTwdExact(twdFinal) : '可購買';
+  if (dom.detailHomeKpiLabel) {
+    dom.detailHomeKpiLabel.textContent = t('detail.kpiHomeTitle', { region: homeRegionName });
+  }
+  if (homeAvailable) {
+    dom.detailTwPrice.textContent =
+      homeFinal !== null
+        ? formatLocalAmount(homeFinal, homeSymbol, homeDecimals, homeCurrency)
+        : t('detail.kpiHomeAvail');
     dom.detailTwSub.textContent =
-      twdUsd !== null ? `台灣可售 · 約 ${formatUsd(twdUsd)}` : '台灣可售';
+      homeCurrency !== 'USD' && homeUsd !== null
+        ? t('detail.kpiHomeAvailSubApprox', { region: homeRegionName, usd: formatUsd(homeUsd) })
+        : t('detail.kpiHomeAvailSub', { region: homeRegionName });
+  } else if (homeBanned || homeFinal !== null || isTwHome) {
+    dom.detailTwPrice.textContent = t('detail.kpiHomeBanned', { region: homeRegionName });
+    dom.detailTwSub.textContent =
+      homeFinal !== null
+        ? t('detail.kpiHomeBannedSubPrice', {
+            price: formatLocalAmount(homeFinal, homeSymbol, homeDecimals, homeCurrency),
+          })
+        : t('detail.kpiHomeBannedSubNo', { region: homeRegionName });
   } else {
-    dom.detailTwPrice.textContent = '台灣禁售';
-    dom.detailTwSub.textContent =
-      twdFinal !== null ? `標價 ${formatTwdExact(twdFinal)}（無庫存／禁售）` : '台灣區不可購買';
+    dom.detailTwPrice.textContent = '—';
+    dom.detailTwSub.textContent = t('detail.kpiHomeUnpriced');
   }
 
   if (detail.on_sale) {
     const countdown = formatCountdown(detail.discount_end);
-    dom.detailSaleStatus.textContent = countdown ? `特價中（${countdown}）` : '特價中';
+    dom.detailSaleStatus.textContent = countdown
+      ? t('detail.kpiSaleActiveCountdown', { countdown })
+      : t('detail.kpiSaleActive');
     dom.detailSaleEnd.textContent = detail.discount_end
-      ? `到期：${formatTimestamp(detail.discount_end)}`
-      : '未提供到期日';
+      ? t('detail.kpiSaleEnd', { time: formatTimestamp(detail.discount_end) })
+      : t('detail.kpiSaleNoEnd');
   } else {
-    dom.detailSaleStatus.textContent = '非特價期間';
+    dom.detailSaleStatus.textContent = t('detail.kpiSaleInactive');
     dom.detailSaleEnd.textContent = '—';
   }
 
-  const prices = Array.isArray(detail.prices) ? detail.prices : [];
   const inStockPrices = prices.filter(
     (p) => Boolean(p.stock_available) && toFiniteNumber(p.final_usd) !== null
   );
@@ -6595,16 +7356,22 @@ function renderGameDetail(detail) {
     .filter((p) => Boolean(p.default_selected) && !p.is_anomaly_fx)
     .sort((a, b) => Number(a.final_usd) - Number(b.final_usd));
 
-  dom.detailCurrencyCoverage.textContent = `${prices.length} 幣別 / ${inStockPrices.length} 有庫存`;
+  dom.detailCurrencyCoverage.textContent = t('detail.kpiCoverageVal', {
+    total: prices.length,
+    inStock: inStockPrices.length,
+  });
   if (majorInStock.length > 0) {
     const best = majorInStock[0];
-    dom.detailBestSummary.textContent = `預設主力最低：${best.currency} ${formatUsd(best.final_usd)}（${formatRatioPercent(best.ratio_to_usd)}）`;
+    dom.detailBestSummary.textContent = t('detail.kpiBestSummary', {
+      currency: best.currency,
+      usd: formatUsd(best.final_usd),
+      ratio: formatRatioPercent(best.ratio_to_usd),
+    });
   } else {
-    dom.detailBestSummary.textContent = '無可用預設主力低價';
+    dom.detailBestSummary.textContent = t('detail.kpiBestNone');
   }
 
   // 禁售與有庫存國代碼折疊區
-  const banned = Array.isArray(detail.not_available_regions) ? detail.not_available_regions : [];
   const stockRegions = Array.isArray(detail.region_stock_available)
     ? detail.region_stock_available
     : [];
@@ -6619,7 +7386,7 @@ function renderGameDetail(detail) {
   dom.bannedRegionsList.replaceChildren(
     ...(banned.length > 0
       ? banned.map((code) => el('span', { className: 'region-code-chip', text: String(code) }))
-      : [el('span', { className: 'region-code-empty', text: '無明確禁售國代碼' })])
+      : [el('span', { className: 'region-code-empty', text: t('detail.bannedRegionsEmpty') })])
   );
 
   dom.stockRegionsList.replaceChildren(
@@ -6629,10 +7396,10 @@ function renderGameDetail(detail) {
         ? [
             el('span', {
               className: 'region-code-empty',
-              text: `共 ${formatInt(stockRegionCount)} 個國家／地區有庫存可購（靜態版已精簡逐國代碼清單，請由上方價格矩陣查看所有有庫存幣別）`,
+              text: t('detail.stockRegionsStaticNote', { count: formatInt(stockRegionCount) }),
             }),
           ]
-        : [el('span', { className: 'region-code-empty', text: '無明確庫存國代碼' })])
+        : [el('span', { className: 'region-code-empty', text: t('detail.stockRegionsEmpty') })])
   );
 
   renderDetailPriceHistory(detail);
@@ -6972,8 +7739,7 @@ function renderDetailPriceHistory(detail) {
   };
 
   const spec = buildPriceHistoryChartSpec(ph);
-  const twdRate = toFiniteNumber(state.meta?.twd_rate);
-  const useTwd = state.displayCurrency === 'TWD' && twdRate && twdRate > 0;
+  const useLocal = isLocalDisplayActive();
 
   // 狀態徽章
   const statusBadge = buildHistStatusBadgeNode(detail);
@@ -6993,31 +7759,36 @@ function renderDetailPriceHistory(detail) {
     }
     dom.detailHistLowVal.replaceChildren(...lowNodes);
     const lowSubParts = [];
-    if (useTwd) lowSubParts.push(`約 ${formatTwdConverted(spec.loUsd, twdRate)}`);
-    if (spec.loDate) lowSubParts.push(`紀錄日 ${spec.loDate}`);
-    dom.detailHistLowSub.textContent = lowSubParts.join(' · ') || '追蹤期間主力最低折合價';
+    if (useLocal) {
+      const localLow = formatHomeConverted(spec.loUsd);
+      if (localLow) lowSubParts.push(t('detail.histLowApprox', { local: localLow }));
+    }
+    if (spec.loDate) lowSubParts.push(t('detail.histLowDate', { date: spec.loDate }));
+    dom.detailHistLowSub.textContent = lowSubParts.join(' · ') || t('detail.histLowSubFallback');
   } else {
     dom.detailHistLowVal.textContent = '—';
-    dom.detailHistLowSub.textContent = '尚無史低紀錄';
+    dom.detailHistLowSub.textContent = t('detail.histLowNone');
   }
 
   if (spec.usLo !== null) {
     dom.detailHistUsLowVal.textContent = formatUsd(spec.usLo);
-    dom.detailHistUsLowSub.textContent = useTwd
-      ? `約 ${formatTwdConverted(spec.usLo, twdRate)} · 美區追蹤史低`
-      : '以追蹤期間美區實價計';
+    const localUsLo = useLocal ? formatHomeConverted(spec.usLo) : null;
+    dom.detailHistUsLowSub.textContent = localUsLo
+      ? t('detail.histUsLowSubApprox', { local: localUsLo })
+      : t('detail.histUsLowSub');
   } else {
     dom.detailHistUsLowVal.textContent = '—';
-    dom.detailHistUsLowSub.textContent = '尚無美區史低資料';
+    dom.detailHistUsLowSub.textContent = t('detail.histUsLowNone');
   }
 
-  dom.detailHistDaysVal.textContent = spec.trackedDays > 0 ? `${formatInt(spec.trackedDays)} 天` : '—';
+  dom.detailHistDaysVal.textContent =
+    spec.trackedDays > 0 ? t('detail.histDaysVal', { days: formatInt(spec.trackedDays) }) : '—';
   if (spec.samples.length > 1) {
     dom.detailHistDaysSub.textContent = `${spec.samples[0].date} ~ ${spec.samples[spec.samples.length - 1].date}`;
   } else if (spec.latestDay) {
-    dom.detailHistDaysSub.textContent = `基準日：${spec.latestDay}`;
+    dom.detailHistDaysSub.textContent = t('detail.histDaysBase', { date: spec.latestDay });
   } else {
-    dom.detailHistDaysSub.textContent = '等待首次歷史快照';
+    dom.detailHistDaysSub.textContent = t('detail.histDaysWaiting');
   }
 
   // 清空浮動讀數
@@ -7030,7 +7801,7 @@ function renderDetailPriceHistory(detail) {
     dom.detailHistoryChart.replaceChildren(
       el('div', {
         className: 'dialog-loading',
-        text: '此商品尚無歷史價格點位紀錄。',
+        text: t('detail.histChartEmpty'),
       })
     );
     if (dom.detailHistoryNote) {
@@ -7054,7 +7825,7 @@ function renderDetailPriceHistory(detail) {
     class: 'history-chart-svg',
     viewBox: `0 0 ${width} ${height}`,
     role: 'img',
-    'aria-label': `${formatDisplayTitle(detail)} 歷史價格走勢圖`,
+    'aria-label': t('detail.histChartAria', { title: formatDisplayTitle(detail) }),
   });
   svg.append(svgEl('defs', {}, grad));
 
@@ -7112,8 +7883,8 @@ function renderDetailPriceHistory(detail) {
 
   // 琥珀水平虛線（歷史最低參考線 + 膠囊金額標籤）
   if (spec.lowLineY !== null && spec.loUsd !== null) {
-    const lowLabelText = `史低 ${formatUsd(spec.loUsd)}`;
-    const pillW = Math.max(76, lowLabelText.length * 7.8 + 16);
+    const lowLabelText = t('detail.histChartLowPill', { usd: formatUsd(spec.loUsd) });
+    const pillW = Math.max(82, lowLabelText.length * 7.6 + 18);
     const pillX = Math.max(pad.left + 4, plotRight - pillW - 4);
     const pillY = Math.max(pad.top + 2, spec.lowLineY - 20);
 
@@ -7179,7 +7950,7 @@ function renderDetailPriceHistory(detail) {
             y: pt.yUs + 4,
             'text-anchor': 'start',
           },
-          document.createTextNode(`美區 ${formatUsd(pt.usd_final)}`)
+          document.createTextNode(t('detail.histChartSingleUs', { usd: formatUsd(pt.usd_final) }))
         )
       );
     }
@@ -7204,7 +7975,9 @@ function renderDetailPriceHistory(detail) {
           y: pt.yBest + 4,
           'text-anchor': 'start',
         },
-        document.createTextNode(`主力最低 ${formatUsd(pt.best_usd)} (${pt.best_cur})`)
+        document.createTextNode(
+          t('detail.histChartSingleBest', { usd: formatUsd(pt.best_usd), currency: pt.best_cur })
+        )
       )
     );
   } else {
@@ -7290,7 +8063,7 @@ function renderDetailPriceHistory(detail) {
     let deltaText = '—';
     if (deltaUsd !== null) {
       if (Math.abs(deltaUsd) <= 0.005) {
-        deltaText = '平史低';
+        deltaText = t('detail.histReadoutAtLow');
       } else if (deltaUsd > 0) {
         const pctDiff = spec.loUsd > 0 ? (deltaUsd / spec.loUsd) * 100 : 0;
         deltaText = `+${formatUsd(deltaUsd)} (+${pctDiff.toFixed(1)}%)`;
@@ -7299,8 +8072,9 @@ function renderDetailPriceHistory(detail) {
       }
     }
 
-    const bestDisplay = useTwd
-      ? `${formatUsd(sample.best_usd)} (${sample.best_cur} · ${formatTwdConverted(sample.best_usd, twdRate)})`
+    const localBestStr = useLocal ? formatHomeConverted(sample.best_usd) : null;
+    const bestDisplay = localBestStr
+      ? `${formatUsd(sample.best_usd)} (${sample.best_cur} · ${localBestStr})`
       : `${formatUsd(sample.best_usd)} (${sample.best_cur})`;
 
     dom.detailHistoryReadout.replaceChildren(
@@ -7308,13 +8082,13 @@ function renderDetailPriceHistory(detail) {
       el(
         'div',
         { className: 'history-readout-row' },
-        el('span', { className: 'history-readout-key', text: '主力最低' }),
+        el('span', { className: 'history-readout-key', text: t('detail.histReadoutBest') }),
         el('span', { className: 'history-readout-val-best', text: bestDisplay })
       ),
       el(
         'div',
         { className: 'history-readout-row' },
-        el('span', { className: 'history-readout-key', text: '美區實價' }),
+        el('span', { className: 'history-readout-key', text: t('detail.histReadoutUs') }),
         el('span', {
           className: 'history-readout-val-us',
           text: sample.usd_final !== null ? formatUsd(sample.usd_final) : '—',
@@ -7323,7 +8097,7 @@ function renderDetailPriceHistory(detail) {
       el(
         'div',
         { className: 'history-readout-row' },
-        el('span', { className: 'history-readout-key', text: '距史低' }),
+        el('span', { className: 'history-readout-key', text: t('detail.histReadoutDelta') }),
         el('span', { className: 'history-readout-val-delta', text: deltaText })
       )
     );
@@ -7371,16 +8145,14 @@ function renderDetailPriceHistory(detail) {
     if (spec.isSingleDay) {
       dom.detailHistoryNote.replaceChildren(
         svgIcon('ig-icon-info', { width: 14, height: 14 }),
-        el('span', {
-          text: '已收錄首日基準價，GitHub Actions 每日自動追蹤歷史價格曲線與破新史低',
-        })
+        el('span', { text: t('detail.histNoteSingle') })
       );
       dom.detailHistoryNote.hidden = false;
     } else if (spec.eventCount <= 1 && spec.extended) {
       dom.detailHistoryNote.replaceChildren(
         svgIcon('ig-icon-info', { width: 14, height: 14 }),
         el('span', {
-          text: `已連續追蹤 ${formatInt(spec.trackedDays)} 天，期間主力最低價維持穩定（移動游標至圖表可檢視每日讀數）`,
+          text: t('detail.histNoteStable', { days: formatInt(spec.trackedDays) }),
         })
       );
       dom.detailHistoryNote.hidden = false;
@@ -7407,10 +8179,18 @@ function renderDetailMatrix() {
       return false;
     }
     if (needle) {
-      const codeMatch = String(p.currency || '').toLowerCase().includes(needle);
-      const nameMatch = String(p.name_zh || '').toLowerCase().includes(needle);
+      const codeStr = String(p.currency || '').toUpperCase();
+      const locName = getLocalizedCurrencyName(codeStr, p.name_zh || '');
+      const codeMatch = codeStr.toLowerCase().includes(needle);
+      const nameMatch =
+        String(p.name_zh || '').toLowerCase().includes(needle) ||
+        locName.toLowerCase().includes(needle);
       const ccMatch = Array.isArray(p.country_codes)
-        ? p.country_codes.some((cc) => String(cc).toLowerCase().includes(needle))
+        ? p.country_codes.some(
+            (cc) =>
+              String(cc).toLowerCase().includes(needle) ||
+              getRegionName(cc).toLowerCase().includes(needle)
+          )
         : false;
       if (!codeMatch && !nameMatch && !ccMatch) return false;
     }
@@ -7429,7 +8209,10 @@ function renderDetailMatrix() {
     return Number(Boolean(b.stock_available)) - Number(Boolean(a.stock_available));
   });
 
-  dom.matrixCount.textContent = `${filtered.length} / ${rawPrices.length} 幣別`;
+  dom.matrixCount.textContent = t('detail.matrixCountFmt', {
+    shown: filtered.length,
+    total: rawPrices.length,
+  });
 
   if (filtered.length === 0) {
     dom.matrixTbody.replaceChildren(
@@ -7438,7 +8221,7 @@ function renderDetailMatrix() {
         { className: 'state-row' },
         el('td', {
           colspan: '6',
-          text: '目前篩選條件下無符合的區域報價，可切換「全部有庫存幣別」或「含無庫存禁售區」。',
+          text: t('detail.matrixEmpty'),
         })
       )
     );
@@ -7446,7 +8229,8 @@ function renderDetailMatrix() {
   }
 
   const fragment = document.createDocumentFragment();
-  const twdRate = toFiniteNumber(state.meta?.twd_rate);
+  const homeCurrency = getHomeCurrencyCode();
+  const useLocal = isLocalDisplayActive();
 
   for (const p of filtered) {
     const inStock = Boolean(p.stock_available);
@@ -7454,16 +8238,29 @@ function renderDetailMatrix() {
     const code = String(p.currency || '').toUpperCase();
     const rowClasses = [];
     if (!inStock) rowClasses.push('matrix-row-out');
-    if (code === 'USD' || code === 'TWD') rowClasses.push('matrix-row-highlight');
+    if (code === 'USD' || code === homeCurrency) rowClasses.push('matrix-row-highlight');
 
+    const curDisplayName = getLocalizedCurrencyName(code, p.name_zh || '');
     const curTags = [
       el('span', { className: 'badge badge-currency', text: code }),
-      el('span', { className: 'matrix-currency-name', text: p.name_zh || code }),
+      el('span', { className: 'matrix-currency-name', text: curDisplayName }),
     ];
-    if (code === 'USD') curTags.push(el('span', { className: 'badge badge-neutral', text: '基準' }));
-    if (code === 'TWD') curTags.push(el('span', { className: 'badge badge-neutral', text: '台灣' }));
-    if (code === 'RUB') curTags.push(el('span', { className: 'currency-tag currency-tag-rub', text: '預設排除' }));
-    if (isAnomaly) curTags.push(el('span', { className: 'currency-tag currency-tag-warn', text: '異常匯率' }));
+    if (code === 'USD') {
+      curTags.push(el('span', { className: 'badge badge-neutral', text: t('detail.matrixTagBase') }));
+    }
+    if (code === homeCurrency && code !== 'USD') {
+      curTags.push(el('span', { className: 'badge badge-neutral', text: t('detail.matrixTagHome') }));
+    }
+    if (code === 'RUB') {
+      curTags.push(
+        el('span', { className: 'currency-tag currency-tag-rub', text: t('advanced.tagDefaultExcluded') })
+      );
+    }
+    if (isAnomaly) {
+      curTags.push(
+        el('span', { className: 'currency-tag currency-tag-warn', text: t('advanced.tagAnomalyFx') })
+      );
+    }
 
     const basePrice = toFiniteNumber(p.base_price);
     const finalPrice = toFiniteNumber(p.final_price);
@@ -7485,14 +8282,17 @@ function renderDetailMatrix() {
     const finalUsd = toFiniteNumber(p.final_usd);
     let baseNode;
     if (finalUsd === null) {
-      baseNode = el('span', { className: 'price-sub', text: '匯率缺漏' });
-    } else if (state.displayCurrency === 'TWD' && twdRate && twdRate > 0) {
-      baseNode = el(
-        'div',
-        { className: 'price-stack num' },
-        el('span', { className: 'price-main', text: formatTwdConverted(finalUsd, twdRate) }),
-        el('span', { className: 'price-sub', text: formatUsd(finalUsd) })
-      );
+      baseNode = el('span', { className: 'price-sub', text: t('advanced.fxMissing') });
+    } else if (useLocal) {
+      const localVal = formatHomeConverted(finalUsd);
+      baseNode = localVal
+        ? el(
+            'div',
+            { className: 'price-stack num' },
+            el('span', { className: 'price-main', text: localVal }),
+            el('span', { className: 'price-sub', text: formatUsd(finalUsd) })
+          )
+        : el('span', { className: 'price-main num', text: formatUsd(finalUsd) });
     } else {
       baseNode = el('span', { className: 'price-main num', text: formatUsd(finalUsd) });
     }
@@ -7516,8 +8316,8 @@ function renderDetailMatrix() {
         'td',
         {},
         inStock
-          ? el('span', { className: 'stock-ok', text: '有庫存可購' })
-          : el('span', { className: 'stock-out', text: '無庫存／禁售' })
+          ? el('span', { className: 'stock-ok', text: t('detail.matrixStockOk') })
+          : el('span', { className: 'stock-out', text: t('detail.matrixStockOut') })
       )
     );
 
@@ -7583,9 +8383,9 @@ function renderLuckyResultCard(picked) {
   }
 
   const pubParts = [];
-  if (picked.publisher) pubParts.push(`發行商：${picked.publisher}`);
+  if (picked.publisher) pubParts.push(t('detail.publisherFmt', { name: picked.publisher }));
   if (picked.developer && picked.developer !== picked.publisher) {
-    pubParts.push(`開發商：${picked.developer}`);
+    pubParts.push(t('detail.developerFmt', { name: picked.developer }));
   }
   dom.luckyGamePub.textContent = pubParts.join(' ｜ ') || `ID #${picked.id}`;
 
@@ -7604,7 +8404,7 @@ function renderLuckyResultCard(picked) {
     badges.push(
       el('span', {
         className: 'badge badge-sale',
-        text: pct > 0 ? `特價 -${Math.round(pct)}%` : '特價中',
+        text: pct > 0 ? t('table.badgeSalePct', { pct: Math.round(pct) }) : t('table.badgeSale'),
       })
     );
   }
@@ -7612,19 +8412,21 @@ function renderLuckyResultCard(picked) {
     badges.push(
       el('span', {
         className: 'badge badge-catalog',
-        'data-tooltip': '此商品未收錄於官方多幣別 RSS，僅含已透過 --catalog-region 掃描之區域價格',
-        text: '商店補錄',
+        'data-tooltip': t('table.badgeCatalogTip'),
+        text: t('table.badgeCatalog'),
       })
     );
   }
   if (Array.isArray(picked.tags)) {
     for (const tg of picked.tags.slice(0, 4)) {
-      badges.push(el('span', { className: 'badge badge-neutral', text: tg.name }));
+      badges.push(
+        el('span', { className: 'badge badge-neutral', text: getLocalizedTagName(tg.id, tg.name) })
+      );
     }
   }
   dom.luckyBadges.replaceChildren(...badges);
 
-  const desc = String(picked.short_desc_zh || '').trim();
+  const desc = shouldPreferZhTitle() ? String(picked.short_desc_zh || '').trim() : '';
   if (desc) {
     dom.luckyDesc.textContent = desc;
     dom.luckyDesc.hidden = false;
@@ -7641,12 +8443,16 @@ function renderLuckyResultCard(picked) {
     targetCode
   );
 
-  const twdRate = toFiniteNumber(state.meta?.twd_rate);
+  const useLocal = isLocalDisplayActive();
   const targetUsd = toFiniteNumber(picked.target_usd);
-  if (state.displayCurrency === 'TWD' && twdRate && targetUsd !== null) {
-    dom.luckyTargetBase.textContent = `約 ${formatTwdConverted(targetUsd, twdRate)} (${formatUsd(targetUsd)})`;
+  const localTargetStr = useLocal && targetUsd !== null ? formatHomeConverted(targetUsd) : null;
+  if (localTargetStr) {
+    dom.luckyTargetBase.textContent = t('lucky.approxBase', {
+      local: localTargetStr,
+      usd: formatUsd(targetUsd),
+    });
   } else {
-    dom.luckyTargetBase.textContent = `折合 ${formatUsd(targetUsd)}`;
+    dom.luckyTargetBase.textContent = t('lucky.convertedBase', { usd: formatUsd(targetUsd) });
   }
 
   dom.luckyRatioWrap.replaceChildren(
@@ -7655,26 +8461,34 @@ function renderLuckyResultCard(picked) {
       text: formatRatioPercent(picked.ratio),
     })
   );
-  dom.luckyUsdRef.textContent = `美區實價 ${formatUsd(picked.usd_final)}`;
+  dom.luckyUsdRef.textContent = t('lucky.usdRef', { usd: formatUsd(picked.usd_final) });
 
   const saveUsd = toFiniteNumber(picked.save_usd);
   if (saveUsd !== null && saveUsd > 0.005) {
-    if (state.displayCurrency === 'TWD' && twdRate) {
-      dom.luckySaveAmount.textContent = `省 ${formatTwdConverted(saveUsd, twdRate)}`;
-    } else {
-      dom.luckySaveAmount.textContent = `省 ${formatUsd(saveUsd)}`;
-    }
+    const localSaveStr = useLocal ? formatHomeConverted(saveUsd) : null;
+    dom.luckySaveAmount.textContent = t('table.savePrefix', {
+      amount: localSaveStr || formatUsd(saveUsd),
+    });
   } else {
-    dom.luckySaveAmount.textContent = '無顯著價差';
+    dom.luckySaveAmount.textContent = t('lucky.noDiff');
   }
 
   const pct = toFiniteNumber(picked.steam_positive_pct);
   const revCount = toFiniteNumber(picked.steam_review_count) || 0;
   if (pct !== null && revCount > 0) {
-    const label = picked.steam_review_label ? ` ${picked.steam_review_label}` : '';
-    dom.luckyReviewSummary.textContent = `Steam ${Math.round(pct)}%（${formatCompactCount(revCount)} 評）${label}`;
+    const locLabel = getLocalizedSteamReviewLabel(
+      picked.steam_review_score,
+      picked.steam_review_label,
+      revCount
+    );
+    const labelSuffix = locLabel ? ` ${locLabel}` : '';
+    dom.luckyReviewSummary.textContent = t('lucky.reviewFmt', {
+      pct: Math.round(pct),
+      count: formatCompactCount(revCount),
+      label: labelSuffix,
+    });
   } else {
-    dom.luckyReviewSummary.textContent = '尚無 Steam 評價資料';
+    dom.luckyReviewSummary.textContent = t('review.noData');
   }
 
   dom.luckyOpenDetailBtn.hidden = false;
@@ -7713,17 +8527,16 @@ async function triggerLuckyPick() {
 
   if (state.mode === 'multi' && state.selectedCurrencies.size === 0) {
     dom.luckyReelStage.hidden = true;
-    dom.luckyPoolInfo.textContent = '尚未選擇任何目標幣別';
-    dom.luckyEmptyMsg.textContent =
-      '目前多區模式尚未勾選任何目標幣別，請先關閉視窗並於「進階篩選 → 自訂 VPN 國家」勾選至少 1 個幣別。';
+    dom.luckyPoolInfo.textContent = t('lucky.emptyNoCurrencyPool');
+    dom.luckyEmptyMsg.textContent = t('lucky.emptyNoCurrencyMsg');
     dom.luckyEmptyState.hidden = false;
     return;
   }
 
-  dom.luckyPoolInfo.textContent = '正在從目前篩選池中抽取幸運神價…';
+  dom.luckyPoolInfo.textContent = t('lucky.pickingPool');
   dom.luckyReelStage.hidden = false;
-  dom.luckyReelTitle.textContent = '連線抽選中…';
-  dom.luckyReelMeta.textContent = '請稍候';
+  dom.luckyReelTitle.textContent = t('lucky.reelLoading');
+  dom.luckyReelMeta.textContent = t('lucky.reelPleaseWait');
   dom.luckyRerollBtn.disabled = true;
 
   const controller = new AbortController();
@@ -7745,7 +8558,7 @@ async function triggerLuckyPick() {
         signal: controller.signal,
       });
       if (!response.ok) {
-        throw new Error(await readApiErrorMessage(response, '幸運挑選請求失敗'));
+        throw new Error(await readApiErrorMessage(response, t('err.luckyFailed')));
       }
       data = await response.json();
     }
@@ -7757,15 +8570,14 @@ async function triggerLuckyPick() {
 
     if (poolSize <= 0 || !picked) {
       dom.luckyReelStage.hidden = true;
-      dom.luckyPoolInfo.textContent = '目前篩選池：0 款符合條件';
-      dom.luckyEmptyMsg.textContent =
-        '目前篩選條件下沒有符合的遊戲可以抽選，建議放寬雙頭拉桿區間、切換內容類型或取消部分篩選再試一次！';
+      dom.luckyPoolInfo.textContent = t('lucky.emptyNoMatchPool');
+      dom.luckyEmptyMsg.textContent = t('lucky.emptyNoMatchMsg');
       dom.luckyEmptyState.hidden = false;
       dom.luckyRerollBtn.disabled = false;
       return;
     }
 
-    dom.luckyPoolInfo.textContent = `從 ${formatInt(poolSize)} 款符合條件的遊戲中隨機抽出！`;
+    dom.luckyPoolInfo.textContent = t('lucky.poolSuccess', { count: formatInt(poolSize) });
 
     const showFinalResult = () => {
       dom.luckyReelStage.hidden = true;
@@ -7796,14 +8608,16 @@ async function triggerLuckyPick() {
       }
 
       const cand = sequence[stepIndex];
-      const candTitle =
-        cand.title_zh && String(cand.title_zh).trim() ? cand.title_zh : cand.title || `#${cand.id}`;
+      const candTitle = formatDisplayTitle(cand);
       const candRatio = formatRatioPercent(cand.ratio);
       const candCur = cand.target_currency || '';
 
       dom.luckyReelTitle.textContent = candTitle;
       dom.luckyReelTitle.classList.toggle('is-tick', stepIndex % 2 === 0);
-      dom.luckyReelMeta.textContent = `${candCur} · 佔美區 ${candRatio}`;
+      dom.luckyReelMeta.textContent = t('lucky.reelMetaRatio', {
+        currency: candCur,
+        ratio: candRatio,
+      });
 
       const delay = intervals[stepIndex];
       stepIndex += 1;
@@ -7814,8 +8628,8 @@ async function triggerLuckyPick() {
   } catch (err) {
     if (err.name === 'AbortError') return;
     dom.luckyReelStage.hidden = true;
-    dom.luckyPoolInfo.textContent = '抽選失敗';
-    dom.luckyEmptyMsg.textContent = err.message || '連線後端幸運挑選端點時發生錯誤。';
+    dom.luckyPoolInfo.textContent = t('lucky.failedPool');
+    dom.luckyEmptyMsg.textContent = err.message || t('lucky.failedMsg');
     dom.luckyEmptyState.hidden = false;
     dom.luckyRerollBtn.disabled = false;
   }
@@ -8210,26 +9024,26 @@ function exportWatchLaterJsonPayload(store = state.watchLater) {
 
 function importWatchLaterJsonText(rawText, currentStore = state.watchLater) {
   if (typeof rawText !== 'string' || !rawText.trim()) {
-    return { ok: false, error: '匯入檔案為空，請選擇有效的 JSON 備份檔。' };
+    return { ok: false, error: t('wl.errEmptyFile') };
   }
   if (rawText.length > WATCH_LATER_IMPORT_MAX_BYTES) {
-    return { ok: false, error: '匯入檔案超過 2 MB 上限，已拒絕載入。' };
+    return { ok: false, error: t('wl.errTooLarge') };
   }
 
   let parsed;
   try {
     parsed = JSON.parse(rawText);
   } catch {
-    return { ok: false, error: 'JSON 格式無效，無法解析匯入檔案。' };
+    return { ok: false, error: t('wl.errInvalidJson') };
   }
 
   if (!parsed || typeof parsed !== 'object') {
-    return { ok: false, error: '備份檔結構無效（根節點須為 JSON 物件）。' };
+    return { ok: false, error: t('wl.errInvalidRoot') };
   }
 
   const rawItems = parsed.items;
   if (!rawItems || typeof rawItems !== 'object') {
-    return { ok: false, error: '備份檔缺少 items 清單欄位。' };
+    return { ok: false, error: t('wl.errMissingItems') };
   }
 
   const pairs = Array.isArray(rawItems)
@@ -8278,9 +9092,33 @@ function importWatchLaterJsonText(rawText, currentStore = state.watchLater) {
   return { ok: true, store: merged, stats };
 }
 
+const WATCH_LATER_CSV_I18N_KEY_MAP = Object.freeze({
+  id: 'csv.col.id',
+  title: 'csv.col.title',
+  titleZh: 'csv.col.title_zh',
+  note: 'csv.wl.note',
+  addedAt: 'csv.wl.addedAt',
+  savedUsd: 'csv.wl.savedUsd',
+  savedCur: 'csv.wl.savedCur',
+  currentUsd: 'csv.wl.currentUsd',
+  currentCur: 'csv.wl.currentCur',
+  dropPct: 'csv.wl.dropPct',
+  usUsd: 'csv.col.usd_final',
+  ratioPct: 'csv.wl.ratioPct',
+  statusText: 'csv.wl.statusText',
+  steamdbUrl: 'csv.col.steamdb_packages_url',
+  link: 'csv.col.link',
+});
+
 function buildWatchLaterCsvString(store = state.watchLater, liveMap = state.watchLaterLiveMap) {
   const entries = Object.values(store?.items || {});
-  const lines = [WATCH_LATER_CSV_COLUMNS.map(([, header]) => escapeCsvField(header)).join(',')];
+  const isZhHant = getLang() === 'zh-Hant';
+  const headers = WATCH_LATER_CSV_COLUMNS.map(([key, defaultHeader]) => {
+    if (isZhHant) return defaultHeader;
+    const i18nKey = WATCH_LATER_CSV_I18N_KEY_MAP[key];
+    return i18nKey ? t(i18nKey) : defaultHeader;
+  });
+  const lines = [headers.map((header) => escapeCsvField(header)).join(',')];
 
   for (const entry of entries) {
     const live = liveMap?.get(entry.id) || null;
@@ -8299,7 +9137,7 @@ function buildWatchLaterCsvString(store = state.watchLater, liveMap = state.watc
       dropPct: diff.dropped ? diff.dropPct : '',
       usUsd: toFiniteNumber(live?.usd_final) ?? entry.savedUsUsd ?? '',
       ratioPct: ratioNum !== null ? roundDigits(ratioNum * 100, 1) : '',
-      statusText: live ? '在售' : '暫未收錄/可能已下架',
+      statusText: live ? t('wl.statusOnSale') : t('wl.statusMissing'),
       steamdbUrl: live
         ? resolveSteamDbUrl(live)
         : `https://steamdb.info/search/?a=sub&q=${encodeURIComponent(entry.title || entry.id)}`,
@@ -8315,18 +9153,24 @@ function buildWatchLaterCsvString(store = state.watchLater, liveMap = state.watc
 function formatWatchLaterMoney(usdVal) {
   const num = toFiniteNumber(usdVal);
   if (num === null) return '—';
-  const twdRate = toFiniteNumber(state.meta?.twd_rate);
-  if (state.displayCurrency === 'TWD' && twdRate && twdRate > 0) {
-    return formatTwdConverted(num, twdRate);
+  if (isLocalDisplayActive()) {
+    const localStr = formatHomeConverted(num);
+    if (localStr) return localStr;
   }
   return formatUsd(num);
 }
 
-function applyBookmarkBtnState(btn, iconUse, labelEl, saved, { labelAdd = '加入稍後觀看', labelSaved = '已在稍後觀看', pop = false } = {}) {
+function applyBookmarkBtnState(
+  btn,
+  iconUse,
+  labelEl,
+  saved,
+  { labelAdd = t('detail.bookmarkAdd'), labelSaved = t('detail.bookmarkSaved'), pop = false } = {}
+) {
   if (!btn) return;
   btn.classList.toggle('is-saved', saved);
   btn.setAttribute('aria-pressed', String(saved));
-  btn.setAttribute('data-tip', saved ? '移出稍後觀看' : '加入稍後觀看');
+  btn.setAttribute('data-tip', saved ? t('detail.bookmarkRemoveTip') : t('detail.bookmarkAdd'));
   if (iconUse) {
     iconUse.setAttribute('href', saved ? '#ig-icon-bookmark' : '#ig-icon-bookmark-outline');
   }
@@ -8340,9 +9184,18 @@ function applyBookmarkBtnState(btn, iconUse, labelEl, saved, { labelAdd = '加�
   }
 }
 
-function createBookmarkButtonNode(item, { compact = true, labelAdd = '加入稍後觀看', labelSaved = '已收藏', extraClass = '' } = {}) {
+function createBookmarkButtonNode(
+  item,
+  {
+    compact = true,
+    labelAdd = t('detail.bookmarkAdd'),
+    labelSaved = t('wl.labelSavedCompact'),
+    extraClass = '',
+  } = {}
+) {
   const gid = String(item?.id || '').trim();
   const saved = isInWatchLater(gid);
+  const titleStr = formatDisplayTitle(item);
   const iconSvg = svgIcon(saved ? 'ig-icon-bookmark' : 'ig-icon-bookmark-outline', {
     width: compact ? 14 : 14,
     height: compact ? 14 : 14,
@@ -8351,8 +9204,8 @@ function createBookmarkButtonNode(item, { compact = true, labelAdd = '加入稍�
     type: 'button',
     className: `btn btn-bookmark btn-xs${compact ? ' btn-bookmark-icon' : ''}${saved ? ' is-saved' : ''}${extraClass ? ` ${extraClass}` : ''}`,
     'aria-pressed': String(saved),
-    'aria-label': saved ? `將 ${formatDisplayTitle(item)} 移出稍後觀看` : `將 ${formatDisplayTitle(item)} 加入稍後觀看`,
-    'data-tip': saved ? '移出稍後觀看' : '加入稍後觀看',
+    'aria-label': saved ? t('wl.ariaRemove', { title: titleStr }) : t('wl.ariaAdd', { title: titleStr }),
+    'data-tip': saved ? t('detail.bookmarkRemoveTip') : t('detail.bookmarkAdd'),
     dataset: {
       bookmarkId: gid,
       bookmarkCompact: compact ? '1' : '0',
@@ -8384,7 +9237,7 @@ function syncDetailBookmarkBtn(detail, { pop = false } = {}) {
     dom.detailBookmarkIconUse,
     dom.detailBookmarkLabel,
     saved,
-    { labelAdd: '加入稍後觀看', labelSaved: '已在稍後觀看', pop }
+    { labelAdd: t('detail.bookmarkAdd'), labelSaved: t('detail.bookmarkSaved'), pop }
   );
 }
 
@@ -8402,7 +9255,7 @@ function syncLuckyBookmarkBtn(picked, { pop = false } = {}) {
     dom.luckyBookmarkIconUse,
     dom.luckyBookmarkLabel,
     saved,
-    { labelAdd: '稍後觀看', labelSaved: '已收藏', pop }
+    { labelAdd: t('lucky.bookmarkAdd'), labelSaved: t('lucky.bookmarkSaved'), pop }
   );
 }
 
@@ -8419,10 +9272,13 @@ function syncWatchLaterBadgeUi() {
     dom.btnWatchLater.classList.toggle('is-filtering', state.filters.onlyWatchLater);
     const tipText =
       count === 0
-        ? '稍後觀看待購清單（目前 0 款）— 點擊書籤加入收藏並追蹤降價'
+        ? t('topbar.watchLaterTipEmpty')
         : hasDrop
-          ? `稍後觀看清單：已收藏 ${formatInt(count)} 款（其中 ${formatInt(summary.alertDropCount)} 款較收藏時降價或今日破史低／降價！）`
-          : `稍後觀看清單：已收藏 ${formatInt(count)} 款（自動追蹤較收藏時降價）`;
+          ? t('topbar.watchLaterTipDrops', {
+              count: formatInt(count),
+              drops: formatInt(summary.alertDropCount),
+            })
+          : t('topbar.watchLaterTipItems', { count: formatInt(count) });
     dom.btnWatchLater.setAttribute('data-tip', tipText);
   }
   if (dom.watchLaterBtnIconUse) {
@@ -8436,8 +9292,8 @@ function syncWatchLaterBadgeUi() {
   }
   if (dom.wlFilterMainBtn && dom.wlFilterMainLabel) {
     dom.wlFilterMainLabel.textContent = state.filters.onlyWatchLater
-      ? '已於主表篩選清單（點此關閉）'
-      : '僅在主表顯示清單';
+      ? t('wl.filterMainBtnActive')
+      : t('wl.filterMainBtn');
   }
 }
 
@@ -8453,8 +9309,16 @@ function syncAllBookmarkButtonsUi(changedId = null, { pop = false } = {}) {
     const isDetail = btn.id === 'detail-bookmark-btn';
     const isLucky = btn.id === 'lucky-bookmark-btn';
     applyBookmarkBtnState(btn, useEl, labelEl, saved, {
-      labelAdd: isDetail ? '加入稍後觀看' : isLucky ? '稍後觀看' : btn.dataset.labelAdd || '加入稍後觀看',
-      labelSaved: isDetail ? '已在稍後觀看' : isLucky ? '已收藏' : btn.dataset.labelSaved || '已收藏',
+      labelAdd: isDetail
+        ? t('detail.bookmarkAdd')
+        : isLucky
+          ? t('lucky.bookmarkAdd')
+          : t('detail.bookmarkAdd'),
+      labelSaved: isDetail
+        ? t('detail.bookmarkSaved')
+        : isLucky
+          ? t('lucky.bookmarkSaved')
+          : t('wl.labelSavedCompact'),
       pop: pop && gid === changedId,
     });
   }
@@ -8472,7 +9336,7 @@ function toggleWatchLaterItem(gameItem, { triggerPop = true } = {}) {
   if (isInWatchLater(gid)) {
     removeWatchLaterItem(gid);
     syncAllBookmarkButtonsUi(gid, { pop: triggerPop });
-    glassToast.show(`已移出稍後觀看：${displayName}`, {
+    glassToast.show(t('wl.toastRemoved', { title: displayName }), {
       icon: 'ig-icon-bookmark-outline',
       tone: 'neutral',
     });
@@ -8489,7 +9353,7 @@ function toggleWatchLaterItem(gameItem, { triggerPop = true } = {}) {
   const res = addWatchLaterItem(gameItem);
   if (!res.ok) {
     if (res.reason === 'limit_reached') {
-      glassToast.show(`稍後觀看已達上限 ${WATCH_LATER_MAX_ITEMS} 款，請先清理後再加入。`, {
+      glassToast.show(t('wl.toastLimitReached', { max: WATCH_LATER_MAX_ITEMS }), {
         icon: 'ig-icon-alert',
         tone: 'danger',
         durationMs: 3000,
@@ -8508,7 +9372,7 @@ function toggleWatchLaterItem(gameItem, { triggerPop = true } = {}) {
     fxEngine.triggerCatReaction(histSt === 'new_low' ? 'star' : 'heart', { hop: true });
   }
 
-  glassToast.show(`已加入稍後觀看：${displayName}`, {
+  glassToast.show(t('wl.toastAdded', { title: displayName }), {
     icon: 'ig-icon-bookmark',
     tone: 'amber',
   });
@@ -8546,17 +9410,21 @@ async function refreshWatchLaterLivePrices({ showLoading = false } = {}) {
     return;
   }
 
+  const homeCur = getHomeCurrencyCode();
+  const homeCc = getHomeCountryCode();
+
   if (DATA_ENGINE.mode === 'static') {
-    const useAllPrices = staticQueryNeedsAllPrices(
-      normalizeStaticQueryOptions({
-        mode: state.mode,
-        currency: state.singleCurrency,
-        currencies:
-          state.mode === 'multi' && !isUsingDefaultSelection() && state.selectedCurrencies.size > 0
-            ? Array.from(state.selectedCurrencies)
-            : null,
-      })
-    );
+    const opts = normalizeStaticQueryOptions({
+      mode: state.mode,
+      currency: state.singleCurrency,
+      currencies:
+        state.mode === 'multi' && !isUsingDefaultSelection() && state.selectedCurrencies.size > 0
+          ? Array.from(state.selectedCurrencies)
+          : null,
+      home_currency: homeCur,
+      home_country: homeCc,
+    });
+    const useAllPrices = staticQueryNeedsAllPrices(opts);
     if (useAllPrices) {
       if (showLoading && dom.wlLoadingBar) dom.wlLoadingBar.hidden = false;
       try {
@@ -8568,14 +9436,6 @@ async function refreshWatchLaterLivePrices({ showLoading = false } = {}) {
       }
     }
 
-    const opts = normalizeStaticQueryOptions({
-      mode: state.mode,
-      currency: state.singleCurrency,
-      currencies:
-        state.mode === 'multi' && !isUsingDefaultSelection() && state.selectedCurrencies.size > 0
-          ? Array.from(state.selectedCurrencies)
-          : null,
-    });
     const allowedCurSet =
       opts.mode === 'multi' && opts.currencies.length > 0 && !isSameSetAsDefault(opts.currencies)
         ? new Set(opts.currencies)
@@ -8587,7 +9447,8 @@ async function refreshWatchLaterLivePrices({ showLoading = false } = {}) {
       if (!g) continue;
       const targetPrice = resolveTargetPriceForGame(g, opts, allowedCurSet, useAllPrices);
       if (targetPrice) {
-        nextMap.set(gid, buildStaticListItem(g, targetPrice));
+        const homePrice = resolveHomePriceForGame(g, homeCur, homeCc);
+        nextMap.set(gid, buildStaticListItem(g, targetPrice, { homePrice }));
       }
     }
     state.watchLaterLiveMap = nextMap;
@@ -8616,6 +9477,8 @@ async function refreshWatchLaterLivePrices({ showLoading = false } = {}) {
     } else if (!isUsingDefaultSelection() && state.selectedCurrencies.size > 0) {
       params.set('currencies', Array.from(state.selectedCurrencies).sort().join(','));
     }
+    params.set('home_currency', homeCur);
+    params.set('home_country', homeCc);
     params.set('ids', ids.join(','));
     params.set('page', '1');
     params.set('page_size', String(WATCH_LATER_MAX_ITEMS));
@@ -8658,7 +9521,7 @@ function resetWatchLaterClearConfirm() {
   state.watchLaterClearConfirming = false;
   dom.wlClearAllBtn?.classList.remove('is-confirming');
   if (dom.wlClearAllLabel) {
-    dom.wlClearAllLabel.textContent = '清空清單';
+    dom.wlClearAllLabel.textContent = t('wl.clearAll');
   }
 }
 
@@ -8698,34 +9561,40 @@ function renderWatchLaterDialog() {
   if (!dom.wlList || !dom.wlEmptyState) return;
   const entries = Object.values(state.watchLater.items || {});
   const summary = computeWatchLaterSummary(state.watchLater, state.watchLaterLiveMap);
-  const twdRate = toFiniteNumber(state.meta?.twd_rate);
-  const useTwd = state.displayCurrency === 'TWD' && twdRate && twdRate > 0;
+  const useLocal = isLocalDisplayActive();
 
   if (dom.wlStatCount) dom.wlStatCount.textContent = formatInt(summary.totalCount);
   if (dom.wlStatCountSub) {
-    dom.wlStatCountSub.textContent = `在售 ${formatInt(summary.availableCount)} · 暫未收錄 ${formatInt(summary.missingCount)}`;
+    dom.wlStatCountSub.textContent = t('wl.statCountSub', {
+      avail: formatInt(summary.availableCount),
+      missing: formatInt(summary.missingCount),
+    });
   }
   if (dom.wlStatBestTotal) {
     dom.wlStatBestTotal.textContent = formatWatchLaterMoney(summary.bestTotalUsd);
   }
   if (dom.wlStatBestSub) {
-    dom.wlStatBestSub.textContent = useTwd
-      ? `折合 ${formatUsd(summary.bestTotalUsd)}（依目前模式計）`
+    dom.wlStatBestSub.textContent = useLocal
+      ? t('wl.statBestSubApprox', { usd: formatUsd(summary.bestTotalUsd) })
       : state.mode === 'single'
-        ? `單區 ${state.singleCurrency} 報價估算`
-        : '多區最低有庫存價加總';
+        ? t('wl.statBestSubSingle', { currency: state.singleCurrency })
+        : t('wl.statBestSubMulti');
   }
   if (dom.wlStatUsTotal) {
     dom.wlStatUsTotal.textContent = formatWatchLaterMoney(summary.usTotalUsd);
   }
   if (dom.wlStatSavings) {
-    dom.wlStatSavings.textContent = `共可省下 ${formatWatchLaterMoney(summary.totalSaveUsd)}`;
+    dom.wlStatSavings.textContent = t('wl.statSavings', {
+      amount: formatWatchLaterMoney(summary.totalSaveUsd),
+    });
   }
   if (dom.wlStatDroppedCount) {
     dom.wlStatDroppedCount.textContent = formatInt(summary.droppedSinceSavedCount);
   }
   if (dom.wlStatDroppedSub) {
-    dom.wlStatDroppedSub.textContent = `命中今日新史低／降價 ${formatInt(summary.histDropCount)} 款`;
+    dom.wlStatDroppedSub.textContent = t('wl.statDroppedSub', {
+      count: formatInt(summary.histDropCount),
+    });
   }
 
   const isEmpty = entries.length === 0;
@@ -8769,13 +9638,16 @@ function renderWatchLaterDialog() {
       : `https://steamdb.info/search/?a=sub&q=${encodeURIComponent(entry.title || entry.id)}`;
 
     const thumbWrap = buildThumbnailNode(imgUrl, 'wl-thumb-wrap');
+    const thumbAriaText = isMissing
+      ? t('wl.itemMissingAria', { title: primaryTitle })
+      : t('wl.itemOpenAria', { title: primaryTitle });
     const thumbBtn = el(
       'button',
       {
         type: 'button',
         className: 'wl-thumb-btn',
         disabled: isMissing,
-        'aria-label': isMissing ? `${primaryTitle}（暫未收錄）` : `開啟 ${primaryTitle} 詳情與走勢圖`,
+        'aria-label': thumbAriaText,
         onClick: () => {
           if (isMissing) return;
           if (dom.watchLaterDialog?.open) dom.watchLaterDialog.close();
@@ -8812,17 +9684,20 @@ function renderWatchLaterDialog() {
           'span',
           {
             className: 'wl-missing-badge',
-            'data-tip': '目前最新快照未收錄此商品或已於所選區域下架，仍保留原始連結與備註',
+            'data-tip': t('wl.missingTip'),
           },
           svgIcon('ig-icon-alert', { width: 12, height: 12 }),
-          el('span', { text: '目前暫未收錄／可能已下架' })
+          el('span', { text: t('wl.missingBadge') })
         )
       );
       if (entry.savedUsd !== null) {
         priceNodes.push(
           el('span', {
             className: 'wl-price-sub num',
-            text: `收藏當時：${entry.savedCur ? `${entry.savedCur} ` : ''}${formatWatchLaterMoney(entry.savedUsd)}`,
+            text: t('wl.savedAtPrice', {
+              cur: entry.savedCur ? `${entry.savedCur} ` : '',
+              price: formatWatchLaterMoney(entry.savedUsd),
+            }),
           })
         );
       }
@@ -8841,13 +9716,19 @@ function renderWatchLaterDialog() {
       );
 
       if (diff.dropped) {
-        const dropText = `較收藏時再降 -${Math.round(diff.dropPct)}%（省 ${formatWatchLaterMoney(diff.dropUsd)}）`;
+        const dropText = t('wl.dropBadge', {
+          pct: Math.round(diff.dropPct),
+          amount: formatWatchLaterMoney(diff.dropUsd),
+        });
         priceNodes.push(
           el(
             'span',
             {
               className: 'wl-drop-badge num',
-              'data-tip': `收藏基準價 ${formatUsd(diff.savedUsd)} → 目前 ${formatUsd(diff.currentUsd)}`,
+              'data-tip': t('wl.dropTip', {
+                saved: formatUsd(diff.savedUsd),
+                current: formatUsd(diff.currentUsd),
+              }),
             },
             svgIcon('ig-icon-trend-down', { width: 12, height: 12 }),
             el('span', { text: dropText })
@@ -8857,30 +9738,34 @@ function renderWatchLaterDialog() {
         priceNodes.push(
           el('span', {
             className: 'wl-rise-badge num',
-            'data-tip': `收藏基準價 ${formatUsd(diff.savedUsd)} → 目前 ${formatUsd(diff.currentUsd)}`,
-            text: `較收藏時 +${Math.round(Math.abs(diff.dropPct))}%`,
+            'data-tip': t('wl.dropTip', {
+              saved: formatUsd(diff.savedUsd),
+              current: formatUsd(diff.currentUsd),
+            }),
+            text: t('wl.riseBadge', { pct: Math.round(Math.abs(diff.dropPct)) }),
           })
         );
       } else if (diff.savedUsd !== null) {
         priceNodes.push(
           el('span', {
             className: 'wl-price-sub num',
-            text: `收藏基準 ${formatWatchLaterMoney(diff.savedUsd)}`,
+            text: t('wl.savedBaseline', { price: formatWatchLaterMoney(diff.savedUsd) }),
           })
         );
       }
     }
 
     // 單行個人備註欄（blur / Enter 自動儲存至 localStorage，上限 120 字）
-    const savedHint = el('span', { className: 'wl-note-saved', text: '已儲存', hidden: true });
+    const savedHint = el('span', { className: 'wl-note-saved', text: t('wl.noteSaved'), hidden: true });
     let savedHintTimer = null;
+    const noteAriaText = t('wl.noteAria', { title: primaryTitle });
     const noteInput = el('input', {
       type: 'text',
       className: 'wl-note-input',
       maxlength: String(WATCH_LATER_NOTE_MAX_LEN),
       value: entry.note || '',
-      placeholder: '新增個人備註（如：等 $5 以下入手）…',
-      'aria-label': `${primaryTitle} 個人備註`,
+      placeholder: t('wl.notePlaceholder'),
+      'aria-label': noteAriaText,
     });
 
     const commitNote = () => {
@@ -8923,14 +9808,14 @@ function renderWatchLaterDialog() {
           {
             type: 'button',
             className: 'btn btn-secondary btn-xs',
-            'data-tip': '開啟跨區價格矩陣與歷史雙線走勢圖',
+            'data-tip': t('wl.btnTrendDetailTip'),
             onClick: () => {
               if (dom.watchLaterDialog?.open) dom.watchLaterDialog.close();
               openGameDetail(entry.id);
             },
           },
           svgIcon('ig-icon-chart-line', { width: 13, height: 13 }),
-          el('span', { text: '走勢詳情' })
+          el('span', { text: t('wl.btnTrendDetail') })
         )
       );
     }
@@ -8943,13 +9828,14 @@ function renderWatchLaterDialog() {
             href: storeHref,
             target: '_blank',
             rel: 'noopener noreferrer',
-            'data-tip': '前往 IndieGala 官方商店頁',
+            'data-tip': t('wl.btnStoreTip'),
           },
-          el('span', { text: '商店' }),
+          el('span', { text: t('wl.btnStore') }),
           svgIcon('ig-icon-external', { width: 12, height: 12 })
         )
       );
     }
+    const removeBtnAriaText = t('wl.btnRemoveAria', { title: primaryTitle });
     actionBtns.push(
       el(
         'a',
@@ -8958,7 +9844,7 @@ function renderWatchLaterDialog() {
           href: steamdbUrl,
           target: '_blank',
           rel: 'noopener noreferrer',
-          'data-tip': '前往 SteamDB Packages 核對鎖區規則',
+          'data-tip': t('wl.btnSteamDbTip'),
         },
         svgIcon('ig-icon-package-key', { width: 13, height: 13 }),
         el('span', { text: 'SteamDB' })
@@ -8968,14 +9854,14 @@ function renderWatchLaterDialog() {
         {
           type: 'button',
           className: 'btn btn-danger-ghost btn-xs',
-          'aria-label': `從稍後觀看移除 ${primaryTitle}`,
-          'data-tip': '從稍後觀看清單移除',
+          'aria-label': removeBtnAriaText,
+          'data-tip': t('wl.btnRemoveTip'),
           onClick: () => {
             glassTooltip.hide();
             removeWatchLaterItem(entry.id);
             syncAllBookmarkButtonsUi(entry.id, { pop: false });
             renderWatchLaterDialog();
-            glassToast.show(`已移出稍後觀看：${primaryTitle}`, {
+            glassToast.show(t('wl.toastRemoved', { title: primaryTitle }), {
               icon: 'ig-icon-trash',
               tone: 'neutral',
             });
@@ -9012,7 +9898,10 @@ function renderWatchLaterDialog() {
           { className: 'wl-item-actions' },
           el('div', { className: 'wl-item-action-row' }, ...actionBtns),
           addedDateStr
-            ? el('span', { className: 'wl-added-date num', text: `收藏於 ${addedDateStr}` })
+            ? el('span', {
+                className: 'wl-added-date num',
+                text: t('wl.addedAtFmt', { time: addedDateStr }),
+              })
             : null
         )
       )
@@ -9074,10 +9963,10 @@ function bindWatchLaterDialog() {
   dom.wlFilterMainBtn?.addEventListener('click', () => {
     const next = !state.filters.onlyWatchLater;
     setOnlyWatchLaterFilter(next, { shouldFetch: true, closeDialog: true });
-    glassToast.show(
-      next ? '已切換主表僅顯示稍後觀看清單' : '已取消僅看稍後觀看篩選，恢復全站檢視',
-      { icon: 'ig-icon-filter', tone: next ? 'emerald' : 'neutral' }
-    );
+    glassToast.show(next ? t('wl.toastFilterOn') : t('wl.toastFilterOff'), {
+      icon: 'ig-icon-filter',
+      tone: next ? 'emerald' : 'neutral',
+    });
   });
 
   dom.wlSortSelect?.addEventListener('change', () => {
@@ -9093,10 +9982,13 @@ function bindWatchLaterDialog() {
       `indiegala_watch_later_${dateTag}.json`,
       'application/json;charset=utf-8'
     );
-    glassToast.show(`已匯出 ${formatInt(Object.keys(payload.items).length)} 款稍後觀看 JSON 備份`, {
-      icon: 'ig-icon-check',
-      tone: 'emerald',
-    });
+    glassToast.show(
+      t('wl.toastExportJson', { count: formatInt(Object.keys(payload.items).length) }),
+      {
+        icon: 'ig-icon-check',
+        tone: 'emerald',
+      }
+    );
   });
 
   dom.wlImportJsonBtn?.addEventListener('click', () => {
@@ -9109,7 +10001,7 @@ function bindWatchLaterDialog() {
     const file = dom.wlImportFile.files?.[0];
     if (!file) return;
     if (file.size > WATCH_LATER_IMPORT_MAX_BYTES) {
-      glassToast.show('匯入檔案超過 2 MB 上限，請選擇正確的 JSON 備份檔。', {
+      glassToast.show(t('wl.toastImportTooLarge'), {
         icon: 'ig-icon-alert',
         tone: 'danger',
         durationMs: 3200,
@@ -9120,7 +10012,7 @@ function bindWatchLaterDialog() {
       const text = await file.text();
       const result = importWatchLaterJsonText(text, state.watchLater);
       if (!result.ok) {
-        glassToast.show(result.error || '匯入失敗', {
+        glassToast.show(result.error || t('wl.toastImportFailed'), {
           icon: 'ig-icon-alert',
           tone: 'danger',
           durationMs: 3200,
@@ -9136,17 +10028,18 @@ function bindWatchLaterDialog() {
         fetchGames();
       }
       const { added, updated, rejectedUrls, capped } = result.stats;
-      const msgParts = [`新增 ${added} 款`];
-      if (updated > 0) msgParts.push(`更新 ${updated} 款`);
-      if (rejectedUrls > 0) msgParts.push(`已過濾 ${rejectedUrls} 個不合法連結`);
-      if (capped > 0) msgParts.push(`超過上限略過 ${capped} 款`);
-      glassToast.show(`匯入完成：${msgParts.join('，')}`, {
+      const msgParts = [t('wl.toastImportAdded', { count: added })];
+      if (updated > 0) msgParts.push(t('wl.toastImportUpdated', { count: updated }));
+      if (rejectedUrls > 0) msgParts.push(t('wl.toastImportRejected', { count: rejectedUrls }));
+      if (capped > 0) msgParts.push(t('wl.toastImportCapped', { count: capped }));
+      const sep = getLang() === 'en' ? ', ' : '，';
+      glassToast.show(t('wl.toastImportDone', { parts: msgParts.join(sep) }), {
         icon: 'ig-icon-check',
         tone: 'emerald',
         durationMs: 3200,
       });
     } catch {
-      glassToast.show('讀取匯入檔案時發生錯誤。', {
+      glassToast.show(t('wl.toastImportReadError'), {
         icon: 'ig-icon-alert',
         tone: 'danger',
       });
@@ -9157,7 +10050,7 @@ function bindWatchLaterDialog() {
     const csvText = buildWatchLaterCsvString(state.watchLater, state.watchLaterLiveMap);
     const dateTag = new Date().toISOString().slice(0, 10);
     downloadBlobText(csvText, `indiegala_watch_later_${dateTag}.csv`, 'text/csv;charset=utf-8');
-    glassToast.show('已匯出稍後觀看 CSV（UTF-8 BOM）', {
+    glassToast.show(t('wl.toastExportCsv'), {
       icon: 'ig-icon-check',
       tone: 'emerald',
     });
@@ -9170,7 +10063,7 @@ function bindWatchLaterDialog() {
       state.watchLaterClearConfirming = true;
       dom.wlClearAllBtn.classList.add('is-confirming');
       if (dom.wlClearAllLabel) {
-        dom.wlClearAllLabel.textContent = '再點一次確認清空';
+        dom.wlClearAllLabel.textContent = t('wl.clearAllConfirm');
       }
       state.watchLaterClearConfirmTimer = setTimeout(() => {
         resetWatchLaterClearConfirm();
@@ -9187,21 +10080,26 @@ function bindWatchLaterDialog() {
       state.page = 1;
       fetchGames();
     }
-    glassToast.show(`已清空稍後觀看清單（共 ${formatInt(removedCount)} 款）`, {
+    glassToast.show(t('wl.toastCleared', { count: formatInt(removedCount) }), {
       icon: 'ig-icon-trash',
       tone: 'neutral',
     });
   });
 
-  // 多分頁 localStorage 即時同步
+  // 多分頁 localStorage 即時同步（稍後觀看 + 介面語系 + 本地地區）
   window.addEventListener('storage', (event) => {
-    if (event.key !== WATCH_LATER_STORAGE_KEY) return;
-    state.watchLater = loadWatchLaterStore();
-    syncAllBookmarkButtonsUi();
-    refreshWatchLaterLivePrices();
-    if (state.filters.onlyWatchLater) {
-      state.page = 1;
-      fetchGames();
+    if (event.key === WATCH_LATER_STORAGE_KEY) {
+      state.watchLater = loadWatchLaterStore();
+      syncAllBookmarkButtonsUi();
+      refreshWatchLaterLivePrices();
+      if (state.filters.onlyWatchLater) {
+        state.page = 1;
+        fetchGames();
+      }
+    } else if (event.key === LANG_STORAGE_KEY && event.newValue) {
+      applyLang(event.newValue, { persist: false, rerender: true });
+    } else if (event.key === USER_REGION_STORAGE_KEY) {
+      applyUserRegion(event.newValue || 'auto', { persist: false, shouldFetch: true });
     }
   });
 }
@@ -9218,7 +10116,9 @@ function applyShowcaseOpenState(isOpen) {
     dom.showcaseToggleBtn.setAttribute('aria-expanded', String(state.showcaseOpen));
   }
   if (dom.showcaseToggleLabel) {
-    dom.showcaseToggleLabel.textContent = state.showcaseOpen ? '收合' : '展開';
+    dom.showcaseToggleLabel.textContent = state.showcaseOpen
+      ? t('showcase.collapse')
+      : t('showcase.expand');
   }
 }
 
@@ -9229,7 +10129,7 @@ function renderHighRatedShowcase() {
     dom.highRatedCards.replaceChildren(
       el('div', {
         className: 'showcase-empty-msg',
-        text: '目前模式／分級條件下暫無高評價推薦卡片。',
+        text: t('showcase.empty'),
       })
     );
     return;
@@ -9244,11 +10144,12 @@ function renderHighRatedShowcase() {
 
     const bookmarkBtn = createBookmarkButtonNode(item, { compact: true });
 
+    const cardTipText = t('showcase.cardTip', { title: primaryTitle });
     const titleBtn = el('button', {
       type: 'button',
       className: 'showcase-game-btn',
       text: primaryTitle,
-      'data-tip': `${primaryTitle} — 點擊檢視完整跨區報價與歷史走勢`,
+      'data-tip': cardTipText,
       onClick: () => openGameDetail(item.id),
     });
 
@@ -9259,7 +10160,10 @@ function renderHighRatedShowcase() {
           'span',
           {
             className: getReviewBadgeClass(pct),
-            'data-tip': `Steam ${Math.round(pct)}% 好評（${formatInt(revCnt)} 則評論）`,
+            'data-tip': t('showcase.reviewTip', {
+              pct: Math.round(pct),
+              count: formatInt(revCnt),
+            }),
           },
           svgIcon('ig-icon-star', { width: 10, height: 10 }),
           el('span', { text: `${Math.round(pct)}%` })
@@ -9323,6 +10227,9 @@ async function refreshHighRatedShowcase() {
   const controller = new AbortController();
   state.showcaseAbortController = controller;
 
+  const homeCur = getHomeCurrencyCode();
+  const homeCc = getHomeCountryCode();
+
   try {
     let data;
     if (DATA_ENGINE.mode === 'static') {
@@ -9335,6 +10242,8 @@ async function refreshHighRatedShowcase() {
             : null,
         content_type: state.filters.contentType,
         nsfw_mode: state.filters.nsfwMode,
+        home_currency: homeCur,
+        home_country: homeCc,
         high_rated: true,
         sort: 'value_score',
         order: 'desc',
@@ -9355,6 +10264,8 @@ async function refreshHighRatedShowcase() {
       if (state.filters.nsfwMode !== 'all') {
         params.set('nsfw_mode', state.filters.nsfwMode);
       }
+      params.set('home_currency', homeCur);
+      params.set('home_country', homeCc);
       params.set('high_rated', '1');
       params.set('sort', 'value_score');
       params.set('order', 'desc');
@@ -9460,7 +10371,7 @@ async function triggerCsvExport() {
       }
       const capped = matched
         .slice(0, STATIC_EXPORT_MAX_ROWS)
-        .map((entry) => buildStaticListItem(entry.game, entry.price));
+        .map((entry) => buildStaticListItem(entry.game, entry.price, { homePrice: entry.home }));
       const csvText = buildStaticCsvString(capped);
       const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8' });
       const blobUrl = URL.createObjectURL(blob);
@@ -9473,7 +10384,7 @@ async function triggerCsvExport() {
       link.remove();
       setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
     } catch (err) {
-      showErrorBanner(err.message || '匯出 CSV 時發生錯誤。');
+      showErrorBanner(err.message || t('err.csvExportFailed'));
     } finally {
       dom.exportCsvBtn.disabled = prevDisabled;
     }
@@ -9492,10 +10403,16 @@ async function triggerCsvExport() {
 }
 
 function bindControls() {
-  // 主題、基準幣別、視覺特效開關
+  // 主題、介面語言、本地地區、基準幣別、視覺特效開關
   for (const btn of dom.themeButtons) {
     btn.addEventListener('click', () => applyTheme(btn.dataset.themeChoice));
   }
+  dom.langSelect?.addEventListener('change', () => {
+    applyLang(dom.langSelect.value, { persist: true, rerender: true });
+  });
+  dom.userRegionSelect?.addEventListener('change', () => {
+    applyUserRegion(dom.userRegionSelect.value, { persist: true, shouldFetch: true });
+  });
   for (const btn of dom.displayCurrencyButtons) {
     btn.addEventListener('click', () => applyDisplayCurrency(btn.dataset.displayCurrency));
   }
@@ -9889,6 +10806,7 @@ function bindControls() {
 
 async function bootstrap() {
   state.watchLater = loadWatchLaterStore();
+  applyLang(state.lang, { persist: false, rerender: false });
   applyTheme(state.theme);
   glassTooltip.bind();
   fxEngine.bind();
@@ -9907,11 +10825,9 @@ async function bootstrap() {
       refreshWatchLaterLivePrices(),
     ]);
   } catch (err) {
-    showErrorBanner(err.message || '初始化失敗，請確認本機伺服器或靜態資料包是否可正常讀取。');
+    showErrorBanner(err.message || t('err.initFailed'));
     renderEmptyTableState(
-      isLocalHostEnvironment()
-        ? '無法連線至後端 API，亦找不到靜態資料包（./data/manifest.json）；請啟動 server.py 或執行 build_static_site.py 後重新整理。'
-        : '無法載入靜態比價資料包，請檢查網路連線並重新整理頁面。'
+      isLocalHostEnvironment() ? t('err.initEmptyLocal') : t('err.initEmptyStatic')
     );
   }
 }
@@ -9926,6 +10842,36 @@ if (typeof globalThis !== 'undefined' && globalThis.__IG_TEST_MODE__) {
     WATCH_LATER_NOTE_MAX_LEN,
     WATCH_LATER_CSV_COLUMNS,
     state,
+    i18n: {
+      SUPPORTED_LANGS,
+      LANG_META,
+      LANG_STORAGE_KEY,
+      USER_REGION_STORAGE_KEY,
+      MAJOR_REGIONS,
+      TIMEZONE_TO_REGION,
+      TAG_I18N,
+      STEAM_REVIEW_I18N,
+      MESSAGES,
+      normalizeLang,
+      detectLang,
+      initLang,
+      getLang,
+      setLang,
+      getIntlLocale,
+      shouldPreferZhTitle,
+      t,
+      getRegionInfoByCountry,
+      getRegionInfoByCurrency,
+      getRegionName,
+      getRegionShortName,
+      getLocalizedCurrencyName,
+      getLocalizedTagName,
+      getLocalizedSteamReviewLabel,
+      detectUserRegion,
+      getSavedUserRegionSetting,
+      saveUserRegionSetting,
+      applyDomI18n,
+    },
     initStaticEngineFromPayloads,
     staticQueryGames,
     staticGetGameDetail,
@@ -9939,6 +10885,16 @@ if (typeof globalThis !== 'undefined' && globalThis.__IG_TEST_MODE__) {
     computePriceMetrics,
     staticQueryNeedsAllPrices,
     normalizeStaticQueryOptions,
+    resolveHomePriceForGame,
+    isCountryBannedForGame,
+    formatDisplayTitle,
+    hasDistinctZhTitle,
+    formatHomeConverted,
+    getHomeCurrencyCode,
+    getHomeCountryCode,
+    isLocalDisplayActive,
+    applyLang,
+    applyUserRegion,
     safeWatchLaterHttpUrl,
     sanitizeWatchLaterNote,
     sanitizeWatchLaterEntry,

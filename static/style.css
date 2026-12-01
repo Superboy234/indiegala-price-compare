@@ -1662,6 +1662,53 @@ body:has(dialog[open]) .fx-cat-svg * {
   color: var(--text-primary);
 }
 
+/* 頂欄液態玻璃語言與本地地區選擇膠囊 */
+.topbar-select-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px 3px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--glass-bg-subtle);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--glass-btn-shine);
+  transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+
+.topbar-select-pill:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-chip-hover);
+}
+
+.topbar-select-pill:focus-within {
+  border-color: var(--brand);
+  box-shadow: var(--glass-btn-shine), 0 0 0 3px var(--brand-soft);
+}
+
+.topbar-select-icon {
+  color: var(--brand);
+  flex-shrink: 0;
+}
+
+.topbar-select {
+  appearance: auto;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 2px 2px 0;
+  max-width: 168px;
+  outline: none;
+  cursor: pointer;
+}
+
+.topbar-select option {
+  background: var(--bg-surface-strong, var(--bg-surface));
+  color: var(--text-primary);
+}
+
 /* 視覺特效切換開關 */
 .btn-fx-toggle {
   background: var(--glass-bg-subtle);

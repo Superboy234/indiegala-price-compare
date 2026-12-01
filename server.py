@@ -42,6 +42,7 @@ from db import (  # noqa: E402
     get_game_detail,
     get_meta,
     iter_export_rows,
+    normalize_home_region,
     pick_lucky_game,
     query_games,
 )
@@ -294,6 +295,18 @@ def parse_common_filters(params: dict[str, list[str]]) -> dict[str, Any]:
     on_sale = _parse_bool(params, "on_sale")
     steam_only = _parse_bool(params, "steam_only")
     tw_only = _parse_bool(params, "tw_only")
+    home_only = _parse_bool(params, "home_only")
+
+    raw_home_currency = _first_param(params, "home_currency", "").strip()
+    raw_home_country = _first_param(params, "home_country", "").strip()
+    try:
+        home_currency, home_country, _ = normalize_home_region(
+            home_currency=raw_home_currency or "TWD",
+            home_country=raw_home_country or None,
+        )
+    except ValueError as exc:
+        raise BadRequestError(f"參數 home_currency / home_country 無效：{exc}") from exc
+
     exclude_locked_sku = _parse_bool(params, "exclude_locked_sku")
     exclude_three_currency = _parse_bool(params, "exclude_three_currency")
 
@@ -353,6 +366,9 @@ def parse_common_filters(params: dict[str, list[str]]) -> dict[str, Any]:
         "on_sale": on_sale,
         "steam_only": steam_only,
         "tw_only": tw_only,
+        "home_currency": home_currency,
+        "home_country": home_country,
+        "home_only": home_only,
         "exclude_locked_sku": exclude_locked_sku,
         "exclude_three_currency": exclude_three_currency,
         "min_positive_pct": min_positive_pct,

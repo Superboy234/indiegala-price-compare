@@ -39,7 +39,9 @@ Compare prices across **109 currencies** with live USD/TWD currency conversion, 
 
 ## Key Features
 
-- **109-Currency Regional Price Comparison & Live FX Conversion**: Fetches live USD exchange rates from `open.er-api.com` and cross-checks `regionStockAvailable` against `notAvailableRegions` to eliminate out-of-stock listings, region-banned false lows, and expired discounts. Organizes 37 major VPN currencies (`RUB` and 10 anomalous/deprecated currencies among the 109 supported currencies are disabled by default but manually toggleable) with instant USD / TWD base display switching.
+- **Zero-Dependency 4-Language UI (i18n)**: Powered by a standalone ES Module [`static/i18n.js`](static/i18n.js) supporting **Traditional Chinese (`zh-Hant`), Simplified Chinese (`zh-Hans`), English (`en`), and Japanese (`ja`)**. Auto-detects the browser language via `navigator.languages`, persists choices in `localStorage` (`ig_lang_v1`), and hot-switches instantly from the top-bar pure-SVG globe selector without page reload. Covers 100% of UI strings, all 37 major region/currency names, 50+ popular Steam genre tags, Steam review tiers, SVG chart readouts, toasts, and CSV headers — automatically prioritizing original English game titles in `en`/`ja` modes.
+- **Privacy-First Local User Region Auto-Detection & Dynamic Local Pricing**: Detects the user's region in 0 ms with **zero external IP geolocation APIs** via a 3-tier pipeline: (1) `localStorage` override (`ig_user_region_v1`) → (2) browser IANA timezone (`Intl.DateTimeFormat().resolvedOptions().timeZone`, 100+ timezone mappings) → (3) browser locale fallback (defaulting safely to `US/USD`). Switch between Auto-Detect and all 37 major regions in the top bar: the base display currency dynamically updates to **`USD ↔ {Local Currency}`** (converting across all 108 live FX rates), while the table's local price column, "Available in {Region}" toggle, Active Chips, and detail modal KPI/ban alerts update in sync across both static GitHub Pages mode and local API mode (`home_currency`, `home_country`, `home_only`, `sort=home_final`, 100% backward compatible with `tw_only` and `twd_*`).
+- **109-Currency Regional Price Comparison & Live FX Conversion**: Fetches live USD exchange rates from `open.er-api.com` and cross-checks `regionStockAvailable` against `notAvailableRegions` to eliminate out-of-stock listings, region-banned false lows, and expired discounts. Organizes 37 major VPN currencies (`RUB` and 10 anomalous/deprecated currencies among the 109 supported currencies are disabled by default but manually toggleable) with instant `USD ↔ Local Currency` display switching.
 - **Full Store Catalog Backfill & Multi-Region VPN Stacking**: Official multi-currency IndieGala RSS feeds omit thousands of listings (such as SEGA / ATLUS *Persona* titles, Capcom, Bandai, and many adult catalog games). Use `--catalog-region` to scan `/games/ajax/all` and stack snapshots from multiple VPN regions in `data/catalog_regions/`. Backfilled titles still receive Steam metadata, reviews, and SteamDB links, marked with a catalog badge in the UI.
 - **Steam Reviews, Genre Tags & Base Game / DLC Filtering**: Incrementally syncs Steam store metadata via Valve's keyless APIs (`GetTagList` and `IStoreBrowseService/GetItems`) for review scores, review counts, positive percentages, localized titles, and genre tags. Combines RSS `<isDLC>` with Steam `app_type` to filter **All / Base Games Only / DLC Only**. Includes one-click **High-Rated Picks** (≥ 85% positive and ≥ 100 reviews), a composite `value_score` sort (high ratings × low regional ratio), and multi-select SVG genre tag pills.
 - **Numeric Publisher ID Repair & SQLite FTS5 Search**: Automatically replaces numeric publisher IDs from IndieGala RSS feeds with verified Steam publisher names and indexes English titles, Traditional Chinese titles, publishers, developers, product IDs/SKUs, and tags in SQLite FTS5 for instant full-text search.
@@ -93,9 +95,10 @@ indiegala-price-compare/
 ├── README.md            # Traditional Chinese Documentation
 ├── README.en.md         # English Documentation
 ├── static/
-│   ├── index.html       # Dashboard HTML (SVG sprites, geometric bg, dual sliders, native dialogs, SEO meta & JSON-LD)
+│   ├── index.html       # Dashboard HTML (SVG sprites, i18n/region selectors, geometric bg, dual sliders, native dialogs, SEO)
 │   ├── style.css        # Apple 26 Liquid Glass styles, light/dark themes, dual-range rules & FX styles
-│   ├── app.js           # Frontend ES Module (Local API / Static Gzip dual engine, filters, Lucky Pick, SVG FX)
+│   ├── i18n.js          # Zero-dependency 4-language dictionary (zh-Hant/zh-Hans/en/ja), region/tag maps & 3-tier region detector
+│   ├── app.js           # Frontend ES Module (Local API / Static Gzip dual engine, dynamic local pricing, filters, Lucky Pick, FX)
 │   ├── favicon.svg      # Pure SVG brand icon
 │   └── og-image.png     # Open Graph / Twitter Card social preview image (1200x630)
 ├── dist/                # Static deployment output generated by build_static_site.py (gitignored)
@@ -267,7 +270,10 @@ Query parameters:
 | `min_usd` / `max_usd` | float ≥ 0 (optional) | Lower/upper bound for US final price in USD (auto-swaps if `min > max`) |
 | `on_sale` | `1` / `true` | Show currently discounted titles only (expired discounts already excluded) |
 | `steam_only` | `1` / `true` | Show Steam key titles only |
-| `tw_only` | `1` / `true` | Show titles available in Taiwan (`TW`) only |
+| `home_currency` | 3-letter code (default `TWD`) | User's local currency (e.g. `TWD`, `JPY`, `EUR`, `GBP`, `USD`); adds `home_final`/`home_usd`/`home_available`/`home_banned` per row (`400` on invalid code) |
+| `home_country` | 2-letter ISO code (auto-derived) | User's local country code (e.g. `TW`, `JP`, `DE`, `GB`, `US`) used against `not_available_regions` for exact ban detection (`400` on invalid code) |
+| `home_only` | `1` / `true` | Show only titles in stock and not region-banned in the selected local region |
+| `tw_only` | `1` / `true` | Show titles available in Taiwan (`TW`) only (preserved for backward compatibility) |
 | `exclude_locked_sku` | `1` / `true` | Exclude visibly region-locked SKUs (`US_SKU`, `EU_SKU`, `LATAM_SKU`, etc.) |
 | `exclude_three_currency` | `1` / `true` | Exclude titles that only list USD/EUR/GBP with no regional pricing |
 | `min_positive_pct` / `max_positive_pct` | int 0..100 (optional) | Steam positive review percentage range (auto-swaps if `min > max`) |
@@ -276,7 +282,7 @@ Query parameters:
 | `tags` | comma-separated positive ints (optional) | Filter by Steam `tag_id` intersection (e.g. `tags=3799,122`) |
 | `ids` | comma-separated game IDs (optional, max 500) | Restrict results to specific game IDs (powers Watch Later main-table filtering & live price refresh); explicit empty `ids=` safely returns 0 rows, > 500 IDs returns `400 Bad Request` |
 | `watch_later_empty` | `1` / `true` | Explicit empty Watch Later filter; safely returns 0 rows |
-| `sort` | default `ratio` | One of: `ratio`, `target_usd`, `save_usd`, `usd_final`, `usd_discount_pct`, `twd_final`, `title`, `review_pct`, `review_count`, `value_score`, `price_drop_pct` |
+| `sort` | default `ratio` | One of: `ratio`, `target_usd`, `save_usd`, `usd_final`, `usd_discount_pct`, `home_final`, `twd_final`, `title`, `review_pct`, `review_count`, `value_score`, `price_drop_pct` |
 | `order` | `asc` \| `desc` (default `asc`) | Sort direction |
 | `page` | int ≥ 1 (default `1`) | Page number |
 | `page_size` | int 1..500 (default `50`) | Items per page (up to 500 for single-request Watch Later live refresh) |

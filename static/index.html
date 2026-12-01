@@ -47,7 +47,7 @@
     "applicationCategory": "UtilitiesApplication",
     "operatingSystem": "Any",
     "browserRequirements": "Requires JavaScript and modern browser with DecompressionStream support",
-    "inLanguage": ["zh-Hant", "en"],
+    "inLanguage": ["zh-Hant", "zh-Hans", "en", "ja"],
     "isAccessibleForFree": true,
     "offers": {
       "@type": "Offer",
@@ -830,7 +830,7 @@
     <span class="glass-toast-text" id="glass-toast-text"></span>
   </div>
 
-  <a class="skip-link" href="#main-content">跳至主要比價表格</a>
+  <a class="skip-link" href="#main-content" data-i18n="page.skipLink">跳至主要比價表格</a>
 
   <header class="topbar">
     <div class="container topbar-inner">
@@ -842,54 +842,71 @@
           <div class="brand-title-row">
             <h1 class="brand-title">
               <span class="brand-wordmark">IndieGala</span>
-              <span class="brand-sub-pill">跨區低價雷達</span>
+              <span class="brand-sub-pill" data-i18n="brand.subPill">跨區低價雷達</span>
             </h1>
           </div>
-          <p class="brand-meta" id="meta-timestamps">載入資料更新時間中…</p>
+          <p class="brand-meta" id="meta-timestamps" data-i18n="brand.loadingMeta">載入資料更新時間中…</p>
         </div>
       </div>
 
       <div class="topbar-actions">
-        <button type="button" class="btn btn-watch-later btn-sm" id="btn-watch-later" data-tip="檢視與管理「稍後觀看」待購清單（自動記憶收藏基準價並追蹤降價）">
+        <button type="button" class="btn btn-watch-later btn-sm" id="btn-watch-later" data-tip="檢視與管理「稍後觀看」待購清單（自動記憶收藏基準價並追蹤降價）" data-i18n-tip="topbar.watchLaterTipDefault">
           <svg width="15" height="15" class="wl-btn-icon" aria-hidden="true" focusable="false"><use id="watch-later-btn-icon-use" href="#ig-icon-bookmark-outline"/></svg>
-          <span>稍後觀看</span>
+          <span data-i18n="topbar.watchLater">稍後觀看</span>
           <span class="watch-later-badge num" id="watch-later-badge">0</span>
           <span class="watch-later-drop-dot" id="watch-later-drop-dot" hidden aria-hidden="true"></span>
         </button>
 
-        <button type="button" class="btn btn-lucky btn-sm" id="topbar-lucky-btn" data-tooltip="從目前篩選池中隨機抽選一款跨區神價遊戲">
+        <button type="button" class="btn btn-lucky btn-sm" id="topbar-lucky-btn" data-tooltip="從目前篩選池中隨機抽選一款跨區神價遊戲" data-i18n-tip="topbar.luckyPickTip">
           <svg width="15" height="15" aria-hidden="true" focusable="false"><use href="#ig-icon-clover"/></svg>
-          <span>幸運挑選</span>
+          <span data-i18n="topbar.luckyPick">幸運挑選</span>
         </button>
 
         <div class="fx-pill" id="fx-rate-badge" data-tooltip="即時美元兌新台幣參考匯率（實際扣款依發卡行或 GalaCredit 為準）">
           <svg width="14" height="14" class="fx-pill-icon" aria-hidden="true" focusable="false"><use href="#ig-icon-fx"/></svg>
-          <span class="fx-pill-label">匯率</span>
+          <span class="fx-pill-label" data-i18n="topbar.fxLabel">匯率</span>
           <span class="fx-pill-value num" id="fx-rate-value">1 USD ≈ — TWD</span>
         </div>
 
-        <button type="button" class="btn btn-fx-toggle btn-sm" id="fx-toggle-btn" aria-pressed="true" data-tooltip="切換純 SVG 動態幾何背景、小貓跟隨夥伴、水晶指針游標與點擊粒子特效">
+        <label class="topbar-select-pill" for="user-region-select" data-tip="切換您的本地地區與幣別（自動偵測依瀏覽器時區，零外連 API）" data-i18n-tip="topbar.regionTip">
+          <svg width="14" height="14" class="topbar-select-icon" aria-hidden="true" focusable="false"><use href="#ig-icon-pin"/></svg>
+          <select id="user-region-select" class="topbar-select" aria-label="選擇本地地區" data-i18n-aria="topbar.regionAria">
+            <option value="auto">自動（台灣 · TWD）</option>
+          </select>
+        </label>
+
+        <label class="topbar-select-pill" for="lang-select" data-tip="切換介面語言（繁體中文／简体中文／English／日本語）" data-i18n-tip="topbar.langTip">
+          <svg width="14" height="14" class="topbar-select-icon" aria-hidden="true" focusable="false"><use href="#ig-icon-globe"/></svg>
+          <select id="lang-select" class="topbar-select" aria-label="切換介面語言" data-i18n-aria="topbar.langAria">
+            <option value="zh-Hant">繁體中文</option>
+            <option value="zh-Hans">简体中文</option>
+            <option value="en">English</option>
+            <option value="ja">日本語</option>
+          </select>
+        </label>
+
+        <button type="button" class="btn btn-fx-toggle btn-sm" id="fx-toggle-btn" aria-pressed="true" data-tooltip="切換純 SVG 動態幾何背景、小貓跟隨夥伴、水晶指針游標與點擊粒子特效" data-i18n-tip="topbar.fxToggleTip">
           <svg width="15" height="15" aria-hidden="true" focusable="false"><use href="#ig-icon-sparkles"/></svg>
-          <span>視覺特效</span>
+          <span data-i18n="topbar.fxToggle">視覺特效</span>
         </button>
 
-        <div class="segmented" role="group" aria-label="基準顯示幣別">
-          <button type="button" class="seg-btn is-active" data-display-currency="USD" aria-pressed="true" data-tooltip="表格基準價以美元（USD）顯示">USD</button>
-          <button type="button" class="seg-btn" data-display-currency="TWD" aria-pressed="false" data-tooltip="表格基準價即時換算為新台幣（TWD）顯示">TWD</button>
+        <div class="segmented" id="display-currency-group" role="group" aria-label="基準顯示幣別" data-i18n-aria="topbar.displayCurrencyAria">
+          <button type="button" class="seg-btn is-active" data-display-currency="USD" aria-pressed="true" data-tooltip="表格基準價以美元（USD）顯示" data-i18n-tip="topbar.displayCurrencyUsdTip">USD</button>
+          <button type="button" class="seg-btn" id="display-currency-local-btn" data-display-currency="LOCAL" aria-pressed="false" data-tooltip="表格基準價即時換算為新台幣（TWD）顯示">TWD</button>
         </div>
 
-        <div class="segmented" role="group" aria-label="顯示主題">
-          <button type="button" class="seg-btn is-active" data-theme-choice="auto" aria-pressed="true" aria-label="跟隨系統主題" data-tooltip="自動跟隨作業系統淺色／深色外觀">
+        <div class="segmented" role="group" aria-label="顯示主題" data-i18n-aria="topbar.themeAria">
+          <button type="button" class="seg-btn is-active" data-theme-choice="auto" aria-pressed="true" aria-label="跟隨系統主題" data-i18n-aria="topbar.themeAutoAria" data-tooltip="自動跟隨作業系統淺色／深色外觀" data-i18n-tip="topbar.themeAutoTip">
             <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-theme-auto"/></svg>
-            <span>系統</span>
+            <span data-i18n="topbar.themeAuto">系統</span>
           </button>
-          <button type="button" class="seg-btn" data-theme-choice="light" aria-pressed="false" aria-label="切換為淺色主題" data-tooltip="切換為淺色 Liquid Glass 主題">
+          <button type="button" class="seg-btn" data-theme-choice="light" aria-pressed="false" aria-label="切換為淺色主題" data-i18n-aria="topbar.themeLightAria" data-tooltip="切換為淺色 Liquid Glass 主題" data-i18n-tip="topbar.themeLightTip">
             <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-theme-light"/></svg>
-            <span>淺色</span>
+            <span data-i18n="topbar.themeLight">淺色</span>
           </button>
-          <button type="button" class="seg-btn" data-theme-choice="dark" aria-pressed="false" aria-label="切換為深色主題" data-tooltip="切換為深色 Liquid Glass 主題">
+          <button type="button" class="seg-btn" data-theme-choice="dark" aria-pressed="false" aria-label="切換為深色主題" data-i18n-aria="topbar.themeDarkAria" data-tooltip="切換為深色 Liquid Glass 主題" data-i18n-tip="topbar.themeDarkTip">
             <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-theme-dark"/></svg>
-            <span>深色</span>
+            <span data-i18n="topbar.themeDark">深色</span>
           </button>
         </div>
       </div>
@@ -898,189 +915,189 @@
 
   <main id="main-content" class="container main-layout">
     <!-- 頂部統計狀態列（5 卡玻璃格線，含本體/DLC 與高評價快篩卡） -->
-    <section class="stats-grid" aria-label="資料庫統計摘要">
+    <section class="stats-grid" aria-label="資料庫統計摘要" data-i18n-aria="stats.ariaLabel">
       <article class="stat-card">
-        <span class="stat-label">總商品數</span>
+        <span class="stat-label" data-i18n="stats.totalGames">總商品數</span>
         <strong class="stat-value num" id="stat-total-games">—</strong>
         <span class="stat-sub" id="stat-total-prices">價格紀錄 — 筆</span>
       </article>
       <article class="stat-card">
-        <span class="stat-label">含獨立區價商品</span>
+        <span class="stat-label" data-i18n="stats.multiGames">含獨立區價商品</span>
         <strong class="stat-value num" id="stat-multi-games">—</strong>
-        <span class="stat-sub" id="stat-multi-ratio">佔全站 —%</span>
+        <span class="stat-sub" id="stat-multi-ratio" data-i18n="stats.multiRatioEmpty">佔全站 —%</span>
       </article>
       <article class="stat-card">
-        <span class="stat-label">特價中商品</span>
+        <span class="stat-label" data-i18n="stats.onSale">特價中商品</span>
         <strong class="stat-value num stat-accent-amber" id="stat-on-sale">—</strong>
-        <span class="stat-sub">以美區實價低於原價計</span>
+        <span class="stat-sub" data-i18n="stats.onSaleSub">以美區實價低於原價計</span>
       </article>
-      <button type="button" class="stat-card stat-card-action" id="stat-high-rated-card" data-tooltip="點擊一鍵切換篩選高評價好作（好評 ≥85%、評論 ≥100）">
+      <button type="button" class="stat-card stat-card-action" id="stat-high-rated-card" data-tooltip="點擊一鍵切換篩選高評價好作（好評 ≥85%、評論 ≥100）" data-i18n-tip="stats.highRatedTip">
         <span class="stat-label stat-label-inline">
           <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-crown"/></svg>
-          <span>高評價好作</span>
+          <span data-i18n="stats.highRated">高評價好作</span>
         </span>
         <strong class="stat-value num stat-accent-emerald" id="stat-high-rated">—</strong>
-        <span class="stat-sub" id="stat-steam-enriched">Steam 補齊 — 款</span>
+        <span class="stat-sub" id="stat-steam-enriched" data-i18n="stats.highRatedFallbackSub">Steam 補齊 — 款</span>
       </button>
       <article class="stat-card stat-card-highlight">
-        <span class="stat-label">目前條件命中</span>
+        <span class="stat-label" data-i18n="stats.matched">目前條件命中</span>
         <strong class="stat-value num stat-accent-brand" id="stat-matched">—</strong>
-        <span class="stat-sub" id="stat-mode-hint">多區最低價模式</span>
+        <span class="stat-sub" id="stat-mode-hint" data-i18n="stats.modeHintInitial">多區最低價模式</span>
       </article>
     </section>
 
     <!-- 歷史價格追蹤狀態摘要條（顯示追蹤天數與當日破新史低／降價快篩入口） -->
-    <section class="panel history-summary-bar" id="history-summary-bar" aria-label="歷史價格追蹤摘要">
+    <section class="panel history-summary-bar" id="history-summary-bar" aria-label="歷史價格追蹤摘要" data-i18n-aria="history.ariaLabel">
       <div class="history-summary-lead">
         <span class="history-summary-icon" aria-hidden="true">
           <svg width="15" height="15" focusable="false"><use href="#ig-icon-history"/></svg>
         </span>
-        <span class="history-summary-text" id="history-tracked-summary">正在讀取歷史價格追蹤紀錄…</span>
+        <span class="history-summary-text" id="history-tracked-summary" data-i18n="history.loading">正在讀取歷史價格追蹤紀錄…</span>
       </div>
       <div class="history-summary-pills" id="history-summary-pills">
-        <span class="history-baseline-pill" id="history-baseline-pill" hidden data-tip="已記錄今日全站基準價，後續每日自動對比降價與破新史低">
+        <span class="history-baseline-pill" id="history-baseline-pill" hidden data-tip="已記錄今日全站基準價，後續每日自動對比降價與破新史低" data-i18n-tip="history.baselineTip">
           <svg width="12" height="12" aria-hidden="true" focusable="false"><use href="#ig-icon-sparkles"/></svg>
-          <span>已建立首日基準</span>
+          <span data-i18n="history.baselinePill">已建立首日基準</span>
         </span>
-        <button type="button" class="history-stat-pill history-stat-new-low" id="history-new-low-chip" hidden data-tip="點擊一鍵篩選今日破新史低遊戲">
+        <button type="button" class="history-stat-pill history-stat-new-low" id="history-new-low-chip" hidden data-tip="點擊一鍵篩選今日破新史低遊戲" data-i18n-tip="history.newLowTip">
           <svg width="12" height="12" aria-hidden="true" focusable="false"><use href="#ig-icon-flame"/></svg>
-          <span>今日破新史低</span>
+          <span data-i18n="history.newLowChip">今日破新史低</span>
           <strong class="num" id="history-new-low-count">0</strong>
         </button>
-        <button type="button" class="history-stat-pill history-stat-dropped" id="history-dropped-chip" hidden data-tip="點擊一鍵篩選今日降價（含破新史低）遊戲">
+        <button type="button" class="history-stat-pill history-stat-dropped" id="history-dropped-chip" hidden data-tip="點擊一鍵篩選今日降價（含破新史低）遊戲" data-i18n-tip="history.droppedTip">
           <svg width="12" height="12" aria-hidden="true" focusable="false"><use href="#ig-icon-trend-down"/></svg>
-          <span>今日降價</span>
+          <span data-i18n="history.droppedChip">今日降價</span>
           <strong class="num" id="history-dropped-count">0</strong>
         </button>
-        <button type="button" class="history-stat-pill history-stat-at-low" id="history-at-low-chip" hidden data-tip="點擊一鍵篩選目前平史低遊戲">
+        <button type="button" class="history-stat-pill history-stat-at-low" id="history-at-low-chip" hidden data-tip="點擊一鍵篩選目前平史低遊戲" data-i18n-tip="history.atLowTip">
           <svg width="12" height="12" aria-hidden="true" focusable="false"><use href="#ig-icon-diamond"/></svg>
-          <span>平史低</span>
+          <span data-i18n="history.atLowChip">平史低</span>
           <strong class="num" id="history-at-low-count">0</strong>
         </button>
       </div>
     </section>
 
     <!-- 極簡兩層控制與篩選面板（第一層永遠整齊俐落；第二層進階篩選預設收折） -->
-    <section class="panel control-hub" aria-label="比價模式與條件篩選">
+    <section class="panel control-hub" aria-label="比價模式與條件篩選" data-i18n-aria="controls.ariaLabel">
       <!-- 第一層 A：搜尋框 + 模式分段器 + 內容類型分段器 + SFW/NSFW 分級三態切換 -->
       <div class="hub-row hub-row-top">
         <div class="hub-search-wrap">
-          <label for="filter-q" class="sr-only">搜尋遊戲名稱、繁中譯名、發行商、開發商、標籤或 ID</label>
+          <label for="filter-q" class="sr-only" data-i18n="controls.searchLabel">搜尋遊戲名稱、繁中譯名、發行商、開發商、標籤或 ID</label>
           <div class="input-with-clear input-with-leading">
             <svg class="input-leading-icon" width="15" height="15" aria-hidden="true" focusable="false"><use href="#ig-icon-search"/></svg>
-            <input type="search" id="filter-q" class="input" placeholder="搜尋遊戲名、繁中譯名、發行商（如 Shiravune / SEGA）、標籤或 ID（Enter 立即查，按 / 聚焦）…" autocomplete="off">
-            <button type="button" class="clear-input-btn" id="clear-q-btn" aria-label="清除搜尋關鍵字" data-tooltip="清除搜尋關鍵字" hidden>
+            <input type="search" id="filter-q" class="input" placeholder="搜尋遊戲名、繁中譯名、發行商（如 Shiravune / SEGA）、標籤或 ID（Enter 立即查，按 / 聚焦）…" data-i18n-placeholder="controls.searchPlaceholder" autocomplete="off">
+            <button type="button" class="clear-input-btn" id="clear-q-btn" aria-label="清除搜尋關鍵字" data-i18n-aria="controls.clearSearch" data-tooltip="清除搜尋關鍵字" data-i18n-tip="controls.clearSearch" hidden>
               <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-close"/></svg>
             </button>
           </div>
         </div>
 
         <div class="hub-mode-group">
-          <div class="mode-tabs" role="tablist" aria-label="比價模式切換">
-            <button type="button" role="tab" id="tab-multi" class="mode-tab is-active" aria-selected="true" data-mode="multi" data-tooltip="自動在已勾選的多國 VPN 區中尋找最低有庫存神價">
+          <div class="mode-tabs" role="tablist" aria-label="比價模式切換" data-i18n-aria="controls.modeAria">
+            <button type="button" role="tab" id="tab-multi" class="mode-tab is-active" aria-selected="true" data-mode="multi" data-tooltip="自動在已勾選的多國 VPN 區中尋找最低有庫存神價" data-i18n-tip="controls.modeMultiTip">
               <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-globe"/></svg>
-              <span>多區最低價</span>
+              <span data-i18n="controls.modeMulti">多區最低價</span>
             </button>
-            <button type="button" role="tab" id="tab-single" class="mode-tab" aria-selected="false" data-mode="single" data-tooltip="鎖定單一區域幣別檢視當地定價與佔美區比例">
+            <button type="button" role="tab" id="tab-single" class="mode-tab" aria-selected="false" data-mode="single" data-tooltip="鎖定單一區域幣別檢視當地定價與佔美區比例" data-i18n-tip="controls.modeSingleTip">
               <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-pin"/></svg>
-              <span>單區檢視</span>
+              <span data-i18n="controls.modeSingle">單區檢視</span>
             </button>
           </div>
 
           <div class="hub-single-picker" id="single-currency-wrap" hidden>
-            <label for="single-currency-select" class="sr-only">選擇單一檢視區域幣別</label>
-            <select id="single-currency-select" class="select select-sm" data-tooltip="切換單一區域檢視的目標幣別"></select>
+            <label for="single-currency-select" class="sr-only" data-i18n="controls.singleCurrencyLabel">選擇單一檢視區域幣別</label>
+            <select id="single-currency-select" class="select select-sm" data-tooltip="切換單一區域檢視的目標幣別" data-i18n-tip="controls.singleCurrencyTip"></select>
           </div>
         </div>
 
-        <div class="segmented hub-content-type" role="group" aria-label="內容類型篩選">
-          <button type="button" class="seg-btn is-active" data-content-type="all" aria-pressed="true" data-tooltip="顯示所有商品（含遊戲本體與 DLC 擴充內容）">全部</button>
-          <button type="button" class="seg-btn" data-content-type="game" aria-pressed="false" data-tooltip="僅顯示遊戲本體，排除季票與 DLC 擴充內容">僅本體</button>
-          <button type="button" class="seg-btn" data-content-type="dlc" aria-pressed="false" data-tooltip="僅顯示 DLC 擴充內容、季票與原聲帶">僅 DLC</button>
+        <div class="segmented hub-content-type" role="group" aria-label="內容類型篩選" data-i18n-aria="controls.contentAria">
+          <button type="button" class="seg-btn is-active" data-content-type="all" aria-pressed="true" data-tooltip="顯示所有商品（含遊戲本體與 DLC 擴充內容）" data-i18n-tip="controls.contentAllTip" data-i18n="controls.contentAll">全部</button>
+          <button type="button" class="seg-btn" data-content-type="game" aria-pressed="false" data-tooltip="僅顯示遊戲本體，排除季票與 DLC 擴充內容" data-i18n-tip="controls.contentGameTip" data-i18n="controls.contentGame">僅本體</button>
+          <button type="button" class="seg-btn" data-content-type="dlc" aria-pressed="false" data-tooltip="僅顯示 DLC 擴充內容、季票與原聲帶" data-i18n-tip="controls.contentDlcTip" data-i18n="controls.contentDlc">僅 DLC</button>
         </div>
 
-        <div class="segmented hub-nsfw-mode" id="nsfw-mode-group" role="group" aria-label="SFW 與 NSFW 內容分級篩選">
-          <button type="button" class="seg-btn is-active" data-nsfw-mode="all" aria-pressed="true" data-tip="顯示全部商品（包含全年齡 SFW 與成人向 NSFW 內容）">全部</button>
-          <button type="button" class="seg-btn" data-nsfw-mode="sfw" aria-pressed="false" data-tip="僅顯示全年齡一般遊戲（SFW），隱藏成人向內容">SFW</button>
-          <button type="button" class="seg-btn seg-btn-nsfw" data-nsfw-mode="nsfw" aria-pressed="false" data-tip="僅顯示成人向內容（NSFW / 18+）">NSFW</button>
+        <div class="segmented hub-nsfw-mode" id="nsfw-mode-group" role="group" aria-label="SFW 與 NSFW 內容分級篩選" data-i18n-aria="controls.nsfwAria">
+          <button type="button" class="seg-btn is-active" data-nsfw-mode="all" aria-pressed="true" data-tip="顯示全部商品（包含全年齡 SFW 與成人向 NSFW 內容）" data-i18n-tip="controls.nsfwAllTip" data-i18n="controls.nsfwAll">全部</button>
+          <button type="button" class="seg-btn" data-nsfw-mode="sfw" aria-pressed="false" data-tip="僅顯示全年齡一般遊戲（SFW），隱藏成人向內容" data-i18n-tip="controls.nsfwSfwTip" data-i18n="controls.nsfwSfw">SFW</button>
+          <button type="button" class="seg-btn seg-btn-nsfw" data-nsfw-mode="nsfw" aria-pressed="false" data-tip="僅顯示成人向內容（NSFW / 18+）" data-i18n-tip="controls.nsfwNsfwTip" data-i18n="controls.nsfwNsfw">NSFW</button>
         </div>
       </div>
 
       <!-- 第一層 B：常用快捷膠囊開關 + 價格動態分段器 + 右側主動作按鈕 -->
       <div class="hub-row hub-row-quick">
-        <div class="hub-quick-switches" role="group" aria-label="常用快速過濾條件">
-          <button type="button" class="quick-pill quick-pill-emerald" id="filter-high-rated-btn" aria-pressed="false" data-tooltip="一鍵篩選 Steam 好評率 ≥ 85% 且評論數 ≥ 100 的高評價佳作">
+        <div class="hub-quick-switches" role="group" aria-label="常用快速過濾條件" data-i18n-aria="controls.quickAria">
+          <button type="button" class="quick-pill quick-pill-emerald" id="filter-high-rated-btn" aria-pressed="false" data-tooltip="一鍵篩選 Steam 好評率 ≥ 85% 且評論數 ≥ 100 的高評價佳作" data-i18n-tip="controls.highRatedBtnTip">
             <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-crown"/></svg>
-            <span>高評價推薦</span>
+            <span data-i18n="controls.highRatedBtn">高評價推薦</span>
           </button>
 
-          <label class="toggle-chip" data-tooltip="僅顯示目前處於特價折扣期間的商品">
+          <label class="toggle-chip" data-tooltip="僅顯示目前處於特價折扣期間的商品" data-i18n-tip="controls.onSaleBtnTip">
             <input type="checkbox" id="filter-on-sale">
             <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-tag-sale"/></svg>
-            <span>特價中</span>
+            <span data-i18n="controls.onSaleBtn">特價中</span>
           </label>
 
-          <label class="toggle-chip" data-tooltip="僅顯示發放 Steam CD Key 的遊戲商品">
+          <label class="toggle-chip" data-tooltip="僅顯示發放 Steam CD Key 的遊戲商品" data-i18n-tip="controls.steamBtnTip">
             <input type="checkbox" id="filter-steam-only">
             <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-steam"/></svg>
-            <span>Steam</span>
+            <span data-i18n="controls.steamBtn">Steam</span>
           </label>
 
-          <label class="toggle-chip" data-tooltip="僅顯示台灣地區（TW）有庫存且未被禁售的商品">
+          <label class="toggle-chip" id="filter-home-only-label" data-tooltip="僅顯示台灣地區（TW）有庫存且未被禁售的商品">
             <input type="checkbox" id="filter-tw-only">
             <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-shield-check"/></svg>
-            <span>台灣可售</span>
+            <span id="filter-home-only-text">台灣可售</span>
           </label>
 
-          <button type="button" class="quick-pill quick-pill-amber" id="sort-value-score-btn" aria-pressed="false" data-tooltip="依 Steam 好評率、評論規模與跨區低價折數綜合推薦分排序">
+          <button type="button" class="quick-pill quick-pill-amber" id="sort-value-score-btn" aria-pressed="false" data-tooltip="依 Steam 好評率、評論規模與跨區低價折數綜合推薦分排序" data-i18n-tip="controls.valueSortBtnTip">
             <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-flame"/></svg>
-            <span>神價推薦序</span>
+            <span data-i18n="controls.valueSortBtn">神價推薦序</span>
           </button>
 
-          <div class="segmented segmented-trend" id="price-trend-group" role="group" aria-label="歷史價格動態篩選">
-            <button type="button" class="seg-btn is-active" data-price-trend="all" aria-pressed="true" data-tip="不限歷史價格動態，顯示全部商品">全部價格</button>
-            <button type="button" class="seg-btn seg-btn-dropped" data-price-trend="any_drop" aria-pressed="false" data-tip="僅顯示較前次追蹤日降價的商品（含破新史低與今日降價）">
+          <div class="segmented segmented-trend" id="price-trend-group" role="group" aria-label="歷史價格動態篩選" data-i18n-aria="controls.trendAria">
+            <button type="button" class="seg-btn is-active" data-price-trend="all" aria-pressed="true" data-tip="不限歷史價格動態，顯示全部商品" data-i18n-tip="controls.trendAllTip" data-i18n="controls.trendAll">全部價格</button>
+            <button type="button" class="seg-btn seg-btn-dropped" data-price-trend="any_drop" aria-pressed="false" data-tip="僅顯示較前次追蹤日降價的商品（含破新史低與今日降價）" data-i18n-tip="controls.trendAnyDropTip">
               <svg width="12" height="12" aria-hidden="true" focusable="false"><use href="#ig-icon-trend-down"/></svg>
-              <span>今日降價</span>
+              <span data-i18n="controls.trendAnyDrop">今日降價</span>
             </button>
-            <button type="button" class="seg-btn seg-btn-new-low" data-price-trend="new_low" aria-pressed="false" data-tip="僅顯示跌破歷史最低價的新史低商品">
+            <button type="button" class="seg-btn seg-btn-new-low" data-price-trend="new_low" aria-pressed="false" data-tip="僅顯示跌破歷史最低價的新史低商品" data-i18n-tip="controls.trendNewLowTip">
               <svg width="12" height="12" aria-hidden="true" focusable="false"><use href="#ig-icon-flame"/></svg>
-              <span>破新史低</span>
+              <span data-i18n="controls.trendNewLow">破新史低</span>
             </button>
-            <button type="button" class="seg-btn seg-btn-at-low" data-price-trend="at_low" aria-pressed="false" data-tip="僅顯示處於歷史最低價（平史低或破新史低）的商品">
+            <button type="button" class="seg-btn seg-btn-at-low" data-price-trend="at_low" aria-pressed="false" data-tip="僅顯示處於歷史最低價（平史低或破新史低）的商品" data-i18n-tip="controls.trendAtLowTip">
               <svg width="12" height="12" aria-hidden="true" focusable="false"><use href="#ig-icon-diamond"/></svg>
-              <span>平史低</span>
+              <span data-i18n="controls.trendAtLow">平史低</span>
             </button>
           </div>
         </div>
 
         <div class="hub-primary-actions">
-          <button type="button" class="btn btn-secondary btn-sm btn-advanced-toggle" id="toggle-advanced-btn" aria-expanded="false" aria-controls="advanced-drawer" data-tooltip="展開或收合 4 組雙向拉桿、28 類遊戲分類與 VPN 國家面板">
+          <button type="button" class="btn btn-secondary btn-sm btn-advanced-toggle" id="toggle-advanced-btn" aria-expanded="false" aria-controls="advanced-drawer" data-tooltip="展開或收合 4 組雙向拉桿、28 類遊戲分類與 VPN 國家面板" data-i18n-tip="controls.advancedBtnTip">
             <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-sliders"/></svg>
-            <span>進階篩選</span>
+            <span data-i18n="controls.advancedBtn">進階篩選</span>
             <span class="adv-count-badge num" id="advanced-count-badge" hidden>0</span>
             <svg width="13" height="13" class="chevron-icon" aria-hidden="true" focusable="false"><use href="#ig-icon-chevron-down"/></svg>
           </button>
 
-          <button type="button" class="btn btn-lucky btn-sm" id="filter-lucky-btn" data-tooltip="從目前篩選條件中隨機挑選一款跨區神價遊戲">
+          <button type="button" class="btn btn-lucky btn-sm" id="filter-lucky-btn" data-tooltip="從目前篩選條件中隨機挑選一款跨區神價遊戲" data-i18n-tip="controls.filterLuckyTip">
             <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-dice"/></svg>
-            <span>幸運挑選</span>
+            <span data-i18n="topbar.luckyPick">幸運挑選</span>
           </button>
 
-          <button type="button" class="btn btn-primary btn-sm" id="export-csv-btn" data-tooltip="匯出目前符合條件的完整比價結果為 UTF-8 CSV 試算表">
+          <button type="button" class="btn btn-primary btn-sm" id="export-csv-btn" data-tooltip="匯出目前符合條件的完整比價結果為 UTF-8 CSV 試算表" data-i18n-tip="controls.exportCsvTip">
             <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-download"/></svg>
-            <span>匯出 CSV</span>
+            <span data-i18n="controls.exportCsv">匯出 CSV</span>
           </button>
         </div>
       </div>
 
       <!-- 第一層 C：已啟用條件膠囊列（Active Filter Chips，有生效條件時才顯示） -->
       <div class="active-filters-bar" id="active-filters-bar" hidden>
-        <span class="active-filters-label">已套用</span>
-        <div class="active-filters-list" id="active-filters-list" role="group" aria-label="目前生效的篩選條件"></div>
-        <button type="button" class="btn btn-ghost btn-xs active-reset-btn" id="reset-filters-btn" data-tooltip="一次清空所有搜尋、雙向拉桿、類型與開關條件">
+        <span class="active-filters-label" data-i18n="controls.appliedLabel">已套用</span>
+        <div class="active-filters-list" id="active-filters-list" role="group" aria-label="目前生效的篩選條件" data-i18n-aria="controls.appliedAria"></div>
+        <button type="button" class="btn btn-ghost btn-xs active-reset-btn" id="reset-filters-btn" data-tooltip="一次清空所有搜尋、雙向拉桿、類型與開關條件" data-i18n-tip="controls.resetAllTip">
           <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-reset"/></svg>
-          <span>一鍵重設</span>
+          <span data-i18n="controls.resetAll">一鍵重設</span>
         </button>
       </div>
 
@@ -1091,7 +1108,7 @@
           <!-- 1. 佔美區比例 (%) 雙頭拉桿 -->
           <div class="slider-card" id="ratio-slider-card">
             <div class="slider-card-header">
-              <span class="field-label slider-title">佔美區比例（%）</span>
+              <span class="field-label slider-title" data-i18n="sliders.ratioTitle">佔美區比例（%）</span>
               <output class="slider-readout num" id="ratio-range-readout" for="ratio-min-range ratio-max-range">0% — 不限</output>
             </div>
             <div class="dual-range" id="ratio-dual-range" style="--range-start: 0%; --range-end: 100%;">
@@ -1107,6 +1124,7 @@
                 step="1"
                 value="0"
                 aria-label="佔美區比例下限"
+                data-i18n-aria="sliders.ratioMinAria"
                 aria-valuetext="0%"
               >
               <input
@@ -1118,24 +1136,25 @@
                 step="1"
                 value="150"
                 aria-label="佔美區比例上限"
+                data-i18n-aria="sliders.ratioMaxAria"
                 aria-valuetext="不限"
               >
             </div>
             <div class="slider-card-footer">
-              <div class="quick-chips" id="ratio-chips" role="group" aria-label="佔美區比例快捷預設">
+              <div class="quick-chips" id="ratio-chips" role="group" aria-label="佔美區比例快捷預設" data-i18n-aria="sliders.ratioPresetsAria">
                 <button type="button" class="chip" data-ratio-preset="0,35">≤35%</button>
                 <button type="button" class="chip" data-ratio-preset="0,50">≤50%</button>
                 <button type="button" class="chip" data-ratio-preset="0,70">≤70%</button>
-                <button type="button" class="chip is-active" data-ratio-preset="0,150">全部</button>
+                <button type="button" class="chip is-active" data-ratio-preset="0,150" data-i18n="sliders.all">全部</button>
               </div>
-              <span class="slider-scale-hint num" aria-hidden="true">0% · 75% · 不限</span>
+              <span class="slider-scale-hint num" aria-hidden="true" data-i18n="sliders.ratioScaleHint">0% · 75% · 不限</span>
             </div>
           </div>
 
           <!-- 2. 美區實價 (USD) 雙頭拉桿 -->
           <div class="slider-card" id="usd-slider-card">
             <div class="slider-card-header">
-              <span class="field-label slider-title">美區實價（USD）</span>
+              <span class="field-label slider-title" data-i18n="sliders.usdTitle">美區實價（USD）</span>
               <output class="slider-readout num" id="usd-range-readout" for="usd-min-range usd-max-range">$0 — 不限</output>
             </div>
             <div class="dual-range" id="usd-dual-range" style="--range-start: 0%; --range-end: 100%;">
@@ -1151,6 +1170,7 @@
                 step="1"
                 value="0"
                 aria-label="美區實價下限"
+                data-i18n-aria="sliders.usdMinAria"
                 aria-valuetext="$0"
               >
               <input
@@ -1162,24 +1182,25 @@
                 step="1"
                 value="100"
                 aria-label="美區實價上限"
+                data-i18n-aria="sliders.usdMaxAria"
                 aria-valuetext="不限"
               >
             </div>
             <div class="slider-card-footer">
-              <div class="quick-chips" id="usd-chips" role="group" aria-label="美區實價快捷預設">
-                <button type="button" class="chip is-active" data-usd-preset="0,100">全部</button>
+              <div class="quick-chips" id="usd-chips" role="group" aria-label="美區實價快捷預設" data-i18n-aria="sliders.usdPresetsAria">
+                <button type="button" class="chip is-active" data-usd-preset="0,100" data-i18n="sliders.all">全部</button>
                 <button type="button" class="chip" data-usd-preset="5,100">$5+</button>
                 <button type="button" class="chip" data-usd-preset="10,100">$10+</button>
                 <button type="button" class="chip" data-usd-preset="20,100">$20+</button>
               </div>
-              <span class="slider-scale-hint num" aria-hidden="true">$0 · $50 · 不限</span>
+              <span class="slider-scale-hint num" aria-hidden="true" data-i18n="sliders.usdScaleHint">$0 · $50 · 不限</span>
             </div>
           </div>
 
           <!-- 3. Steam 好評率 (%) 雙頭拉桿 -->
           <div class="slider-card" id="positive-slider-card">
             <div class="slider-card-header">
-              <span class="field-label slider-title">Steam 好評率（%）</span>
+              <span class="field-label slider-title" data-i18n="sliders.positiveTitle">Steam 好評率（%）</span>
               <output class="slider-readout num" id="positive-range-readout" for="positive-min-range positive-max-range">0% — 100%</output>
             </div>
             <div class="dual-range" id="positive-dual-range" style="--range-start: 0%; --range-end: 100%;">
@@ -1195,6 +1216,7 @@
                 step="1"
                 value="0"
                 aria-label="Steam 好評率下限"
+                data-i18n-aria="sliders.positiveMinAria"
                 aria-valuetext="0%"
               >
               <input
@@ -1206,12 +1228,13 @@
                 step="1"
                 value="100"
                 aria-label="Steam 好評率上限"
+                data-i18n-aria="sliders.positiveMaxAria"
                 aria-valuetext="100%"
               >
             </div>
             <div class="slider-card-footer">
-              <div class="quick-chips" id="positive-chips" role="group" aria-label="Steam 好評率快捷預設">
-                <button type="button" class="chip is-active" data-positive-preset="0,100">全部</button>
+              <div class="quick-chips" id="positive-chips" role="group" aria-label="Steam 好評率快捷預設" data-i18n-aria="sliders.positivePresetsAria">
+                <button type="button" class="chip is-active" data-positive-preset="0,100" data-i18n="sliders.all">全部</button>
                 <button type="button" class="chip" data-positive-preset="70,100">≥70%</button>
                 <button type="button" class="chip" data-positive-preset="85,100">≥85%</button>
                 <button type="button" class="chip" data-positive-preset="95,100">≥95%</button>
@@ -1223,7 +1246,7 @@
           <!-- 4. Steam 評論數（15 檔非線性分段刻度雙頭拉桿） -->
           <div class="slider-card" id="reviews-slider-card">
             <div class="slider-card-header">
-              <span class="field-label slider-title">Steam 評論數</span>
+              <span class="field-label slider-title" data-i18n="sliders.reviewsTitle">Steam 評論數</span>
               <output class="slider-readout num" id="reviews-range-readout" for="reviews-min-range reviews-max-range">0 — 不限</output>
             </div>
             <div class="dual-range" id="reviews-dual-range" style="--range-start: 0%; --range-end: 100%;">
@@ -1239,6 +1262,7 @@
                 step="1"
                 value="0"
                 aria-label="Steam 評論數下限"
+                data-i18n-aria="sliders.reviewsMinAria"
                 aria-valuetext="0 則評論"
               >
               <input
@@ -1250,12 +1274,13 @@
                 step="1"
                 value="14"
                 aria-label="Steam 評論數上限"
+                data-i18n-aria="sliders.reviewsMaxAria"
                 aria-valuetext="不限"
               >
             </div>
             <div class="slider-card-footer">
-              <div class="quick-chips" id="reviews-chips" role="group" aria-label="Steam 評論數快捷預設">
-                <button type="button" class="chip is-active" data-reviews-preset="0,14">全部</button>
+              <div class="quick-chips" id="reviews-chips" role="group" aria-label="Steam 評論數快捷預設" data-i18n-aria="sliders.reviewsPresetsAria">
+                <button type="button" class="chip is-active" data-reviews-preset="0,14" data-i18n="sliders.all">全部</button>
                 <button type="button" class="chip" data-reviews-preset="3,14">50+</button>
                 <button type="button" class="chip" data-reviews-preset="4,14">100+</button>
                 <button type="button" class="chip" data-reviews-preset="7,14">1k+</button>
@@ -1267,26 +1292,26 @@
 
         <!-- 進階開關列 + 分頁切換（類型分類 / 自訂 VPN 國家面板） -->
         <div class="adv-subbar">
-          <div class="checkbox-group" role="group" aria-label="進階排除條件">
-            <label class="toggle-chip" data-tooltip="排除標題或 SKU 標記為 US/EU/LATAM/JP/RU 等特定鎖區版本">
+          <div class="checkbox-group" role="group" aria-label="進階排除條件" data-i18n-aria="advanced.excludeAria">
+            <label class="toggle-chip" data-tooltip="排除標題或 SKU 標記為 US/EU/LATAM/JP/RU 等特定鎖區版本" data-i18n-tip="advanced.excludeLockedTip">
               <input type="checkbox" id="filter-exclude-locked">
-              <span>排除鎖區 SKU</span>
+              <span data-i18n="advanced.excludeLocked">排除鎖區 SKU</span>
             </label>
-            <label class="toggle-chip" data-tooltip="排除僅收錄 USD/EUR/GBP 3 種基準幣別、無獨立區價的商品">
+            <label class="toggle-chip" data-tooltip="排除僅收錄 USD/EUR/GBP 3 種基準幣別、無獨立區價的商品" data-i18n-tip="advanced.excludeThreeTip">
               <input type="checkbox" id="filter-exclude-three">
-              <span>排除純 3 幣別商品</span>
+              <span data-i18n="advanced.excludeThree">排除純 3 幣別商品</span>
             </label>
           </div>
 
-          <div class="adv-tab-bar" role="tablist" aria-label="進階子面板切換">
+          <div class="adv-tab-bar" role="tablist" aria-label="進階子面板切換" data-i18n-aria="advanced.tabsAria">
             <button type="button" role="tab" id="adv-tab-categories" class="adv-tab is-active" aria-selected="true" aria-controls="adv-panel-categories" data-adv-tab="categories">
               <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-cat-tag"/></svg>
-              <span>類型分類</span>
+              <span data-i18n="advanced.tabCategories">類型分類</span>
               <span class="category-selected-badge num" id="category-selected-badge" hidden>0</span>
             </button>
             <button type="button" role="tab" id="adv-tab-vpn" class="adv-tab" aria-selected="false" aria-controls="adv-panel-vpn" data-adv-tab="vpn">
               <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-globe"/></svg>
-              <span id="adv-tab-vpn-label">自訂 VPN 國家</span>
+              <span id="adv-tab-vpn-label" data-i18n="advanced.tabVpnMulti">自訂 VPN 國家</span>
             </button>
           </div>
         </div>
@@ -1295,19 +1320,19 @@
         <div id="adv-panel-categories" class="adv-subpanel" role="tabpanel" aria-labelledby="adv-tab-categories">
           <div class="category-bar-section" id="category-bar-section">
             <div class="category-bar-header">
-              <span class="field-label category-bar-title">Steam 類型多選（同時命中所有已選標籤）</span>
+              <span class="field-label category-bar-title" data-i18n="advanced.catBarTitle">Steam 類型多選（同時命中所有已選標籤）</span>
               <div class="category-bar-actions">
                 <button type="button" class="btn btn-ghost btn-xs" id="clear-categories-btn" hidden>
                   <svg width="12" height="12" aria-hidden="true" focusable="false"><use href="#ig-icon-close"/></svg>
-                  <span>清除類型</span>
+                  <span data-i18n="advanced.catClear">清除類型</span>
                 </button>
                 <button type="button" class="btn btn-ghost btn-xs" id="toggle-more-categories-btn" aria-expanded="false" hidden>
-                  <span id="toggle-more-categories-label">展開更多分類</span>
+                  <span id="toggle-more-categories-label" data-i18n="advanced.catMore">展開更多分類</span>
                   <svg width="13" height="13" class="chevron-icon" aria-hidden="true" focusable="false"><use href="#ig-icon-chevron-down"/></svg>
                 </button>
               </div>
             </div>
-            <div class="category-pills" id="category-pills" role="group" aria-label="遊戲類型多選篩選"></div>
+            <div class="category-pills" id="category-pills" role="group" aria-label="遊戲類型多選篩選" data-i18n-aria="advanced.catAria"></div>
           </div>
         </div>
 
@@ -1316,28 +1341,28 @@
           <!-- 多區 VPN 勾選區 -->
           <div id="panel-multi">
             <div class="vpn-toolbar">
-              <div class="vpn-presets" role="group" aria-label="幣別快速預設">
-                <span class="selection-summary" id="currency-selection-summary">預設主力區（不含 RUB）</span>
-                <button type="button" class="btn btn-xs btn-secondary" id="preset-default-major">預設主力（不含 RUB）</button>
-                <button type="button" class="btn btn-xs btn-secondary" id="preset-add-rub">加入 RUB</button>
-                <button type="button" class="btn btn-xs btn-secondary" id="preset-all-valid">全選 109 幣別</button>
-                <button type="button" class="btn btn-xs btn-ghost" id="preset-clear">清空</button>
+              <div class="vpn-presets" role="group" aria-label="幣別快速預設" data-i18n-aria="advanced.vpnPresetsAria">
+                <span class="selection-summary" id="currency-selection-summary" data-i18n="advanced.vpnPresetDefault">預設主力區（不含 RUB）</span>
+                <button type="button" class="btn btn-xs btn-secondary" id="preset-default-major" data-i18n="advanced.vpnPresetDefault">預設主力（不含 RUB）</button>
+                <button type="button" class="btn btn-xs btn-secondary" id="preset-add-rub" data-i18n="advanced.vpnPresetAddRub">加入 RUB</button>
+                <button type="button" class="btn btn-xs btn-secondary" id="preset-all-valid" data-i18n="advanced.vpnPresetAll">全選 109 幣別</button>
+                <button type="button" class="btn btn-xs btn-ghost" id="preset-clear" data-i18n="advanced.vpnPresetClear">清空</button>
               </div>
               <div class="vpn-search-wrap">
-                <label for="vpn-currency-filter" class="sr-only">篩選幣別或國家名稱</label>
-                <input type="search" id="vpn-currency-filter" class="input input-sm" placeholder="快速篩選幣別代碼或名稱（如 UAH、土耳其）…">
+                <label for="vpn-currency-filter" class="sr-only" data-i18n="advanced.vpnSearchLabel">篩選幣別或國家名稱</label>
+                <input type="search" id="vpn-currency-filter" class="input input-sm" placeholder="快速篩選幣別代碼或名稱（如 UAH、土耳其）…" data-i18n-placeholder="advanced.vpnSearchPlaceholder">
               </div>
             </div>
 
             <div class="vpn-notice" id="vpn-empty-warning" hidden role="alert">
               <svg width="15" height="15" aria-hidden="true" focusable="false"><use href="#ig-icon-alert"/></svg>
-              <span>尚未勾選任何目標幣別，請至少勾選 1 個幣別或點選「預設主力（不含 RUB）」。</span>
+              <span data-i18n="advanced.vpnEmptyWarning">尚未勾選任何目標幣別，請至少勾選 1 個幣別或點選「預設主力（不含 RUB）」。</span>
             </div>
 
             <div class="vpn-groups">
               <div class="vpn-group">
                 <div class="vpn-group-header">
-                  <h3 class="vpn-group-title">主力 VPN 區</h3>
+                  <h3 class="vpn-group-title" data-i18n="advanced.vpnMajorTitle">主力 VPN 區</h3>
                   <span class="vpn-group-count num" id="vpn-major-count">0 / 0</span>
                 </div>
                 <div class="currency-grid" id="vpn-major-grid"></div>
@@ -1345,7 +1370,7 @@
 
               <div class="vpn-group">
                 <div class="vpn-group-header">
-                  <h3 class="vpn-group-title">其他地區幣別</h3>
+                  <h3 class="vpn-group-title" data-i18n="advanced.vpnOtherTitle">其他地區幣別</h3>
                   <span class="vpn-group-count num" id="vpn-other-count">0 / 0</span>
                 </div>
                 <div class="currency-grid" id="vpn-other-grid"></div>
@@ -1355,8 +1380,8 @@
 
           <!-- 單區熱門快捷區 -->
           <div id="panel-single" class="single-mode-bar" hidden>
-            <span class="field-label-inline">單區熱門快捷切換：</span>
-            <div class="quick-chips" id="single-quick-chips" role="group" aria-label="熱門單區快捷切換">
+            <span class="field-label-inline" data-i18n="advanced.singleQuickTitle">單區熱門快捷切換：</span>
+            <div class="quick-chips" id="single-quick-chips" role="group" aria-label="熱門單區快捷切換" data-i18n-aria="advanced.singleQuickAria">
               <button type="button" class="chip" data-single-currency="UAH">UAH 烏克蘭</button>
               <button type="button" class="chip" data-single-currency="TRY">TRY 土耳其</button>
               <button type="button" class="chip" data-single-currency="ARS">ARS 阿根廷</button>
@@ -1378,58 +1403,58 @@
           <span class="showcase-icon" aria-hidden="true">
             <svg width="15" height="15" focusable="false"><use href="#ig-icon-crown"/></svg>
           </span>
-          <h2 id="high-rated-showcase-heading" class="showcase-title">高評價神價推薦</h2>
-          <span class="showcase-sub" id="high-rated-showcase-sub">依 Steam 好評率 × 跨區神價折數即時精選</span>
+          <h2 id="high-rated-showcase-heading" class="showcase-title" data-i18n="showcase.title">高評價神價推薦</h2>
+          <span class="showcase-sub" id="high-rated-showcase-sub" data-i18n="showcase.sub">依 Steam 好評率 × 跨區神價折數即時精選</span>
         </div>
         <div class="showcase-actions">
-          <button type="button" class="btn btn-ghost btn-xs" id="showcase-view-all-btn" data-tip="於下方主表一鍵套用高評價推薦並依神價綜合分排序">
+          <button type="button" class="btn btn-ghost btn-xs" id="showcase-view-all-btn" data-tip="於下方主表一鍵套用高評價推薦並依神價綜合分排序" data-i18n-tip="showcase.viewAllTip">
             <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-flame"/></svg>
-            <span>查看全部</span>
+            <span data-i18n="showcase.viewAll">查看全部</span>
           </button>
-          <button type="button" class="btn btn-ghost btn-xs" id="showcase-toggle-btn" aria-expanded="true" aria-controls="high-rated-cards" data-tip="收合或展開高評價神價推薦卡片區">
-            <span id="showcase-toggle-label">收合</span>
+          <button type="button" class="btn btn-ghost btn-xs" id="showcase-toggle-btn" aria-expanded="true" aria-controls="high-rated-cards" data-tip="收合或展開高評價神價推薦卡片區" data-i18n-tip="showcase.toggleTip">
+            <span id="showcase-toggle-label" data-i18n="showcase.collapse">收合</span>
             <svg width="13" height="13" class="chevron-icon" aria-hidden="true" focusable="false"><use href="#ig-icon-chevron-down"/></svg>
           </button>
         </div>
       </div>
-      <div class="high-rated-cards" id="high-rated-cards" role="list" aria-label="高評價推薦遊戲卡片清單"></div>
+      <div class="high-rated-cards" id="high-rated-cards" role="list" aria-label="高評價推薦遊戲卡片清單" data-i18n-aria="showcase.listAria"></div>
     </section>
 
     <!-- 比價主表格區 -->
-    <section class="panel table-panel" aria-label="遊戲跨區比價結果">
+    <section class="panel table-panel" aria-label="遊戲跨區比價結果" data-i18n-aria="table.ariaLabel">
       <div class="pagination-bar pagination-bar-top">
         <div class="pagination-info">
-          <span id="result-range-text" class="num">載入中…</span>
-          <span class="loading-pill" id="table-loading-pill" hidden>更新中…</span>
+          <span id="result-range-text" class="num" data-i18n="table.loading">載入中…</span>
+          <span class="loading-pill" id="table-loading-pill" hidden data-i18n="table.updating">更新中…</span>
           <span class="sort-mode-pill" id="value-sort-pill" hidden>
             <svg width="12" height="12" aria-hidden="true" focusable="false"><use href="#ig-icon-flame"/></svg>
-            <span>目前依神價綜合推薦分排序</span>
+            <span data-i18n="table.valueSortActive">目前依神價綜合推薦分排序</span>
           </span>
         </div>
 
         <div class="pagination-controls">
-          <label for="quick-sort-select" class="field-label-inline">排序</label>
-          <select id="quick-sort-select" class="select select-sm" aria-label="快速切換排序依據">
-            <option value="ratio:asc">佔美區 %（低→高）</option>
-            <option value="value_score:desc">神價綜合推薦（高→低）</option>
-            <option value="price_drop_pct:desc">今日降幅（高→低）</option>
-            <option value="review_pct:desc">Steam 好評率（高→低）</option>
-            <option value="review_count:desc">Steam 評論數（高→低）</option>
-            <option value="save_usd:desc">省下金額（高→低）</option>
-            <option value="target_usd:asc">折合最低價（低→高）</option>
-            <option value="usd_discount_pct:desc">美區折扣（高→低）</option>
-            <option value="usd_final:asc">美區實價（低→高）</option>
-            <option value="twd_final:asc">台區實價（低→高）</option>
-            <option value="title:asc">遊戲名稱（A→Z）</option>
+          <label for="quick-sort-select" class="field-label-inline" data-i18n="table.sortLabel">排序</label>
+          <select id="quick-sort-select" class="select select-sm" aria-label="快速切換排序依據" data-i18n-aria="table.sortAria">
+            <option value="ratio:asc" data-i18n="table.sortOptRatio">佔美區 %（低→高）</option>
+            <option value="value_score:desc" data-i18n="table.sortOptValue">神價綜合推薦（高→低）</option>
+            <option value="price_drop_pct:desc" data-i18n="table.sortOptDrop">今日降幅（高→低）</option>
+            <option value="review_pct:desc" data-i18n="table.sortOptReviewPct">Steam 好評率（高→低）</option>
+            <option value="review_count:desc" data-i18n="table.sortOptReviewCount">Steam 評論數（高→低）</option>
+            <option value="save_usd:desc" data-i18n="table.sortOptSave">省下金額（高→低）</option>
+            <option value="target_usd:asc" data-i18n="table.sortOptTargetUsd">折合最低價（低→高）</option>
+            <option value="usd_discount_pct:desc" data-i18n="table.sortOptDiscount">美區折扣（高→低）</option>
+            <option value="usd_final:asc" data-i18n="table.sortOptUsdFinal">美區實價（低→高）</option>
+            <option value="home_final:asc" id="sort-opt-home-final">台區實價（低→高）</option>
+            <option value="title:asc" data-i18n="table.sortOptTitle">遊戲名稱（A→Z）</option>
           </select>
 
-          <label for="page-size-select" class="field-label-inline">每頁</label>
+          <label for="page-size-select" class="field-label-inline" data-i18n="table.perPageLabel">每頁</label>
           <select id="page-size-select" class="select select-sm">
             <option value="50" selected>50 筆</option>
             <option value="100">100 筆</option>
             <option value="200">200 筆</option>
           </select>
-          <nav class="pager" id="pager-top" aria-label="頂部分頁導覽"></nav>
+          <nav class="pager" id="pager-top" aria-label="頂部分頁導覽" data-i18n-aria="table.pagerTopAria"></nav>
         </div>
       </div>
 
@@ -1438,7 +1463,7 @@
           <svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#ig-icon-alert"/></svg>
           <span id="error-banner-text"></span>
         </div>
-        <button type="button" class="btn btn-sm btn-secondary" id="retry-fetch-btn">重試</button>
+        <button type="button" class="btn btn-sm btn-secondary" id="retry-fetch-btn" data-i18n="table.retryBtn">重試</button>
       </div>
 
       <!-- 螢幕閱讀器排序狀態即時通知（clip-path 隱藏，不用 display:none） -->
@@ -1446,14 +1471,14 @@
 
       <div class="table-scroll" role="region" tabindex="0" aria-labelledby="table-caption">
         <table id="price-table" class="price-table">
-          <caption id="table-caption" class="sr-only">
+          <caption id="table-caption" class="sr-only" data-i18n="table.caption">
             IndieGala 跨區遊戲價格比較清單，點擊欄位標題按鈕可切換遞增或遞減排序
           </caption>
           <thead>
             <tr>
               <th scope="col" class="col-game" data-sort="title">
                 <button type="button" class="sort-btn" commandfor="price-table" command="--sort" data-sort-key="title">
-                  <span>遊戲資訊</span>
+                  <span data-i18n="table.colGame">遊戲資訊</span>
                   <span class="sort-indicator" aria-hidden="true">
                     <svg class="sort-ico sort-ico-both" width="12" height="12"><use href="#ig-icon-sort-both"/></svg>
                     <svg class="sort-ico sort-ico-asc" width="12" height="12"><use href="#ig-icon-sort-asc"/></svg>
@@ -1463,7 +1488,7 @@
               </th>
               <th scope="col" class="col-num col-review" data-sort="review_pct">
                 <button type="button" class="sort-btn sort-btn-right" commandfor="price-table" command="--sort" data-sort-key="review_pct">
-                  <span>Steam 評價</span>
+                  <span data-i18n="table.colReview">Steam 評價</span>
                   <span class="sort-indicator" aria-hidden="true">
                     <svg class="sort-ico sort-ico-both" width="12" height="12"><use href="#ig-icon-sort-both"/></svg>
                     <svg class="sort-ico sort-ico-asc" width="12" height="12"><use href="#ig-icon-sort-asc"/></svg>
@@ -1473,7 +1498,7 @@
               </th>
               <th scope="col" class="col-num col-usd" data-sort="usd_final">
                 <button type="button" class="sort-btn sort-btn-right" commandfor="price-table" command="--sort" data-sort-key="usd_final">
-                  <span>美區實價</span>
+                  <span data-i18n="table.colUsd">美區實價</span>
                   <span class="sort-indicator" aria-hidden="true">
                     <svg class="sort-ico sort-ico-both" width="12" height="12"><use href="#ig-icon-sort-both"/></svg>
                     <svg class="sort-ico sort-ico-asc" width="12" height="12"><use href="#ig-icon-sort-asc"/></svg>
@@ -1483,7 +1508,7 @@
               </th>
               <th scope="col" class="col-num col-discount" data-sort="usd_discount_pct">
                 <button type="button" class="sort-btn sort-btn-right" commandfor="price-table" command="--sort" data-sort-key="usd_discount_pct">
-                  <span>美區折扣</span>
+                  <span data-i18n="table.colDiscount">美區折扣</span>
                   <span class="sort-indicator" aria-hidden="true">
                     <svg class="sort-ico sort-ico-both" width="12" height="12"><use href="#ig-icon-sort-both"/></svg>
                     <svg class="sort-ico sort-ico-asc" width="12" height="12"><use href="#ig-icon-sort-asc"/></svg>
@@ -1492,11 +1517,11 @@
                 </button>
               </th>
               <th scope="col" class="col-target">
-                <span id="target-col-label">最低價區（當地價）</span>
+                <span id="target-col-label" data-i18n="table.colTargetMulti">最低價區（當地價）</span>
               </th>
               <th scope="col" class="col-num col-base" data-sort="target_usd">
                 <button type="button" class="sort-btn sort-btn-right" commandfor="price-table" command="--sort" data-sort-key="target_usd">
-                  <span id="base-col-label">折合 USD</span>
+                  <span id="base-col-label" data-i18n="table.colBaseUsd">折合 USD</span>
                   <span class="sort-indicator" aria-hidden="true">
                     <svg class="sort-ico sort-ico-both" width="12" height="12"><use href="#ig-icon-sort-both"/></svg>
                     <svg class="sort-ico sort-ico-asc" width="12" height="12"><use href="#ig-icon-sort-asc"/></svg>
@@ -1506,7 +1531,7 @@
               </th>
               <th scope="col" class="col-num col-ratio" data-sort="ratio" aria-sort="ascending">
                 <button type="button" class="sort-btn sort-btn-right" commandfor="price-table" command="--sort" data-sort-key="ratio">
-                  <span>佔美區 %</span>
+                  <span data-i18n="table.colRatio">佔美區 %</span>
                   <span class="sort-indicator" aria-hidden="true">
                     <svg class="sort-ico sort-ico-both" width="12" height="12"><use href="#ig-icon-sort-both"/></svg>
                     <svg class="sort-ico sort-ico-asc" width="12" height="12"><use href="#ig-icon-sort-asc"/></svg>
@@ -1516,7 +1541,7 @@
               </th>
               <th scope="col" class="col-num col-save" data-sort="save_usd">
                 <button type="button" class="sort-btn sort-btn-right" commandfor="price-table" command="--sort" data-sort-key="save_usd">
-                  <span>省下金額</span>
+                  <span data-i18n="table.colSave">省下金額</span>
                   <span class="sort-indicator" aria-hidden="true">
                     <svg class="sort-ico sort-ico-both" width="12" height="12"><use href="#ig-icon-sort-both"/></svg>
                     <svg class="sort-ico sort-ico-asc" width="12" height="12"><use href="#ig-icon-sort-asc"/></svg>
@@ -1524,9 +1549,9 @@
                   </span>
                 </button>
               </th>
-              <th scope="col" class="col-num col-twd" data-sort="twd_final">
-                <button type="button" class="sort-btn sort-btn-right" commandfor="price-table" command="--sort" data-sort-key="twd_final">
-                  <span>台區實價</span>
+              <th scope="col" class="col-num col-twd" data-sort="home_final">
+                <button type="button" class="sort-btn sort-btn-right" commandfor="price-table" command="--sort" data-sort-key="home_final">
+                  <span id="home-col-label">台區實價</span>
                   <span class="sort-indicator" aria-hidden="true">
                     <svg class="sort-ico sort-ico-both" width="12" height="12"><use href="#ig-icon-sort-both"/></svg>
                     <svg class="sort-ico sort-ico-asc" width="12" height="12"><use href="#ig-icon-sort-asc"/></svg>
@@ -1534,12 +1559,12 @@
                   </span>
                 </button>
               </th>
-              <th scope="col" class="col-actions">操作</th>
+              <th scope="col" class="col-actions" data-i18n="table.colActions">操作</th>
             </tr>
           </thead>
           <tbody id="price-tbody">
             <tr class="state-row">
-              <td colspan="10">正在載入比價資料…</td>
+              <td colspan="10" data-i18n="table.loadingData">正在載入比價資料…</td>
             </tr>
           </tbody>
         </table>
@@ -1550,7 +1575,7 @@
           <span id="result-range-text-bottom" class="num">—</span>
         </div>
         <div class="pagination-controls">
-          <nav class="pager" id="pager-bottom" aria-label="底部分頁導覽"></nav>
+          <nav class="pager" id="pager-bottom" aria-label="底部分頁導覽" data-i18n-aria="table.pagerBottomAria"></nav>
         </div>
       </div>
     </section>
@@ -1566,7 +1591,7 @@
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <span>IndieGala 跨區低價雷達 · 匯率、歷史價格與 Steam 評價僅供參考，結帳與鎖區請以 SteamDB Packages 及實際結帳頁為準</span>
+      <span data-i18n="brand.footerDisclaimer">IndieGala 跨區低價雷達 · 匯率、歷史價格與 Steam 評價僅供參考，結帳與鎖區請以 SteamDB Packages 及實際結帳頁為準</span>
       <span id="footer-build-info" class="num"></span>
     </div>
   </footer>
@@ -1579,40 +1604,40 @@
           <div class="dialog-thumb-wrap" id="detail-thumb-wrap"></div>
           <div class="dialog-heading-text">
             <div class="dialog-title-line">
-              <h2 id="detail-title" class="dialog-title">載入遊戲詳情…</h2>
+              <h2 id="detail-title" class="dialog-title" data-i18n="detail.loadingTitle">載入遊戲詳情…</h2>
               <span class="title-nsfw-slot" id="detail-nsfw-slot"></span>
             </div>
             <p class="dialog-subtitle" id="detail-subtitle"></p>
             <div class="badge-row" id="detail-badges"></div>
             <div class="detail-top-links" id="detail-top-links">
-              <button type="button" class="btn btn-bookmark btn-xs" id="detail-bookmark-btn" aria-pressed="false" data-tip="加入稍後觀看" hidden>
+              <button type="button" class="btn btn-bookmark btn-xs" id="detail-bookmark-btn" aria-pressed="false" data-tip="加入稍後觀看" data-i18n-tip="detail.bookmarkAdd" hidden>
                 <svg width="14" height="14" aria-hidden="true" focusable="false"><use id="detail-bookmark-icon-use" href="#ig-icon-bookmark-outline"/></svg>
-                <span id="detail-bookmark-label">加入稍後觀看</span>
+                <span id="detail-bookmark-label" data-i18n="detail.bookmarkAdd">加入稍後觀看</span>
               </button>
-              <a id="detail-steamdb-link" class="btn btn-steamdb btn-xs" href="#" target="_blank" rel="noopener noreferrer" data-tooltip="前往 SteamDB Packages 查看 CD Key 鎖區規則" hidden>
+              <a id="detail-steamdb-link" class="btn btn-steamdb btn-xs" href="#" target="_blank" rel="noopener noreferrer" data-tooltip="前往 SteamDB Packages 查看 CD Key 鎖區規則" data-i18n-tip="detail.steamDbTip" hidden>
                 <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-package-key"/></svg>
-                <span>SteamDB Packages（看鎖區）</span>
+                <span data-i18n="detail.steamDbBtn">SteamDB Packages（看鎖區）</span>
               </a>
-              <a id="detail-steam-store-link" class="btn btn-steam-store btn-xs" href="#" target="_blank" rel="noopener noreferrer" data-tooltip="開啟 Steam 官方商店頁檢視詳情與玩家評論" hidden>
+              <a id="detail-steam-store-link" class="btn btn-steam-store btn-xs" href="#" target="_blank" rel="noopener noreferrer" data-tooltip="開啟 Steam 官方商店頁檢視詳情與玩家評論" data-i18n-tip="detail.steamStoreTip" hidden>
                 <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-steam"/></svg>
-                <span>Steam 商店</span>
+                <span data-i18n="detail.steamStoreBtn">Steam 商店</span>
               </a>
             </div>
           </div>
         </div>
-        <button type="button" class="dialog-close-btn" id="detail-close-btn" commandfor="detail-dialog" command="close" aria-label="關閉詳情視窗" data-tooltip="關閉視窗（Esc）">
+        <button type="button" class="dialog-close-btn" id="detail-close-btn" commandfor="detail-dialog" command="close" aria-label="關閉詳情視窗" data-i18n-aria="detail.closeAria" data-tooltip="關閉視窗（Esc）" data-i18n-tip="detail.closeTip">
           <svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#ig-icon-close"/></svg>
         </button>
       </header>
 
       <div class="dialog-body" id="detail-body">
-        <div class="dialog-loading" id="detail-loading">正在讀取跨區完整報價…</div>
+        <div class="dialog-loading" id="detail-loading" data-i18n="detail.loadingInitial">正在讀取跨區完整報價…</div>
 
         <div id="detail-content" hidden>
           <div class="detail-alerts" id="detail-alerts"></div>
 
           <!-- Steam 評價、繁中簡介與全部類型標籤 -->
-          <section class="detail-steam-box" id="detail-steam-box" hidden aria-label="Steam 評價與類型資訊">
+          <section class="detail-steam-box" id="detail-steam-box" hidden aria-label="Steam 評價與類型資訊" data-i18n-aria="detail.steamBoxAria">
             <div class="detail-steam-head">
               <div class="detail-steam-review" id="detail-steam-review"></div>
               <div class="detail-steam-tags" id="detail-steam-tags"></div>
@@ -1620,24 +1645,24 @@
             <p class="detail-steam-desc" id="detail-steam-desc" hidden></p>
           </section>
 
-          <section class="detail-kpi-grid" aria-label="重點價格與販售資訊">
+          <section class="detail-kpi-grid" aria-label="重點價格與販售資訊" data-i18n-aria="detail.kpiAria">
             <div class="detail-kpi">
-              <span class="detail-kpi-label">美區實價</span>
+              <span class="detail-kpi-label" data-i18n="detail.kpiUsd">美區實價</span>
               <strong class="detail-kpi-value num" id="detail-usd-price">—</strong>
               <span class="detail-kpi-sub" id="detail-usd-sub">—</span>
             </div>
             <div class="detail-kpi">
-              <span class="detail-kpi-label">台灣區販售與價格</span>
+              <span class="detail-kpi-label" id="detail-home-kpi-label">台灣區販售與價格</span>
               <strong class="detail-kpi-value num" id="detail-tw-price">—</strong>
               <span class="detail-kpi-sub" id="detail-tw-sub">—</span>
             </div>
             <div class="detail-kpi">
-              <span class="detail-kpi-label">特價狀態與期限</span>
+              <span class="detail-kpi-label" data-i18n="detail.kpiSaleTitle">特價狀態與期限</span>
               <strong class="detail-kpi-value" id="detail-sale-status">—</strong>
               <span class="detail-kpi-sub num" id="detail-sale-end">—</span>
             </div>
             <div class="detail-kpi">
-              <span class="detail-kpi-label">收錄幣別／可購區</span>
+              <span class="detail-kpi-label" data-i18n="detail.kpiCoverageTitle">收錄幣別／可購區</span>
               <strong class="detail-kpi-value num" id="detail-currency-coverage">—</strong>
               <span class="detail-kpi-sub" id="detail-best-summary">—</span>
             </div>
@@ -1648,38 +1673,38 @@
             <div class="detail-history-header">
               <div class="detail-history-title-row">
                 <svg width="16" height="16" class="detail-history-icon" aria-hidden="true" focusable="false"><use href="#ig-icon-chart-line"/></svg>
-                <h3 id="detail-history-heading" class="detail-history-title">歷史價格走勢</h3>
+                <h3 id="detail-history-heading" class="detail-history-title" data-i18n="detail.histSectionTitle">歷史價格走勢</h3>
                 <span class="detail-history-status-slot" id="detail-history-status-slot"></span>
               </div>
-              <div class="history-chart-legend" aria-label="走勢圖圖例">
+              <div class="history-chart-legend" aria-label="走勢圖圖例" data-i18n-aria="detail.histLegendAria">
                 <span class="legend-item legend-item-best">
                   <span class="legend-swatch legend-swatch-best" aria-hidden="true"></span>
-                  <span>主力最低 USD</span>
+                  <span data-i18n="detail.histLegendBest">主力最低 USD</span>
                 </span>
                 <span class="legend-item legend-item-us">
                   <span class="legend-swatch legend-swatch-us" aria-hidden="true"></span>
-                  <span>美區 USD</span>
+                  <span data-i18n="detail.histLegendUs">美區 USD</span>
                 </span>
                 <span class="legend-item legend-item-low">
                   <span class="legend-swatch legend-swatch-low" aria-hidden="true"></span>
-                  <span>歷史最低</span>
+                  <span data-i18n="detail.histLegendLow">歷史最低</span>
                 </span>
               </div>
             </div>
 
             <div class="detail-history-summary" id="detail-history-summary">
               <div class="hist-stat-tile hist-stat-tile-low">
-                <span class="hist-stat-label">歷史最低價</span>
+                <span class="hist-stat-label" data-i18n="detail.histLowLabel">歷史最低價</span>
                 <strong class="hist-stat-value num" id="detail-hist-low-val">—</strong>
                 <span class="hist-stat-sub num" id="detail-hist-low-sub">—</span>
               </div>
               <div class="hist-stat-tile">
-                <span class="hist-stat-label">美區史低</span>
+                <span class="hist-stat-label" data-i18n="detail.histUsLowLabel">美區史低</span>
                 <strong class="hist-stat-value num" id="detail-hist-us-low-val">—</strong>
-                <span class="hist-stat-sub" id="detail-hist-us-low-sub">以追蹤期間美區實價計</span>
+                <span class="hist-stat-sub" id="detail-hist-us-low-sub" data-i18n="detail.histUsLowSub">以追蹤期間美區實價計</span>
               </div>
               <div class="hist-stat-tile">
-                <span class="hist-stat-label">已追蹤天數</span>
+                <span class="hist-stat-label" data-i18n="detail.histDaysLabel">已追蹤天數</span>
                 <strong class="hist-stat-value num" id="detail-hist-days-val">—</strong>
                 <span class="hist-stat-sub num" id="detail-hist-days-sub">—</span>
               </div>
@@ -1695,18 +1720,18 @@
           <section class="matrix-section" aria-labelledby="matrix-heading">
             <div class="matrix-toolbar">
               <div class="matrix-title-row">
-                <h3 id="matrix-heading" class="matrix-title">跨區完整價格矩陣</h3>
+                <h3 id="matrix-heading" class="matrix-title" data-i18n="detail.matrixTitle">跨區完整價格矩陣</h3>
                 <span class="matrix-count num" id="matrix-count">0 筆</span>
               </div>
 
               <div class="matrix-controls">
-                <div class="segmented segmented-sm" role="group" aria-label="價格矩陣篩選模式">
-                  <button type="button" class="seg-btn is-active" data-matrix-filter="major-stock" aria-pressed="true">有庫存主力區</button>
-                  <button type="button" class="seg-btn" data-matrix-filter="all-stock" aria-pressed="false">全部有庫存幣別</button>
-                  <button type="button" class="seg-btn" data-matrix-filter="all" aria-pressed="false">含無庫存禁售區</button>
+                <div class="segmented segmented-sm" role="group" aria-label="價格矩陣篩選模式" data-i18n-aria="detail.matrixFilterAria">
+                  <button type="button" class="seg-btn is-active" data-matrix-filter="major-stock" aria-pressed="true" data-i18n="detail.matrixFilterMajor">有庫存主力區</button>
+                  <button type="button" class="seg-btn" data-matrix-filter="all-stock" aria-pressed="false" data-i18n="detail.matrixFilterAllStock">全部有庫存幣別</button>
+                  <button type="button" class="seg-btn" data-matrix-filter="all" aria-pressed="false" data-i18n="detail.matrixFilterAll">含無庫存禁售區</button>
                 </div>
-                <label for="matrix-search" class="sr-only">搜尋矩陣幣別</label>
-                <input type="search" id="matrix-search" class="input input-sm matrix-search" placeholder="篩選幣別（如 UAH、日本）…">
+                <label for="matrix-search" class="sr-only" data-i18n="detail.matrixSearchLabel">搜尋矩陣幣別</label>
+                <input type="search" id="matrix-search" class="input input-sm matrix-search" placeholder="篩選幣別（如 UAH、日本）…" data-i18n-placeholder="detail.matrixSearchPlaceholder">
               </div>
             </div>
 
@@ -1714,12 +1739,12 @@
               <table class="matrix-table">
                 <thead>
                   <tr>
-                    <th scope="col">幣別／區域</th>
-                    <th scope="col" class="col-num">當地價</th>
-                    <th scope="col" class="col-num" id="matrix-base-col">折合 USD</th>
-                    <th scope="col" class="col-num">佔美區 %</th>
-                    <th scope="col" class="col-num">較美區省下</th>
-                    <th scope="col">庫存狀態</th>
+                    <th scope="col" data-i18n="detail.matrixColCurrency">幣別／區域</th>
+                    <th scope="col" class="col-num" data-i18n="detail.matrixColLocal">當地價</th>
+                    <th scope="col" class="col-num" id="matrix-base-col" data-i18n="detail.matrixColBaseUsd">折合 USD</th>
+                    <th scope="col" class="col-num" data-i18n="detail.matrixColRatio">佔美區 %</th>
+                    <th scope="col" class="col-num" data-i18n="detail.matrixColSave">較美區省下</th>
+                    <th scope="col" data-i18n="detail.matrixColStock">庫存狀態</th>
                   </tr>
                 </thead>
                 <tbody id="matrix-tbody"></tbody>
@@ -1727,11 +1752,11 @@
             </div>
           </section>
 
-          <section class="regions-details-wrap" aria-label="地區販售限制明細">
+          <section class="regions-details-wrap" aria-label="地區販售限制明細" data-i18n-aria="detail.regionsAria">
             <details class="region-details" id="banned-regions-details">
               <summary class="region-details-summary">
                 <svg width="14" height="14" class="details-chevron" aria-hidden="true" focusable="false"><use href="#ig-icon-chevron-right"/></svg>
-                <span>禁售國家／地區代碼清單</span>
+                <span data-i18n="detail.bannedRegionsTitle">禁售國家／地區代碼清單</span>
                 <span class="badge badge-neutral num" id="banned-regions-count">0</span>
               </summary>
               <div class="region-code-list" id="banned-regions-list"></div>
@@ -1740,7 +1765,7 @@
             <details class="region-details" id="stock-regions-details">
               <summary class="region-details-summary">
                 <svg width="14" height="14" class="details-chevron" aria-hidden="true" focusable="false"><use href="#ig-icon-chevron-right"/></svg>
-                <span>有庫存可售國家／地區代碼清單</span>
+                <span data-i18n="detail.stockRegionsTitle">有庫存可售國家／地區代碼清單</span>
                 <span class="badge badge-neutral num" id="stock-regions-count">0</span>
               </summary>
               <div class="region-code-list" id="stock-regions-list"></div>
@@ -1751,18 +1776,18 @@
 
       <footer class="dialog-footer">
         <div class="dialog-footer-left">
-          <button type="button" class="btn btn-ghost btn-sm" id="detail-copy-id-btn" data-tooltip="將商品 ID 複製到剪貼簿">
+          <button type="button" class="btn btn-ghost btn-sm" id="detail-copy-id-btn" data-tooltip="將商品 ID 複製到剪貼簿" data-i18n-tip="detail.copyIdTip">
             <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-copy"/></svg>
-            <span>複製遊戲 ID</span>
+            <span data-i18n="detail.copyIdBtn">複製遊戲 ID</span>
           </button>
           <span class="copy-feedback" id="detail-copy-feedback" role="status" aria-live="polite"></span>
         </div>
         <div class="dialog-footer-right">
           <a id="detail-store-link" class="btn btn-primary btn-sm" href="#" target="_blank" rel="noopener noreferrer" hidden>
-            <span>前往 IndieGala 商店頁</span>
+            <span data-i18n="detail.storeLinkBtn">前往 IndieGala 商店頁</span>
             <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-external"/></svg>
           </a>
-          <button type="button" class="btn btn-secondary btn-sm" id="detail-close-footer-btn" commandfor="detail-dialog" command="close">關閉</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="detail-close-footer-btn" commandfor="detail-dialog" command="close" data-i18n="detail.closeBtn">關閉</button>
         </div>
       </footer>
     </div>
@@ -1779,11 +1804,11 @@
             <svg width="20" height="20" focusable="false"><use href="#ig-icon-clover"/></svg>
           </span>
           <div>
-            <h2 id="lucky-dialog-title" class="dialog-title">幸運挑選</h2>
-            <p class="dialog-subtitle" id="lucky-pool-info">依目前篩選條件隨機抽取一款神價遊戲</p>
+            <h2 id="lucky-dialog-title" class="dialog-title" data-i18n="lucky.title">幸運挑選</h2>
+            <p class="dialog-subtitle" id="lucky-pool-info" data-i18n="lucky.subtitle">依目前篩選條件隨機抽取一款神價遊戲</p>
           </div>
         </div>
-        <button type="button" class="dialog-close-btn" id="lucky-close-btn" commandfor="lucky-dialog" command="close" aria-label="關閉幸運挑選視窗" data-tooltip="關閉視窗（Esc）">
+        <button type="button" class="dialog-close-btn" id="lucky-close-btn" commandfor="lucky-dialog" command="close" aria-label="關閉幸運挑選視窗" data-i18n-aria="lucky.closeAria" data-tooltip="關閉視窗（Esc）" data-i18n-tip="detail.closeTip">
           <svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#ig-icon-close"/></svg>
         </button>
       </header>
@@ -1794,9 +1819,9 @@
           <div class="lucky-reel-frame">
             <span class="lucky-reel-tag">
               <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-dice"/></svg>
-              <span>幸運輪盤轉動中…</span>
+              <span data-i18n="lucky.reelTag">幸運輪盤轉動中…</span>
             </span>
-            <div class="lucky-reel-title" id="lucky-reel-title">正在為您抽選神價遊戲…</div>
+            <div class="lucky-reel-title" id="lucky-reel-title" data-i18n="lucky.reelInit">正在為您抽選神價遊戲…</div>
             <div class="lucky-reel-meta num" id="lucky-reel-meta">—</div>
           </div>
         </div>
@@ -1804,7 +1829,7 @@
         <!-- 空池／錯誤狀態 -->
         <div class="lucky-empty-state" id="lucky-empty-state" hidden>
           <svg width="108" height="81" class="empty-illustration" aria-hidden="true" focusable="false"><use href="#ig-icon-empty-box"/></svg>
-          <p class="lucky-empty-msg" id="lucky-empty-msg">目前篩選池沒有符合條件的遊戲。</p>
+          <p class="lucky-empty-msg" id="lucky-empty-msg" data-i18n="lucky.emptyDefault">目前篩選池沒有符合條件的遊戲。</p>
         </div>
 
         <!-- 中獎結果卡 -->
@@ -1815,9 +1840,9 @@
               <div class="lucky-title-line">
                 <h3 class="lucky-game-title" id="lucky-game-title">—</h3>
                 <span class="title-nsfw-slot" id="lucky-nsfw-slot"></span>
-                <button type="button" class="btn btn-bookmark btn-xs lucky-bookmark-btn" id="lucky-bookmark-btn" aria-pressed="false" data-tip="加入稍後觀看">
+                <button type="button" class="btn btn-bookmark btn-xs lucky-bookmark-btn" id="lucky-bookmark-btn" aria-pressed="false" data-tip="加入稍後觀看" data-i18n-tip="detail.bookmarkAdd">
                   <svg width="14" height="14" aria-hidden="true" focusable="false"><use id="lucky-bookmark-icon-use" href="#ig-icon-bookmark-outline"/></svg>
-                  <span id="lucky-bookmark-label">稍後觀看</span>
+                  <span id="lucky-bookmark-label" data-i18n="lucky.bookmarkAdd">稍後觀看</span>
                 </button>
               </div>
               <p class="lucky-game-orig" id="lucky-game-orig" hidden></p>
@@ -1830,7 +1855,7 @@
 
           <div class="lucky-price-grid">
             <div class="lucky-price-tile lucky-price-tile-main">
-              <span class="lucky-tile-label">最低神價區</span>
+              <span class="lucky-tile-label" data-i18n="lucky.tileBestZone">最低神價區</span>
               <div class="lucky-tile-main-row">
                 <span class="badge badge-currency" id="lucky-target-currency">—</span>
                 <strong class="lucky-tile-value num" id="lucky-target-local">—</strong>
@@ -1839,13 +1864,13 @@
             </div>
 
             <div class="lucky-price-tile">
-              <span class="lucky-tile-label">佔美區比例</span>
+              <span class="lucky-tile-label" data-i18n="lucky.tileRatio">佔美區比例</span>
               <div id="lucky-ratio-wrap"></div>
               <span class="lucky-tile-sub num" id="lucky-usd-ref">美區實價 —</span>
             </div>
 
             <div class="lucky-price-tile">
-              <span class="lucky-tile-label">跨區現省</span>
+              <span class="lucky-tile-label" data-i18n="lucky.tileSave">跨區現省</span>
               <strong class="lucky-tile-value save-positive num" id="lucky-save-amount">—</strong>
               <span class="lucky-tile-sub" id="lucky-review-summary">—</span>
             </div>
@@ -1855,22 +1880,22 @@
 
       <footer class="dialog-footer lucky-footer">
         <div class="dialog-footer-left">
-          <button type="button" class="btn btn-lucky btn-sm" id="lucky-reroll-btn" data-tooltip="以相同篩選條件再隨機抽一次">
+          <button type="button" class="btn btn-lucky btn-sm" id="lucky-reroll-btn" data-tooltip="以相同篩選條件再隨機抽一次" data-i18n-tip="lucky.rerollTip">
             <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-dice"/></svg>
-            <span>再抽一次</span>
+            <span data-i18n="lucky.rerollBtn">再抽一次</span>
           </button>
         </div>
         <div class="dialog-footer-right lucky-action-group">
           <button type="button" class="btn btn-secondary btn-sm" id="lucky-open-detail-btn" hidden>
             <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-info"/></svg>
-            <span>查看跨區詳情</span>
+            <span data-i18n="lucky.openDetailBtn">查看跨區詳情</span>
           </button>
-          <a id="lucky-steamdb-link" class="btn btn-steamdb btn-sm" href="#" target="_blank" rel="noopener noreferrer" data-tooltip="前往 SteamDB Packages 查看 CD Key 鎖區規則" hidden>
+          <a id="lucky-steamdb-link" class="btn btn-steamdb btn-sm" href="#" target="_blank" rel="noopener noreferrer" data-tooltip="前往 SteamDB Packages 查看 CD Key 鎖區規則" data-i18n-tip="detail.steamDbTip" hidden>
             <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-package-key"/></svg>
             <span>SteamDB Packages</span>
           </a>
           <a id="lucky-store-link" class="btn btn-primary btn-sm" href="#" target="_blank" rel="noopener noreferrer" hidden>
-            <span>前往 IndieGala</span>
+            <span data-i18n="lucky.storeBtn">前往 IndieGala</span>
             <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-external"/></svg>
           </a>
         </div>
@@ -1887,35 +1912,35 @@
             <svg width="19" height="19" focusable="false"><use href="#ig-icon-bookmark"/></svg>
           </span>
           <div>
-            <h2 id="watch-later-title" class="dialog-title">稍後觀看待購清單</h2>
-            <p class="dialog-subtitle" id="watch-later-subtitle">自動記憶加入當下基準價並即時對比最新低價與史低動態（本機瀏覽器儲存，上限 500 款）</p>
+            <h2 id="watch-later-title" class="dialog-title" data-i18n="wl.title">稍後觀看待購清單</h2>
+            <p class="dialog-subtitle" id="watch-later-subtitle" data-i18n="wl.subtitle">自動記憶加入當下基準價並即時對比最新低價與史低動態（本機瀏覽器儲存，上限 500 款）</p>
           </div>
         </div>
-        <button type="button" class="dialog-close-btn" id="watch-later-close-btn" commandfor="watch-later-dialog" command="close" aria-label="關閉稍後觀看清單" data-tip="關閉視窗（Esc）">
+        <button type="button" class="dialog-close-btn" id="watch-later-close-btn" commandfor="watch-later-dialog" command="close" aria-label="關閉稍後觀看清單" data-i18n-aria="wl.closeAria" data-tip="關閉視窗（Esc）" data-i18n-tip="detail.closeTip">
           <svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#ig-icon-close"/></svg>
         </button>
       </header>
 
       <div class="dialog-body wl-body">
-        <!-- 摘要指標條（4 格玻璃 KPI，隨 USD/TWD 即時換算） -->
-        <section class="wl-summary-grid" id="wl-summary-grid" aria-label="稍後觀看清單價格摘要">
+        <!-- 摘要指標條（4 格玻璃 KPI，隨 USD/本地幣別即時換算） -->
+        <section class="wl-summary-grid" id="wl-summary-grid" aria-label="稍後觀看清單價格摘要" data-i18n-aria="wl.summaryAria">
           <div class="wl-kpi-tile">
-            <span class="wl-kpi-label">已收藏款數</span>
+            <span class="wl-kpi-label" data-i18n="wl.statCount">已收藏款數</span>
             <strong class="wl-kpi-value num" id="wl-stat-count">0</strong>
             <span class="wl-kpi-sub num" id="wl-stat-count-sub">在售 0 · 暫未收錄 0</span>
           </div>
           <div class="wl-kpi-tile wl-kpi-tile-emerald">
-            <span class="wl-kpi-label">預估最低總價</span>
+            <span class="wl-kpi-label" data-i18n="wl.statBestTotal">預估最低總價</span>
             <strong class="wl-kpi-value num" id="wl-stat-best-total">$0.00</strong>
-            <span class="wl-kpi-sub num" id="wl-stat-best-sub">依目前比價模式計算</span>
+            <span class="wl-kpi-sub num" id="wl-stat-best-sub" data-i18n="wl.statBestSubCalc">依目前比價模式計算</span>
           </div>
           <div class="wl-kpi-tile">
-            <span class="wl-kpi-label">美區總原價</span>
+            <span class="wl-kpi-label" data-i18n="wl.statUsTotal">美區總原價</span>
             <strong class="wl-kpi-value num" id="wl-stat-us-total">$0.00</strong>
             <span class="wl-kpi-sub wl-kpi-savings num" id="wl-stat-savings">共可省下 $0.00</span>
           </div>
           <div class="wl-kpi-tile wl-kpi-tile-amber">
-            <span class="wl-kpi-label">較收藏時降價</span>
+            <span class="wl-kpi-label" data-i18n="wl.statDropped">較收藏時降價</span>
             <strong class="wl-kpi-value num" id="wl-stat-dropped-count">0</strong>
             <span class="wl-kpi-sub num" id="wl-stat-dropped-sub">命中今日降價／破史低 0 款</span>
           </div>
@@ -1924,60 +1949,60 @@
         <!-- 操作工具列：主表聯動篩選 + 快速排序 + 備份匯出入 + CSV + 無阻塞清空 -->
         <div class="wl-toolbar">
           <div class="wl-toolbar-left">
-            <button type="button" class="btn btn-primary btn-sm" id="wl-filter-main-btn" data-tip="僅在主表顯示稍後觀看清單，套用全部多區比價、排序、進階篩選與 CSV 匯出">
+            <button type="button" class="btn btn-primary btn-sm" id="wl-filter-main-btn" data-tip="僅在主表顯示稍後觀看清單，套用全部多區比價、排序、進階篩選與 CSV 匯出" data-i18n-tip="wl.filterMainTip">
               <svg width="14" height="14" aria-hidden="true" focusable="false"><use href="#ig-icon-filter"/></svg>
-              <span id="wl-filter-main-label">僅在主表顯示清單</span>
+              <span id="wl-filter-main-label" data-i18n="wl.filterMainBtn">僅在主表顯示清單</span>
             </button>
 
-            <label for="wl-sort-select" class="sr-only">清單排序方式</label>
-            <select id="wl-sort-select" class="select select-sm" data-tip="調整稍後觀看清單內的排列順序">
-              <option value="added_desc" selected>排序：最新加入</option>
-              <option value="price_asc">排序：折合最低價（低→高）</option>
-              <option value="ratio_asc">排序：佔美區比例（低→高）</option>
-              <option value="drop_desc">排序：較收藏時降幅（高→低）</option>
+            <label for="wl-sort-select" class="sr-only" data-i18n="wl.sortAria">清單排序方式</label>
+            <select id="wl-sort-select" class="select select-sm" data-tip="調整稍後觀看清單內的排列順序" data-i18n-tip="wl.sortTip">
+              <option value="added_desc" selected data-i18n="wl.sortAdded">排序：最新加入</option>
+              <option value="price_asc" data-i18n="wl.sortPrice">排序：折合最低價（低→高）</option>
+              <option value="ratio_asc" data-i18n="wl.sortRatio">排序：佔美區比例（低→高）</option>
+              <option value="drop_desc" data-i18n="wl.sortDrop">排序：較收藏時降幅（高→低）</option>
             </select>
           </div>
 
           <div class="wl-toolbar-right">
-            <button type="button" class="btn btn-secondary btn-xs" id="wl-export-json-btn" data-tip="匯出稍後觀看清單與個人備註為 JSON 備份檔">
+            <button type="button" class="btn btn-secondary btn-xs" id="wl-export-json-btn" data-tip="匯出稍後觀看清單與個人備註為 JSON 備份檔" data-i18n-tip="wl.exportJsonTip">
               <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-download"/></svg>
-              <span>匯出 JSON</span>
+              <span data-i18n="wl.exportJson">匯出 JSON</span>
             </button>
-            <button type="button" class="btn btn-secondary btn-xs" id="wl-import-json-btn" data-tip="從 JSON 備份檔安全校驗並合併匯入清單（自動消毒不合法欄位）">
+            <button type="button" class="btn btn-secondary btn-xs" id="wl-import-json-btn" data-tip="從 JSON 備份檔安全校驗並合併匯入清單（自動消毒不合法欄位）" data-i18n-tip="wl.importJsonTip">
               <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-upload"/></svg>
-              <span>匯入 JSON</span>
+              <span data-i18n="wl.importJson">匯入 JSON</span>
             </button>
             <input type="file" id="wl-import-file" accept=".json,application/json" hidden>
-            <button type="button" class="btn btn-secondary btn-xs" id="wl-export-csv-btn" data-tip="匯出稍後觀看清單（含基準價、降幅與備註）為 UTF-8 BOM CSV">
+            <button type="button" class="btn btn-secondary btn-xs" id="wl-export-csv-btn" data-tip="匯出稍後觀看清單（含基準價、降幅與備註）為 UTF-8 BOM CSV" data-i18n-tip="wl.exportCsvTip">
               <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-download"/></svg>
-              <span>匯出 CSV</span>
+              <span data-i18n="wl.exportCsv">匯出 CSV</span>
             </button>
-            <button type="button" class="btn btn-danger-ghost btn-xs" id="wl-clear-all-btn" data-tip="清空整份稍後觀看清單（需連續點擊兩次確認）">
+            <button type="button" class="btn btn-danger-ghost btn-xs" id="wl-clear-all-btn" data-tip="清空整份稍後觀看清單（需連續點擊兩次確認）" data-i18n-tip="wl.clearAllTip">
               <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-trash"/></svg>
-              <span id="wl-clear-all-label">清空清單</span>
+              <span id="wl-clear-all-label" data-i18n="wl.clearAll">清空清單</span>
             </button>
           </div>
         </div>
 
-        <div class="wl-loading-bar" id="wl-loading-bar" hidden>正在同步最新即時跨區報價…</div>
+        <div class="wl-loading-bar" id="wl-loading-bar" hidden data-i18n="wl.loadingLive">正在同步最新即時跨區報價…</div>
 
         <!-- 優雅空態 -->
         <div class="wl-empty-state" id="wl-empty-state" hidden>
           <svg width="112" height="84" class="empty-illustration" aria-hidden="true" focusable="false"><use href="#ig-icon-empty-bookmark"/></svg>
-          <h3 class="wl-empty-title">稍後觀看清單目前是空的</h3>
-          <p class="wl-empty-desc">在主表操作區、高評價推薦卡片、詳情彈窗或幸運挑選結果點擊書籤按鈕，即可一鍵加入收藏並自動追蹤較收藏時的降價幅度。</p>
+          <h3 class="wl-empty-title" data-i18n="wl.emptyTitle">稍後觀看清單目前是空的</h3>
+          <p class="wl-empty-desc" data-i18n="wl.emptyDesc">在主表操作區、高評價推薦卡片、詳情彈窗或幸運挑選結果點擊書籤按鈕，即可一鍵加入收藏並自動追蹤較收藏時的降價幅度。</p>
         </div>
 
         <!-- 清單卡片容器 -->
-        <div class="wl-list" id="wl-list" role="list" aria-label="稍後觀看遊戲項目清單"></div>
+        <div class="wl-list" id="wl-list" role="list" aria-label="稍後觀看遊戲項目清單" data-i18n-aria="wl.listAria"></div>
       </div>
 
       <footer class="dialog-footer wl-footer">
         <div class="dialog-footer-left">
-          <span class="wl-footer-hint" id="wl-footer-hint">清單同步於同瀏覽器多分頁（localStorage），可隨時匯出 JSON 跨裝置備份</span>
+          <span class="wl-footer-hint" id="wl-footer-hint" data-i18n="wl.footerHint">清單同步於同瀏覽器多分頁（localStorage），可隨時匯出 JSON 跨裝置備份</span>
         </div>
         <div class="dialog-footer-right">
-          <button type="button" class="btn btn-secondary btn-sm" id="wl-close-footer-btn" commandfor="watch-later-dialog" command="close">關閉</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="wl-close-footer-btn" commandfor="watch-later-dialog" command="close" data-i18n="detail.closeBtn">關閉</button>
         </div>
       </footer>
     </div>

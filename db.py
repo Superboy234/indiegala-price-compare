@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote_plus
 
-from currency_map import DEFAULT_SELECTED_CURRENCIES
+from currency_map import CURRENCY_MAP, DEFAULT_SELECTED_CURRENCIES
 
 DEFAULT_DB_PATH: Path = Path(__file__).resolve().parent / "data" / "indiegala.db"
 
@@ -36,6 +36,7 @@ ALLOWED_SORTS: frozenset[str] = frozenset(
         "usd_final",
         "usd_discount_pct",
         "twd_final",
+        "home_final",
         "title",
         "review_pct",
         "review_count",
@@ -46,6 +47,29 @@ ALLOWED_SORTS: frozenset[str] = frozenset(
 _ALLOWED_SORTS: frozenset[str] = ALLOWED_SORTS
 
 _FTS_TOKEN_RE = re.compile(r"[^\W_]+", flags=re.UNICODE)
+_ISO_COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
+
+
+def normalize_home_region(
+    home_currency: str | None = "TWD",
+    home_country: str | None = None,
+) -> tuple[str, str, dict[str, Any]]:
+    """驗證並正規化使用者本地幣別與兩碼國碼，預設回退 TWD / TW。"""
+    norm_cur = (home_currency or "TWD").strip().upper() or "TWD"
+    info = CURRENCY_MAP.get(norm_cur)
+    if info is None:
+        raise ValueError(f"Unsupported home_currency: {home_currency!r}")
+
+    raw_cc = (home_country or "").strip().upper()
+    if raw_cc:
+        if not _ISO_COUNTRY_RE.fullmatch(raw_cc):
+            raise ValueError(f"Unsupported home_country: {home_country!r}")
+        norm_cc = raw_cc
+    else:
+        country_codes = info.get("country_codes") or []
+        norm_cc = str(country_codes[0]).upper() if country_codes else "US"
+
+    return norm_cur, norm_cc, info
 
 # Steam TagID -> 統一前端 SVG 圖示 key 對照表
 TAG_ICON_MAP: dict[int, str] = {
@@ -882,11 +906,18 @@ def _row_to_list_item(
     row: sqlite3.Row,
     *,
     include_short_desc: bool = False,
+    home_meta: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     steam_appid = (
         int(row["steam_appid"]) if row["steam_appid"] is not None else None
     )
     links = build_steam_links(steam_appid, row["title"])
+    hmeta = home_meta or {
+        "currency": "TWD",
+        "country": "TW",
+        "symbol": "NT$",
+        "decimals": 0,
+    }
     item: dict[str, Any] = {
         "id": row["id"],
         "title": row["title"],
@@ -907,6 +938,14 @@ def _row_to_list_item(
         "twd_final": row["twd_final"],
         "twd_usd": row["twd_usd"],
         "tw_available": bool(row["tw_available"]),
+        "home_currency": hmeta["currency"],
+        "home_country": hmeta["country"],
+        "home_symbol": hmeta["symbol"],
+        "home_decimals": int(hmeta["decimals"]),
+        "home_final": row["home_final"],
+        "home_usd": row["home_usd"],
+        "home_available": bool(row["home_available"]),
+        "home_banned": bool(row["home_banned"]),
         "currency_count": int(row["currency_count"]),
         "region_lock_hint": row["region_lock_hint"],
         "target_currency": row["target_currency"],
@@ -959,6 +998,9 @@ def _build_games_query(
     on_sale: bool = False,
     steam_only: bool = False,
     tw_only: bool = False,
+    home_currency: str = "TWD",
+    home_country: str | None = None,
+    home_only: bool = False,
     exclude_locked_sku: bool = False,
     exclude_three_currency: bool = False,
     min_positive_pct: int | None = None,
@@ -974,8 +1016,8 @@ def _build_games_query(
     sort: str = "ratio",
     order: str = "asc",
     include_short_desc: bool = False,
-) -> tuple[str, str, str, list[Any], str]:
-    """組合 (base_sql, window_sql, count_sql, params, order_by_sql)。"""
+) -> tuple[str, str, str, list[Any], str, dict[str, Any]]:
+    """組合 (base_sql, window_sql, count_sql, params, order_by_sql, home_meta)。"""
     norm_mode = (mode or "multi").strip().lower()
     if norm_mode not in _ALLOWED_MODES:
         raise ValueError(f"Unsupported mode: {mode!r}")
@@ -1000,6 +1042,18 @@ def _build_games_query(
     norm_price_trend = (price_trend or "all").strip().lower()
     if norm_price_trend not in ALLOWED_PRICE_TRENDS:
         raise ValueError(f"Unsupported price_trend: {price_trend!r}")
+
+    norm_home_cur, norm_home_cc, home_info = normalize_home_region(
+        home_currency=home_currency,
+        home_country=home_country,
+    )
+    home_meta: dict[str, Any] = {
+        "currency": norm_home_cur,
+        "country": norm_home_cc,
+        "symbol": str(home_info["symbol"]),
+        "decimals": int(home_info["decimals"]),
+    }
+    is_tw_home = norm_home_cur == "TWD" and norm_home_cc == "TW"
 
     norm_currency = (currency or "UAH").strip().upper()
     norm_currencies = _normalize_currencies_param(currencies)
@@ -1104,7 +1158,7 @@ def _build_games_query(
     if steam_only:
         game_where_clauses.append("LOWER(g.drm) LIKE '%steam%'")
 
-    if tw_only:
+    if tw_only or (home_only and is_tw_home):
         game_where_clauses.append("g.tw_available = 1")
 
     if exclude_locked_sku:
@@ -1180,12 +1234,29 @@ def _build_games_query(
     params: list[Any] = []
     where_clauses: list[str] = []
 
+    home_banned_token = f'"{norm_home_cc}"'
+    home_join_sql = (
+        ""
+        if is_tw_home
+        else """
+            LEFT JOIN prices hp
+              ON hp.game_id = g.id
+             AND hp.currency = ?
+             AND hp.stock_available = 1
+             AND INSTR(g.not_available_regions, ?) = 0
+        """
+    )
+    home_join_params: list[Any] = (
+        [] if is_tw_home else [norm_home_cur, home_banned_token]
+    )
+
     if norm_mode == "single":
-        from_sql = """
+        from_sql = f"""
             FROM games g
             JOIN prices p ON p.game_id = g.id
-            JOIN currencies c ON c.currency = p.currency
+            JOIN currencies c ON c.currency = p.currency{home_join_sql}
         """
+        params.extend(home_join_params)
         where_clauses.append("p.currency = ?")
         params.append(norm_currency)
         where_clauses.append("p.stock_available = 1")
@@ -1204,7 +1275,8 @@ def _build_games_query(
     elif not norm_currencies or frozenset(norm_currencies) == DEFAULT_SELECTED_CURRENCIES:
         # mode == "multi" 且未自訂幣別（或與預設主力 36 幣別完全相同）：
         # 直接走預計算 best_major_*（僅含 default_selected=1 且有庫存，天然排除 RUB）
-        from_sql = "FROM games g"
+        from_sql = f"FROM games g{home_join_sql}"
+        params.extend(home_join_params)
         where_clauses.append("g.best_major_usd IS NOT NULL")
         where_clauses.extend(game_where_clauses)
         params.extend(game_params)
@@ -1275,11 +1347,12 @@ def _build_games_query(
             """
             params.extend(norm_currencies)
 
-        from_sql = """
+        from_sql = f"""
             FROM best_prices rp
             JOIN games g ON g.id = rp.game_id
-            JOIN currencies c ON c.currency = rp.currency
+            JOIN currencies c ON c.currency = rp.currency{home_join_sql}
         """
+        params.extend(home_join_params)
 
         col_target_currency = "rp.currency"
         col_target_symbol = "c.symbol"
@@ -1289,6 +1362,21 @@ def _build_games_query(
         col_target_usd = "rp.final_usd"
         col_ratio = "rp.ratio_to_usd"
         col_save_usd = "rp.save_usd"
+
+    if home_only and not is_tw_home:
+        where_clauses.append("hp.game_id IS NOT NULL")
+
+    if is_tw_home:
+        col_home_final = "g.twd_final"
+        col_home_usd = "g.twd_usd"
+        col_home_available = "g.tw_available"
+    else:
+        col_home_final = "hp.final_price"
+        col_home_usd = "hp.final_usd"
+        col_home_available = "(CASE WHEN hp.game_id IS NOT NULL THEN 1 ELSE 0 END)"
+    col_home_banned = (
+        f'(CASE WHEN INSTR(g.not_available_regions, \'{home_banned_token}\') > 0 THEN 1 ELSE 0 END)'
+    )
 
     if eff_min_ratio is not None:
         where_clauses.append(f"{col_ratio} IS NOT NULL AND {col_ratio} >= ?")
@@ -1321,6 +1409,10 @@ def _build_games_query(
         g.twd_final,
         g.twd_usd,
         g.tw_available,
+        {col_home_final} AS home_final,
+        {col_home_usd} AS home_usd,
+        {col_home_available} AS home_available,
+        {col_home_banned} AS home_banned,
         g.currency_count,
         g.region_lock_hint,
         g.steam_appid,
@@ -1370,6 +1462,7 @@ def _build_games_query(
         "usd_final": f"g.usd_final {order_dir} NULLS LAST, {col_ratio} ASC NULLS LAST, g.id ASC",
         "usd_discount_pct": f"g.usd_discount_pct {order_dir} NULLS LAST, {col_ratio} ASC NULLS LAST, g.id ASC",
         "twd_final": f"g.twd_final {order_dir} NULLS LAST, {col_ratio} ASC NULLS LAST, g.id ASC",
+        "home_final": f"{col_home_final} {order_dir} NULLS LAST, {col_ratio} ASC NULLS LAST, g.id ASC",
         "title": f"g.title COLLATE NOCASE {order_dir}, g.id ASC",
         "review_pct": f"g.steam_positive_pct {order_dir} NULLS LAST, g.steam_review_count DESC, {col_ratio} ASC NULLS LAST, g.id ASC",
         "review_count": f"g.steam_review_count {order_dir}, g.steam_positive_pct DESC NULLS LAST, {col_ratio} ASC NULLS LAST, g.id ASC",
@@ -1385,7 +1478,7 @@ def _build_games_query(
     base_sql = f"{cte_sql}\nSELECT {select_cols}\n{from_sql}\n{where_sql}"
     window_sql = f"{cte_sql}\nSELECT COUNT(*) OVER() AS _total, {select_cols}\n{from_sql}\n{where_sql}"
     count_sql = f"{cte_sql}\nSELECT COUNT(*) AS cnt\n{from_sql}\n{where_sql}"
-    return base_sql, window_sql, count_sql, params, order_by_sql
+    return base_sql, window_sql, count_sql, params, order_by_sql, home_meta
 
 
 def query_games(
@@ -1402,6 +1495,9 @@ def query_games(
     on_sale: bool = False,
     steam_only: bool = False,
     tw_only: bool = False,
+    home_currency: str = "TWD",
+    home_country: str | None = None,
+    home_only: bool = False,
     exclude_locked_sku: bool = False,
     exclude_three_currency: bool = False,
     min_positive_pct: int | None = None,
@@ -1424,7 +1520,7 @@ def query_games(
     norm_page_size = max(1, min(MAX_GAME_IDS, int(page_size)))
     offset = (norm_page - 1) * norm_page_size
 
-    _, window_sql, count_sql, params, order_by_sql = _build_games_query(
+    _, window_sql, count_sql, params, order_by_sql, home_meta = _build_games_query(
         mode=mode,
         currency=currency,
         currencies=currencies,
@@ -1436,6 +1532,9 @@ def query_games(
         on_sale=on_sale,
         steam_only=steam_only,
         tw_only=tw_only,
+        home_currency=home_currency,
+        home_country=home_country,
+        home_only=home_only,
         exclude_locked_sku=exclude_locked_sku,
         exclude_three_currency=exclude_three_currency,
         min_positive_pct=min_positive_pct,
@@ -1463,7 +1562,7 @@ def query_games(
         total = int(total_row["cnt"]) if total_row is not None else 0
 
     total_pages = math.ceil(total / norm_page_size) if total > 0 else 0
-    items = [_row_to_list_item(row) for row in rows]
+    items = [_row_to_list_item(row, home_meta=home_meta) for row in rows]
 
     return {
         "total": total,
@@ -1483,7 +1582,7 @@ def pick_lucky_game(
     若篩選池為空回傳 None；否則回傳：
     {"pool_size": int, "picked": dict, "reel": list[dict]}。
     """
-    _, window_sql, _, params, _ = _build_games_query(
+    _, window_sql, _, params, _, home_meta = _build_games_query(
         mode=filters.get("mode", "multi"),
         currency=filters.get("currency", "UAH"),
         currencies=filters.get("currencies"),
@@ -1495,6 +1594,9 @@ def pick_lucky_game(
         on_sale=bool(filters.get("on_sale", False)),
         steam_only=bool(filters.get("steam_only", False)),
         tw_only=bool(filters.get("tw_only", False)),
+        home_currency=filters.get("home_currency", "TWD"),
+        home_country=filters.get("home_country"),
+        home_only=bool(filters.get("home_only", False)),
         exclude_locked_sku=bool(filters.get("exclude_locked_sku", False)),
         exclude_three_currency=bool(filters.get("exclude_three_currency", False)),
         min_positive_pct=filters.get("min_positive_pct"),
@@ -1518,7 +1620,7 @@ def pick_lucky_game(
         return None
 
     pool_size = int(rows[0]["_total"])
-    picked = _row_to_list_item(rows[0], include_short_desc=True)
+    picked = _row_to_list_item(rows[0], include_short_desc=True, home_meta=home_meta)
     reel = [
         {
             "id": r["id"],
@@ -1733,7 +1835,7 @@ def iter_export_rows(
     filters.pop("page", None)
     filters.pop("page_size", None)
 
-    base_sql, _, _, params, order_by_sql = _build_games_query(
+    base_sql, _, _, params, order_by_sql, home_meta = _build_games_query(
         mode=filters.get("mode", "multi"),
         currency=filters.get("currency", "UAH"),
         currencies=filters.get("currencies"),
@@ -1745,6 +1847,9 @@ def iter_export_rows(
         on_sale=bool(filters.get("on_sale", False)),
         steam_only=bool(filters.get("steam_only", False)),
         tw_only=bool(filters.get("tw_only", False)),
+        home_currency=filters.get("home_currency", "TWD"),
+        home_country=filters.get("home_country"),
+        home_only=bool(filters.get("home_only", False)),
         exclude_locked_sku=bool(filters.get("exclude_locked_sku", False)),
         exclude_three_currency=bool(filters.get("exclude_three_currency", False)),
         min_positive_pct=filters.get("min_positive_pct"),
@@ -1769,6 +1874,6 @@ def iter_export_rows(
             if not batch:
                 break
             for row in batch:
-                yield _row_to_list_item(row)
+                yield _row_to_list_item(row, home_meta=home_meta)
     finally:
         cursor.close()

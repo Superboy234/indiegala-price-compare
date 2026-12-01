@@ -1855,13 +1855,15 @@ class TestFrontendModernWebCompliance(unittest.TestCase):
         self.index_path = STATIC_DIR / "index.html"
         self.css_path = STATIC_DIR / "style.css"
         self.js_path = STATIC_DIR / "app.js"
-        for p in (self.index_path, self.css_path, self.js_path):
+        self.i18n_path = STATIC_DIR / "i18n.js"
+        for p in (self.index_path, self.css_path, self.js_path, self.i18n_path):
             self.assertTrue(p.is_file(), f"缺少前端檔案：{p}")
         self.html = self.index_path.read_text(encoding="utf-8")
         self.html_no_comments = re.sub(r"<!--.*?-->", "", self.html, flags=re.DOTALL)
         self.css = self.css_path.read_text(encoding="utf-8")
         self.css_no_comments = re.sub(r"/\*.*?\*/", "", self.css, flags=re.DOTALL)
         self.js = self.js_path.read_text(encoding="utf-8")
+        self.i18n_js = self.i18n_path.read_text(encoding="utf-8")
 
     def test_html_modern_standards_svg_sprite_and_offline(self) -> None:
         # <meta name="color-scheme" content="light dark">
@@ -1884,7 +1886,7 @@ class TestFrontendModernWebCompliance(unittest.TestCase):
             self.assertRegex(dlg, r'closedby=["\']any["\']')
             self.assertRegex(dlg, r'aria-labelledby=["\'][^"\']+["\']')
 
-        # 稍後觀看入口、管理彈窗、高評價推薦卡片區與四大書籤掛點檢核
+        # 稍後觀看入口、管理彈窗、高評價推薦卡片區、多語言與本地地區選擇器檢核
         for wl_token in (
             'id="btn-watch-later"',
             'id="watch-later-badge"',
@@ -1900,8 +1902,15 @@ class TestFrontendModernWebCompliance(unittest.TestCase):
             'id="wl-import-json-btn"',
             'id="wl-export-csv-btn"',
             'id="wl-clear-all-btn"',
+            'id="lang-select"',
+            'id="user-region-select"',
+            'id="display-currency-local-btn"',
+            'id="home-col-label"',
+            'id="filter-home-only-text"',
+            'id="ig-icon-globe"',
+            'id="ig-icon-pin"',
         ):
-            self.assertIn(wl_token, self.html_no_comments, f"index.html 缺少稍後觀看必要元件：{wl_token}")
+            self.assertIn(wl_token, self.html_no_comments, f"index.html 缺少必要前端元件：{wl_token}")
 
         # 4 組雙頭原生 <input type="range">（共 8 顆滑塊）+ aria-label + aria-valuetext
         for rid in (
@@ -2203,14 +2212,42 @@ class TestFrontendModernWebCompliance(unittest.TestCase):
         unsafe = [m.strip() for m in inner_matches if m.strip() not in {"''", '""', "``"}]
         self.assertEqual(unsafe, [], f"偵測到不安全的 innerHTML 動態賦值：{unsafe}")
 
-        # 強制以 node --check 驗證 app.js 語法零錯誤
-        proc = subprocess.run(
-            ["node", "--check", str(self.js_path)],
-            capture_output=True,
-            text=True,
-            timeout=10,
+        # static/i18n.js 合規檢核：零 emoji、零阻斷彈窗、零外部 IP/CDN API、零 .title 賦值與零 innerHTML
+        self.assertNotRegex(
+            self.i18n_js,
+            r"[\U0001F300-\U0001FAFF\u2600-\u27BF]",
+            "i18n.js 不可包含 emoji",
         )
-        self.assertEqual(proc.returncode, 0, f"node --check static/app.js 失敗：\n{proc.stderr}")
+        self.assertNotRegex(
+            self.i18n_js,
+            r"\b(?:window\.)?(?:confirm|alert|prompt)\s*\(",
+            "i18n.js 嚴禁使用原生阻斷視窗",
+        )
+        self.assertNotRegex(
+            self.i18n_js,
+            r"(?:\.title\s*=|setAttribute\(\s*['\"]title['\"])",
+            "i18n.js 不應透過 .title 或 setAttribute('title') 設定原生黑框提示",
+        )
+        self.assertNotRegex(
+            self.i18n_js,
+            r"\b(?:innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b",
+            "i18n.js 不可使用不安全 DOM 注入 API",
+        )
+        self.assertNotRegex(
+            self.i18n_js + "\n" + self.js,
+            r"(?:ipapi\.co|ipinfo\.io|ip-api\.com|geoip|freegeoip|cdn\.jsdelivr|unpkg\.com|cdnjs\.cloudflare|fonts\.googleapis)",
+            "前端嚴禁呼叫外部 IP 地理定位 API 或外部 CDN",
+        )
+
+        # 強制以 node --check 驗證 i18n.js 與 app.js 語法零錯誤
+        for script_path in (self.i18n_path, self.js_path):
+            proc = subprocess.run(
+                ["node", "--check", str(script_path)],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(proc.returncode, 0, f"node --check {script_path.name} 失敗：\n{proc.stderr}")
 
 
 class TestStaticSiteBuilderAndSearchPerf(unittest.TestCase):
@@ -3087,6 +3124,650 @@ process.stdout.write(JSON.stringify({
             self.assertIn(out["jsLucky"]["picked"]["id"], {"1094720", "2399220"})
             self.assertEqual(out["jsLuckyEmpty"]["pool_size"], 0)
             self.assertIsNone(out["jsLuckyEmpty"]["picked"])
+
+
+REGION_TEST_RSS_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Indiegala store</title>
+    <lastBuildDate>Tue, 01 Dec 2026 08:00:00 +0000</lastBuildDate>
+    <currentPage>1</currentPage>
+    <totalPages>1</totalPages>
+    <totalGames>3</totalGames>
+    <browse>
+      <item>
+        <title>Alpha Global Quest</title>
+        <sku>alpha-global-quest</sku>
+        <platforms><platform>Windows</platform></platforms>
+        <link>https://www.indiegala.com/store/game/alpha-global-quest/5001001</link>
+        <publisher>Alpha Studio</publisher>
+        <discountEnd>2026-12-31T23:59:00Z</discountEnd>
+        <prices>
+          <price currency="USD" symbol="$" decimals="2">
+            <base>29.99</base><discountPercent>50.0</discountPercent><final>14.99</final>
+          </price>
+          <price currency="TWD" symbol="NT$" decimals="0">
+            <base>900.0</base><discountPercent>50.0</discountPercent><final>450.0</final>
+          </price>
+          <price currency="JPY" symbol="¥" decimals="0">
+            <base>3200.0</base><discountPercent>50.0</discountPercent><final>1600.0</final>
+          </price>
+          <price currency="GBP" symbol="£" decimals="2">
+            <base>24.99</base><discountPercent>50.0</discountPercent><final>12.49</final>
+          </price>
+          <price currency="EUR" symbol="€" decimals="2">
+            <base>27.99</base><discountPercent>50.0</discountPercent><final>13.99</final>
+          </price>
+          <price currency="UAH" symbol="₴" decimals="2">
+            <base>400.0</base><discountPercent>50.0</discountPercent><final>200.0</final>
+          </price>
+        </prices>
+        <notAvailableRegions>DE</notAvailableRegions>
+        <regionStockAvailable>US,TW,JP,GB,FR,UA</regionStockAvailable>
+        <boximg>store-img_game/games/medium/5001001.jpg</boximg>
+        <drminfo>Steam key</drminfo>
+      </item>
+      <item>
+        <title>Beta Tokyo Drift</title>
+        <sku>beta-tokyo-drift</sku>
+        <platforms><platform>Windows</platform></platforms>
+        <link>https://www.indiegala.com/store/game/beta-tokyo-drift/5001002</link>
+        <publisher>Beta Works</publisher>
+        <discountEnd>2026-12-31T23:59:00Z</discountEnd>
+        <prices>
+          <price currency="USD" symbol="$" decimals="2">
+            <base>19.99</base><discountPercent>40.0</discountPercent><final>11.99</final>
+          </price>
+          <price currency="TWD" symbol="NT$" decimals="0">
+            <base>600.0</base><discountPercent>40.0</discountPercent><final>360.0</final>
+          </price>
+          <price currency="JPY" symbol="¥" decimals="0">
+            <base>2000.0</base><discountPercent>40.0</discountPercent><final>1200.0</final>
+          </price>
+          <price currency="GBP" symbol="£" decimals="2">
+            <base>15.99</base><discountPercent>40.0</discountPercent><final>9.59</final>
+          </price>
+          <price currency="EUR" symbol="€" decimals="2">
+            <base>18.99</base><discountPercent>40.0</discountPercent><final>11.39</final>
+          </price>
+          <price currency="UAH" symbol="₴" decimals="2">
+            <base>300.0</base><discountPercent>40.0</discountPercent><final>180.0</final>
+          </price>
+        </prices>
+        <notAvailableRegions>TW</notAvailableRegions>
+        <regionStockAvailable>US,JP,GB,DE,FR,UA</regionStockAvailable>
+        <boximg>store-img_game/games/medium/5001002.jpg</boximg>
+        <drminfo>Steam key</drminfo>
+      </item>
+      <item>
+        <title>Gamma Europe Only</title>
+        <sku>gamma-europe-only</sku>
+        <platforms><platform>Windows</platform></platforms>
+        <link>https://www.indiegala.com/store/game/gamma-europe-only/5001003</link>
+        <publisher>Gamma Labs</publisher>
+        <discountEnd>2026-12-31T23:59:00Z</discountEnd>
+        <prices>
+          <price currency="USD" symbol="$" decimals="2">
+            <base>9.99</base><discountPercent>20.0</discountPercent><final>7.99</final>
+          </price>
+          <price currency="TWD" symbol="NT$" decimals="0">
+            <base>300.0</base><discountPercent>20.0</discountPercent><final>240.0</final>
+          </price>
+          <price currency="EUR" symbol="€" decimals="2">
+            <base>8.99</base><discountPercent>20.0</discountPercent><final>7.19</final>
+          </price>
+          <price currency="UAH" symbol="₴" decimals="2">
+            <base>220.0</base><discountPercent>20.0</discountPercent><final>176.0</final>
+          </price>
+        </prices>
+        <notAvailableRegions>JP,GB</notAvailableRegions>
+        <regionStockAvailable>US,TW,DE,FR,UA</regionStockAvailable>
+        <boximg>store-img_game/games/medium/5001003.jpg</boximg>
+        <drminfo>Steam key</drminfo>
+      </item>
+    </browse>
+  </channel>
+</rss>
+"""
+
+REGION_TEST_STEAM_META = {
+    "5001001": {
+        "appid": 5001001,
+        "valid": True,
+        "name_zh": "阿爾法全球大冒險",
+        "publishers": ["Alpha Studio"],
+        "developers": ["Alpha Dev"],
+        "short_desc_zh": "一款支援多區比價的經典冒險遊戲。",
+        "review_count": 500,
+        "positive_pct": 92,
+        "review_score": 8,
+        "review_label": "極度好評",
+        "tagids": [19, 21, 122],
+        "app_type": "game",
+    },
+    "5001002": {
+        "appid": 5001002,
+        "valid": True,
+        "name_zh": "貝塔東京飄移",
+        "publishers": ["Beta Works"],
+        "developers": ["Beta Dev"],
+        "short_desc_zh": "日本限定熱血競速作品。",
+        "review_count": 260,
+        "positive_pct": 89,
+        "review_score": 8,
+        "review_label": "極度好評",
+        "tagids": [699, 19],
+        "app_type": "game",
+    },
+    "5001003": {
+        "appid": 5001003,
+        "valid": True,
+        "name_zh": "伽瑪歐洲物語",
+        "publishers": ["Gamma Labs"],
+        "developers": ["Gamma Dev"],
+        "short_desc_zh": "獨立策略解謎遊戲。",
+        "review_count": 150,
+        "positive_pct": 86,
+        "review_score": 8,
+        "review_label": "極度好評",
+        "tagids": [9, 1664, 492],
+        "app_type": "game",
+    },
+}
+
+
+class TestI18nAndUserRegionDualMode(unittest.TestCase):
+    """驗證 4 語系零依賴 i18n、3 層時區本地地區偵測、後端 home_* API 及靜態站雙模一致性。"""
+
+    def _build_region_test_db(self, tmp_dir: Path) -> Path:
+        import fetch_data  # noqa: PLC0415
+
+        rss_dir = tmp_dir / "raw_rss"
+        rss_dir.mkdir(parents=True, exist_ok=True)
+        xml_path = rss_dir / "page_01.xml"
+        xml_path.write_text(REGION_TEST_RSS_XML, encoding="utf-8")
+        db_path = tmp_dir / "region_test.db"
+        hist_path = tmp_dir / "price_history.json"
+        fetch_data.build_database(
+            [xml_path],
+            SAMPLE_FX_DATA,
+            db_path=db_path,
+            steam_meta=REGION_TEST_STEAM_META,
+            steam_tags=SAMPLE_STEAM_TAGS,
+            catalog_snapshots=[],
+            history_path=hist_path,
+            snapshot_date="2026-12-01",
+        )
+        return db_path
+
+    def test_db_and_server_home_region_api_and_backward_compat(self) -> None:
+        """驗證 db.py / server.py 的 home_currency / home_country / home_only、禁售國判定、400 防護與舊 tw_only 相容。"""
+        import threading  # noqa: PLC0415
+
+        import db  # noqa: PLC0415
+        import server  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory(prefix="ig_region_api_") as tmp:
+            db_path = self._build_region_test_db(Path(tmp))
+            conn = db.get_connection(db_path)
+            try:
+                # 1. TWD/TW 預設與 tw_only 向後相容（5001002 在 TW 禁售）
+                res_tw = db.query_games(conn, home_currency="TWD", home_country="TW", home_only=True)
+                self.assertEqual(res_tw["total"], 2)
+                self.assertEqual({i["id"] for i in res_tw["items"]}, {"5001001", "5001003"})
+                res_tw_compat = db.query_games(conn, tw_only=True)
+                self.assertEqual(res_tw_compat["total"], 2)
+                self.assertEqual(
+                    [i["id"] for i in res_tw_compat["items"]],
+                    [i["id"] for i in res_tw["items"]],
+                )
+                for item in res_tw["items"]:
+                    self.assertEqual(item["home_currency"], "TWD")
+                    self.assertEqual(item["home_country"], "TW")
+                    self.assertTrue(item["home_available"])
+                    self.assertTrue(item["tw_available"])
+                    self.assertEqual(item["home_final"], item["twd_final"])
+
+                # 2. JPY/JP + home_only（5001002 TW 禁售但 JP 可售！5001003 JP 禁售）
+                res_jp = db.query_games(
+                    conn, home_currency="JPY", home_country="JP", home_only=True, sort="home_final", order="asc"
+                )
+                self.assertEqual(res_jp["total"], 2)
+                self.assertEqual([i["id"] for i in res_jp["items"]], ["5001002", "5001001"])
+                self.assertEqual(res_jp["items"][0]["home_final"], 1200.0)
+                self.assertEqual(res_jp["items"][1]["home_final"], 1600.0)
+                self.assertFalse(res_jp["items"][0]["tw_available"])
+                self.assertTrue(res_jp["items"][0]["home_available"])
+
+                # 3. EUR/DE 禁售判定（5001001 在 FR 有庫存故 EUR 有價，但 DE 明確列於 notAvailableRegions！）
+                res_de_all = db.query_games(conn, home_currency="EUR", home_country="DE")
+                by_id_de = {i["id"]: i for i in res_de_all["items"]}
+                self.assertFalse(by_id_de["5001001"]["home_available"])
+                self.assertTrue(by_id_de["5001001"]["home_banned"])
+                self.assertIsNone(by_id_de["5001001"]["home_final"])
+                self.assertTrue(by_id_de["5001002"]["home_available"])
+                self.assertEqual(by_id_de["5001002"]["home_final"], 11.39)
+
+                res_de_only = db.query_games(conn, home_currency="EUR", home_country="DE", home_only=True)
+                self.assertEqual({i["id"] for i in res_de_only["items"]}, {"5001002", "5001003"})
+
+                # 同樣 EUR 但切換為 FR（未禁售），5001001 即恢復可售！
+                res_fr_only = db.query_games(conn, home_currency="EUR", home_country="FR", home_only=True)
+                self.assertEqual(res_fr_only["total"], 3)
+
+                # 4. USD/US
+                res_us = db.query_games(conn, home_currency="USD", home_country="US", home_only=True)
+                self.assertEqual(res_us["total"], 3)
+                for item in res_us["items"]:
+                    self.assertEqual(item["home_currency"], "USD")
+                    self.assertEqual(item["home_final"], item["usd_final"])
+            finally:
+                conn.close()
+
+            # 5. HTTP Server 端到端測試（含 400 非法參數與 /i18n.js 靜態檔）
+            httpd = server.PriceCompareHTTPServer(("127.0.0.1", 0), db_path=db_path, static_dir=STATIC_DIR)
+            port = httpd.server_address[1]
+            thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+            thread.start()
+            try:
+                base = f"http://127.0.0.1:{port}"
+                with urlopen(f"{base}/api/games?home_currency=JPY&home_country=JP&home_only=1&sort=home_final&order=asc", timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    payload = json.loads(resp.read().decode("utf-8"))
+                    self.assertEqual([i["id"] for i in payload["items"]], ["5001002", "5001001"])
+
+                with urlopen(f"{base}/api/games?home_currency=EUR&home_country=DE&home_only=1", timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    payload = json.loads(resp.read().decode("utf-8"))
+                    self.assertEqual({i["id"] for i in payload["items"]}, {"5001002", "5001003"})
+
+                # 非法幣別與非法國碼皆回 400 BAD_REQUEST
+                for bad_qs in ("home_currency=ZZZ", "home_currency=1234", "home_country=Taiwan", "home_country=1A"):
+                    conn_http = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    conn_http.request("GET", f"/api/games?{bad_qs}")
+                    resp = conn_http.getresponse()
+                    body = json.loads(resp.read().decode("utf-8"))
+                    conn_http.close()
+                    self.assertEqual(resp.status, 400, f"預期 400：{bad_qs}")
+                    self.assertEqual(str(body.get("error", "")).lower(), "bad_request")
+
+                # /api/lucky 支援 home_only
+                with urlopen(f"{base}/api/lucky?home_currency=GBP&home_country=GB&home_only=1", timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    lucky_data = json.loads(resp.read().decode("utf-8"))
+                    self.assertEqual(lucky_data["pool_size"], 2)
+                    self.assertIn(lucky_data["picked"]["id"], {"5001001", "5001002"})
+
+                # /i18n.js 靜態檔可存取
+                with urlopen(f"{base}/i18n.js", timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    js_body = resp.read().decode("utf-8")
+                    self.assertIn("detectUserRegion", js_body)
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+                thread.join(timeout=3)
+
+    def test_i18n_js_symmetry_region_detection_and_catalog_coverage(self) -> None:
+        """透過 Node 驗證 static/i18n.js 4 語對稱無空值、全站 key 命中、時區/Locale 偵測、37 幣別與 28 標籤完整性。"""
+        import currency_map  # noqa: PLC0415
+
+        major_currencies = sorted(
+            code for code, cfg in currency_map.CURRENCY_MAP.items() if cfg.get("tier") == "major"
+        )
+        self.assertEqual(len(major_currencies), 37)
+
+        node_script = r"""
+import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
+
+const [i18nPath, appPath, htmlPath, majorJson] = process.argv.slice(2);
+const mod = await import(pathToFileURL(i18nPath).href);
+const majorCurs = JSON.parse(majorJson);
+
+const {
+  SUPPORTED_LANGS,
+  MAJOR_REGIONS,
+  TIMEZONE_TO_REGION,
+  TAG_I18N,
+  MESSAGES,
+  detectLang,
+  detectUserRegion,
+  getRegionName,
+  getLocalizedCurrencyName,
+  getLocalizedTagName,
+} = mod;
+
+// 1. 4 語系 key 100% 對稱且無空值
+const baseKeys = Object.keys(MESSAGES['zh-Hant']);
+const symmetryErrors = [];
+for (const lang of SUPPORTED_LANGS) {
+  const dict = MESSAGES[lang];
+  const ks = new Set(Object.keys(dict));
+  for (const k of baseKeys) {
+    if (!ks.has(k) || !String(dict[k] || '').trim()) {
+      symmetryErrors.push(`${lang}:missing_or_empty:${k}`);
+    }
+  }
+  for (const k of ks) {
+    if (!Object.prototype.hasOwnProperty.call(MESSAGES['zh-Hant'], k)) {
+      symmetryErrors.push(`${lang}:extra:${k}`);
+    }
+  }
+}
+
+// 2. app.js t('...') 與 index.html data-i18n* 100% 命中
+const appSrc = fs.readFileSync(appPath, 'utf8');
+const htmlSrc = fs.readFileSync(htmlPath, 'utf8');
+const baseSet = new Set(baseKeys);
+const missingAppKeys = [];
+for (const m of appSrc.matchAll(/\bt\(\s*['"]([^'"]+)['"]/g)) {
+  if (!baseSet.has(m[1])) missingAppKeys.push(m[1]);
+}
+const missingHtmlKeys = [];
+for (const m of htmlSrc.matchAll(/data-i18n(?:-[a-z]+)?="([^"]+)"/g)) {
+  if (!baseSet.has(m[1])) missingHtmlKeys.push(m[1]);
+}
+
+// 3. 37 主力幣別 4 語地區名與幣別名完整覆蓋
+const regionCurSet = new Set(MAJOR_REGIONS.map((r) => r.currency));
+const missingMajorCurs = majorCurs.filter((c) => !regionCurSet.has(c));
+const emptyRegionTranslations = [];
+for (const reg of MAJOR_REGIONS) {
+  for (const lang of SUPPORTED_LANGS) {
+    if (!String(getRegionName(reg.country, lang) || '').trim()) {
+      emptyRegionTranslations.push(`${reg.country}:name:${lang}`);
+    }
+    if (!String(getLocalizedCurrencyName(reg.currency, '', lang) || '').trim()) {
+      emptyRegionTranslations.push(`${reg.currency}:cur:${lang}`);
+    }
+  }
+}
+
+// 4. 核心 28+ Steam 標籤 4 語完整
+const core28Tags = [
+  19, 21, 122, 9, 599, 597, 492, 3799, 12095, 1664, 1667, 1774, 1716, 3959,
+  3859, 1685, 1742, 1695, 4085, 699, 701, 1625, 1677, 1662, 3964, 4726, 4106, 3810,
+];
+const missingTagTrans = [];
+for (const tid of core28Tags) {
+  if (!TAG_I18N[tid]) {
+    missingTagTrans.push(`missing:${tid}`);
+    continue;
+  }
+  for (const lang of SUPPORTED_LANGS) {
+    if (!String(getLocalizedTagName(tid, '', lang) || '').trim()) {
+      missingTagTrans.push(`empty:${tid}:${lang}`);
+    }
+  }
+}
+
+// 5. detectLang 與 3 層 detectUserRegion 實測
+const langChecks = {
+  tw: detectLang({ languages: ['zh-TW', 'en-US'], language: 'zh-TW' }),
+  hk: detectLang({ languages: ['zh-HK'], language: 'zh-HK' }),
+  cn: detectLang({ languages: ['zh-CN'], language: 'zh-CN' }),
+  sg: detectLang({ languages: ['zh-SG'], language: 'zh-SG' }),
+  ja: detectLang({ languages: ['ja-JP'], language: 'ja' }),
+  en: detectLang({ languages: ['en-US'], language: 'en' }),
+  frFallback: detectLang({ languages: ['fr-FR'], language: 'fr' }),
+};
+
+const regionChecks = {
+  override: detectUserRegion({ savedRegion: 'JP', timeZone: 'Asia/Taipei', languages: ['zh-TW'] }),
+  tzTw: detectUserRegion({ savedRegion: '', timeZone: 'Asia/Taipei', languages: ['en-US'] }),
+  tzJp: detectUserRegion({ savedRegion: '', timeZone: 'Asia/Tokyo', languages: ['en-US'] }),
+  tzGb: detectUserRegion({ savedRegion: '', timeZone: 'Europe/London', languages: ['en-US'] }),
+  tzDe: detectUserRegion({ savedRegion: '', timeZone: 'Europe/Berlin', languages: ['en-US'] }),
+  tzUa: detectUserRegion({ savedRegion: '', timeZone: 'Europe/Kyiv', languages: ['en-US'] }),
+  tzUs: detectUserRegion({ savedRegion: '', timeZone: 'America/New_York', languages: ['en-US'] }),
+  tzAu: detectUserRegion({ savedRegion: '', timeZone: 'Australia/Sydney', languages: ['en-US'] }),
+  locTw: detectUserRegion({ savedRegion: '', timeZone: 'UTC', languages: ['zh-TW'] }),
+  locJa: detectUserRegion({ savedRegion: '', timeZone: 'UTC', languages: ['ja-JP'] }),
+  locGb: detectUserRegion({ savedRegion: '', timeZone: 'UTC', languages: ['en-GB'] }),
+  locDe: detectUserRegion({ savedRegion: '', timeZone: 'UTC', languages: ['de-DE'] }),
+  fallbackUs: detectUserRegion({ savedRegion: '', timeZone: 'UTC', languages: ['xx-XX'] }),
+};
+
+process.stdout.write(JSON.stringify({
+  keyCount: baseKeys.length,
+  tzCount: Object.keys(TIMEZONE_TO_REGION).length,
+  tagCount: Object.keys(TAG_I18N).length,
+  symmetryErrors,
+  missingAppKeys,
+  missingHtmlKeys,
+  missingMajorCurs,
+  emptyRegionTranslations,
+  missingTagTrans,
+  langChecks,
+  regionChecks,
+}));
+"""
+        with tempfile.TemporaryDirectory(prefix="ig_i18n_test_") as tmp:
+            runner = Path(tmp) / "verify_i18n.mjs"
+            runner.write_text(node_script, encoding="utf-8")
+            proc = subprocess.run(
+                [
+                    "node",
+                    str(runner),
+                    str(STATIC_DIR / "i18n.js"),
+                    str(STATIC_DIR / "app.js"),
+                    str(STATIC_DIR / "index.html"),
+                    json.dumps(major_currencies),
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=15,
+            )
+            self.assertEqual(proc.returncode, 0, f"Node i18n 驗證失敗：\n{proc.stderr}")
+            out = json.loads(proc.stdout)
+
+            self.assertGreaterEqual(out["keyCount"], 300)
+            self.assertGreaterEqual(out["tzCount"], 60)
+            self.assertGreaterEqual(out["tagCount"], 28)
+            self.assertEqual(out["symmetryErrors"], [])
+            self.assertEqual(out["missingAppKeys"], [])
+            self.assertEqual(out["missingHtmlKeys"], [])
+            self.assertEqual(out["missingMajorCurs"], [])
+            self.assertEqual(out["emptyRegionTranslations"], [])
+            self.assertEqual(out["missingTagTrans"], [])
+
+            self.assertEqual(
+                out["langChecks"],
+                {
+                    "tw": "zh-Hant",
+                    "hk": "zh-Hant",
+                    "cn": "zh-Hans",
+                    "sg": "zh-Hans",
+                    "ja": "ja",
+                    "en": "en",
+                    "frFallback": "en",
+                },
+            )
+            rc = out["regionChecks"]
+            self.assertEqual((rc["override"]["country"], rc["override"]["currency"], rc["override"]["source"]), ("JP", "JPY", "storage"))
+            self.assertEqual((rc["tzTw"]["country"], rc["tzTw"]["currency"], rc["tzTw"]["source"]), ("TW", "TWD", "timezone"))
+            self.assertEqual((rc["tzJp"]["country"], rc["tzJp"]["currency"], rc["tzJp"]["source"]), ("JP", "JPY", "timezone"))
+            self.assertEqual((rc["tzGb"]["country"], rc["tzGb"]["currency"], rc["tzGb"]["source"]), ("GB", "GBP", "timezone"))
+            self.assertEqual((rc["tzDe"]["country"], rc["tzDe"]["currency"], rc["tzDe"]["source"]), ("DE", "EUR", "timezone"))
+            self.assertEqual((rc["tzUa"]["country"], rc["tzUa"]["currency"], rc["tzUa"]["source"]), ("UA", "UAH", "timezone"))
+            self.assertEqual((rc["tzUs"]["country"], rc["tzUs"]["currency"], rc["tzUs"]["source"]), ("US", "USD", "timezone"))
+            self.assertEqual((rc["tzAu"]["country"], rc["tzAu"]["currency"], rc["tzAu"]["source"]), ("AU", "AUD", "timezone"))
+            self.assertEqual((rc["locTw"]["country"], rc["locTw"]["currency"], rc["locTw"]["source"]), ("TW", "TWD", "locale"))
+            self.assertEqual((rc["locJa"]["country"], rc["locJa"]["currency"], rc["locJa"]["source"]), ("JP", "JPY", "locale"))
+            self.assertEqual((rc["locGb"]["country"], rc["locGb"]["currency"], rc["locGb"]["source"]), ("GB", "GBP", "locale"))
+            self.assertEqual((rc["locDe"]["country"], rc["locDe"]["currency"], rc["locDe"]["source"]), ("DE", "EUR", "locale"))
+            self.assertEqual((rc["fallbackUs"]["country"], rc["fallbackUs"]["currency"], rc["fallbackUs"]["source"]), ("US", "USD", "fallback"))
+
+    def test_static_build_dist_i18n_and_node_vm_region_language_parity(self) -> None:
+        """驗證 build_static_site.py 產出 dist/i18n.js，且 Node VM 切換語系與 JP/GB/TW/DE/US 與後端 db.py 100% 一致。"""
+        import build_static_site as bss  # noqa: PLC0415
+        import db  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory(prefix="ig_region_vm_") as tmp:
+            tmp_dir = Path(tmp)
+            db_path = self._build_region_test_db(tmp_dir)
+            dist_dir = tmp_dir / "dist"
+            bss.build_static_site(db_path=db_path, out_dir=dist_dir, static_dir=STATIC_DIR)
+
+            self.assertTrue((dist_dir / "i18n.js").is_file(), "dist/i18n.js 必須由 build_static_site.py 產出")
+            self.assertEqual(
+                (dist_dir / "i18n.js").read_text(encoding="utf-8"),
+                (STATIC_DIR / "i18n.js").read_text(encoding="utf-8"),
+            )
+
+            # 取得 Python 後端在 5 個本地地區下的基準查詢結果
+            region_cases = [
+                ("tw_all", dict(home_currency="TWD", home_country="TW", home_only=False, sort="home_final", order="asc")),
+                ("tw_only", dict(home_currency="TWD", home_country="TW", home_only=True, sort="home_final", order="asc")),
+                ("jp_all", dict(home_currency="JPY", home_country="JP", home_only=False, sort="home_final", order="asc")),
+                ("jp_only", dict(home_currency="JPY", home_country="JP", home_only=True, sort="home_final", order="asc")),
+                ("gb_only", dict(home_currency="GBP", home_country="GB", home_only=True, sort="home_final", order="asc")),
+                ("de_all", dict(home_currency="EUR", home_country="DE", home_only=False, sort="home_final", order="asc")),
+                ("de_only", dict(home_currency="EUR", home_country="DE", home_only=True, sort="home_final", order="asc")),
+                ("us_only", dict(home_currency="USD", home_country="US", home_only=True, sort="home_final", order="asc")),
+            ]
+            py_results: dict[str, Any] = {}
+            conn = db.get_connection(db_path)
+            try:
+                for key, kwargs in region_cases:
+                    py_results[key] = db.query_games(conn, mode="multi", page_size=50, **kwargs)
+            finally:
+                conn.close()
+
+            node_script = r"""
+import fs from 'node:fs';
+import zlib from 'node:zlib';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const [distDir, casesJson] = process.argv.slice(2);
+const cases = JSON.parse(casesJson);
+const memStorage = new Map();
+globalThis.localStorage = {
+  getItem: (k) => (memStorage.has(k) ? memStorage.get(k) : null),
+  setItem: (k, v) => { memStorage.set(k, String(v)); },
+  removeItem: (k) => { memStorage.delete(k); },
+};
+globalThis.window = {
+  location: { hostname: 'superboy234.github.io', origin: 'https://superboy234.github.io' },
+  matchMedia: () => ({ matches: false, addEventListener() {} }),
+  addEventListener() {},
+};
+globalThis.document = {
+  documentElement: { dataset: {}, lang: 'zh-Hant' },
+  getElementById: () => null,
+  querySelector: () => null,
+  querySelectorAll: () => [],
+};
+globalThis.__IG_TEST_MODE__ = true;
+await import(pathToFileURL(path.join(distDir, 'app.js')).href);
+const eng = globalThis.__IG_STATIC_ENGINE__;
+
+const readGz = (rel) => JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(distDir, rel))).toString('utf8'));
+const manifest = JSON.parse(fs.readFileSync(path.join(distDir, 'data/manifest.json'), 'utf8'));
+eng.initStaticEngineFromPayloads(
+  readGz('data/catalog.json.gz'),
+  readGz('data/prices_major.json.gz'),
+  {
+    manifest,
+    pricesAllPayload: readGz('data/prices_all.json.gz'),
+    detailsExtraPayload: readGz('data/details_extra.json.gz'),
+    priceHistoryPayload: readGz('data/price_history.json.gz'),
+  }
+);
+
+// 1. 驗證各本地地區查詢與後端 100% 一致
+const jsResults = {};
+for (const [key, kwargs] of cases) {
+  jsResults[key] = await eng.staticQueryGames({ mode: 'multi', page_size: 50, ...kwargs });
+}
+
+// 2. 驗證 4 語系切換時標題顯示策略與 CSV 標頭在地化
+const sampleGame = jsResults.jp_only.items.find((x) => x.id === '5001001');
+const titlesByLang = {};
+const csvHeadersByLang = {};
+eng.state.userRegion = { country: 'JP', currency: 'JPY', source: 'storage', manual: true };
+for (const lang of ['zh-Hant', 'zh-Hans', 'en', 'ja']) {
+  eng.i18n.setLang(lang, { persist: false });
+  eng.state.lang = lang;
+  titlesByLang[lang] = eng.formatDisplayTitle(sampleGame);
+  const csvStr = eng.buildStaticCsvString([sampleGame]);
+  csvHeadersByLang[lang] = csvStr.replace(/^\uFEFF/, '').split('\r\n')[0];
+}
+
+process.stdout.write(JSON.stringify({ jsResults, titlesByLang, csvHeadersByLang }));
+"""
+            runner = tmp_dir / "verify_region_vm.mjs"
+            runner.write_text(node_script, encoding="utf-8")
+            proc = subprocess.run(
+                ["node", str(runner), str(dist_dir), json.dumps(region_cases)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=15,
+            )
+            self.assertEqual(proc.returncode, 0, f"Node VM 本地地區與多語驗證失敗：\n{proc.stderr}")
+            out = json.loads(proc.stdout)
+
+            # 1. 逐組、逐筆驗證靜態引擎與後端 db.py 100% 吻合
+            for key, _ in region_cases:
+                py_r = py_results[key]
+                js_r = out["jsResults"][key]
+                self.assertEqual(js_r["total"], py_r["total"], f"{key} total 不一致")
+                self.assertEqual(
+                    [i["id"] for i in js_r["items"]],
+                    [i["id"] for i in py_r["items"]],
+                    f"{key} 排序順序不一致",
+                )
+                for py_item, js_item in zip(py_r["items"], js_r["items"]):
+                    self.assertEqual(js_item["home_currency"], py_item["home_currency"], f"{key}/{py_item['id']} home_currency")
+                    self.assertEqual(js_item["home_country"], py_item["home_country"], f"{key}/{py_item['id']} home_country")
+                    self.assertEqual(js_item["home_available"], py_item["home_available"], f"{key}/{py_item['id']} home_available")
+                    self.assertEqual(js_item["home_banned"], py_item["home_banned"], f"{key}/{py_item['id']} home_banned")
+                    self.assertEqual(js_item["home_final"], py_item["home_final"], f"{key}/{py_item['id']} home_final")
+                    if py_item["home_usd"] is None:
+                        self.assertIsNone(js_item["home_usd"])
+                    else:
+                        self.assertAlmostEqual(float(js_item["home_usd"]), float(py_item["home_usd"]), places=4)
+
+            # 2. 驗證標題在地化策略：zh-* 顯示中文譯名，en/ja 顯示英文原名
+            self.assertEqual(out["titlesByLang"]["zh-Hant"], "阿爾法全球大冒險")
+            self.assertEqual(out["titlesByLang"]["zh-Hans"], "阿爾法全球大冒險")
+            self.assertEqual(out["titlesByLang"]["en"], "Alpha Global Quest")
+            self.assertEqual(out["titlesByLang"]["ja"], "Alpha Global Quest")
+
+            # 3. 驗證 CSV 標頭隨語系與本地地區動態在地化
+            self.assertIn("本地實價(JPY)", out["csvHeadersByLang"]["zh-Hant"])
+            self.assertIn("本地实价(JPY)", out["csvHeadersByLang"]["zh-Hans"])
+            self.assertIn("Title", out["csvHeadersByLang"]["en"])
+            self.assertIn("Local Price (JPY)", out["csvHeadersByLang"]["en"])
+            self.assertIn("ゲーム名", out["csvHeadersByLang"]["ja"])
+            self.assertIn("ローカル価格(JPY)", out["csvHeadersByLang"]["ja"])
+            self.assertIn("日本購入可", out["csvHeadersByLang"]["ja"])
+
+    @unittest.skipUnless(REAL_DB_PATH.exists(), "本機尚未建立 data/indiegala.db，略過實庫整合測試")
+    def test_real_db_home_region_queries(self) -> None:
+        """驗證真實資料庫下多國本地地區實價查詢、禁售過濾與效能。"""
+        import db  # noqa: PLC0415
+
+        conn = db.get_connection(REAL_DB_PATH)
+        try:
+            for cur, cc in (("TWD", "TW"), ("JPY", "JP"), ("EUR", "DE"), ("GBP", "GB"), ("USD", "US")):
+                t0 = time.perf_counter()
+                res = db.query_games(conn, home_currency=cur, home_country=cc, home_only=True, page_size=20)
+                ms = (time.perf_counter() - t0) * 1000.0
+                self.assertGreater(res["total"], 1000, f"{cc}/{cur} 可售商品數異常過低")
+                self.assertLess(ms, 500.0, f"{cc}/{cur} home_only 查詢過慢：{ms:.1f}ms")
+                for item in res["items"]:
+                    self.assertEqual(item["home_currency"], cur)
+                    self.assertEqual(item["home_country"], cc)
+                    self.assertTrue(item["home_available"])
+                    self.assertFalse(item["home_banned"])
+                    self.assertIsNotNone(item["home_final"])
+        finally:
+            conn.close()
 
 
 if __name__ == "__main__":

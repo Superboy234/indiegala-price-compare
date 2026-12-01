@@ -40,6 +40,7 @@ CANONICAL_PLACEHOLDER: str = "<!-- CANONICAL_LINK_PLACEHOLDER -->"
 STATIC_ASSET_FILES: tuple[str, ...] = (
     "index.html",
     "style.css",
+    "i18n.js",
     "app.js",
 )
 
@@ -625,6 +626,13 @@ def build_static_site(
             dst = out_path / opt_asset
             shutil.copy2(src, dst)
             copied_assets[opt_asset] = dst.stat().st_size
+
+    for js_src in sorted(static_path.glob("*.js")):
+        if not js_src.is_file() or js_src.name in copied_assets:
+            continue
+        js_dst = out_path / js_src.name
+        shutil.copy2(js_src, js_dst)
+        copied_assets[js_src.name] = js_dst.stat().st_size
 
     for svg_src in sorted(static_path.glob("*.svg")):
         if not svg_src.is_file():

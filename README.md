@@ -39,7 +39,9 @@
 
 ## 核心功能亮點
 
-- **全球 109 幣別精準跨區比價與匯率換算**：整合 `open.er-api.com` 即時美元匯率並交叉比對 `regionStockAvailable` 與 `notAvailableRegions`，自動過濾無庫存、禁售區與過期假折扣；內建 37 種主力 VPN 幣別分類，於 109 種幣別中預設排除 `RUB` 與 10 種異常／廢止匯率幣別，亦可自由勾選自訂 VPN 地區清單或切換 USD / TWD 基準顯示。
+- **4 語系零依賴多語言前端（i18n）**：內建零依賴 ES Module [`static/i18n.js`](static/i18n.js)，完整支援 **繁體中文（`zh-Hant`）／简体中文（`zh-Hans`）／English（`en`）／日本語（`ja`）** 四大語系；首次進入自動依瀏覽器 `navigator.languages` 判定語系，可於頂欄純 SVG 地球圖示下拉選單即時熱切換免重新整理並持久化至 `localStorage`（`ig_lang_v1`）。全面覆蓋全站介面、37 主力區國家／幣別名、50+ 熱門 Steam 分類標籤、Steam 評價等級、SVG 走勢圖讀數、Toast 與 CSV 標頭；切換至 English / 日本語時自動以遊戲英文原名為主標題。
+- **使用者本地地區（User Region）零隱私風險自動偵測與動態實價**：採 3 層純瀏覽器 0ms 偵測機制——(1) `localStorage`（`ig_user_region_v1`）手動選擇 → (2) 瀏覽器真實時區 `Intl.DateTimeFormat().resolvedOptions().timeZone`（內建 100+ IANA 時區對照，**絕不發送外部 IP 地理定位 API**）→ (3) 瀏覽器語系 locale 退回（保底 `US/USD`）。頂欄可隨時切換「自動偵測」或全部 37 主力區，右上角基準顯示幣別自動升級為 **`USD ↔ {使用者本地幣別}`**（支援全部 108 組即時匯率換算）；主表「當地實價」欄、「當地可售」快捷開關、Active Chips 與詳情彈窗 KPI／禁售警示同步隨地區動態聯動（靜態模式 O(1) 直查 `prices_major.json.gz` 與禁售名單；本機模式透過 `home_currency`/`home_country`/`home_only` 精準查詢且 100% 向後相容 `tw_only`）。
+- **全球 109 幣別精準跨區比價與匯率換算**：整合 `open.er-api.com` 即時美元匯率並交叉比對 `regionStockAvailable` 與 `notAvailableRegions`，自動過濾無庫存、禁售區與過期假折扣；內建 37 種主力 VPN 幣別分類，於 109 種幣別中預設排除 `RUB` 與 10 種異常／廢止匯率幣別，亦可自由勾選自訂 VPN 地區清單或切換 `USD ↔ 本地幣別` 基準顯示。
 - **商店全目錄補齊與 VPN 多區疊加**：針對官方多幣別 RSS 未收錄的數千款商品（含 SEGA / ATLUS《女神異聞錄 Persona》全系列、Capcom、Bandai 與多數成人分類作品），透過 `--catalog-region` 掃描全站商店目錄並支援切換 VPN 多次疊加多區價格快照，補齊後的商品同享 Steam 評價、繁中譯名與 SteamDB 連結，並於介面標註「商店補錄」徽章。
 - **歷史價格走勢與新史低／今日降價追蹤**：由獨立模組 `price_history.py` 以**事件驅動壓縮**維護 `data/price_history.json` 與 `game_price_history` 表（僅在主力最低價、史低幣別或美區實價實際變動時追加點位，未變動日由前端水平延伸至最新追蹤日），同日多次重跑完全冪等不覆蓋前日收盤價或丟失降價標記；自動判定 `new_low`（破新史低）、`dropped`（今日降價 ≥ $0.01 且 ≥ 1%）、`at_low`（特價且平史低）、`normal` 與 `baseline` 狀態，支援 `price_trend` 篩選、`price_drop_pct` 降幅排序與詳情彈窗純 SVG 互動雙線階梯走勢圖；GitHub Actions 每日建置前自動從既有 GitHub Pages 延續 `price_history.json.gz`，累積永久跨日歷史曲線。
 - **SFW / NSFW 成人內容篩選開關**：提供「全部 / SFW（隱藏成人）/ NSFW（成人內容）」三段篩選、`18+` 標記與 CSV 分級欄位，採用三層精準訊號判定 `is_nsfw`——(1) IndieGala 商品 ID / SKU / 連結 / 圖片含 `_adult`、(2) Steam 官方內容分級描述子 `content_descriptorids` 含 `3`（Adult Only Sexual Content）或 `4`（Frequent Nudity or Sexual Content）、(3) Steam 強成人標籤 `9130`（Hentai）／`24904`（NSFW）／`5611`（Mature）或同時命中 `6650`（裸露）＋`12095`（色情內容）——精準涵蓋成人向作品而不誤殺一般主流 3A 大作。
@@ -96,9 +98,10 @@ indiegala-price-compare/
 ├── README.md            # 繁體中文說明文件
 ├── README.en.md         # English Documentation
 ├── static/
-│   ├── index.html       # 比價儀表板前端頁面（SVG Sprite、幾何背景、雙頭拉桿、分類膠囊、原生 dialog、SEO Meta / JSON-LD）
+│   ├── index.html       # 比價儀表板前端頁面（SVG Sprite、多語言與本地地區選單、幾何背景、雙頭拉桿、原生 dialog、SEO Meta）
 │   ├── style.css        # 介面樣式（Apple 26 Liquid Glass、亮暗主題、雙頭滑桿分離規則、互動特效）
-│   ├── app.js           # 前端互動邏輯（本機 API / 靜態 Gzip 雙引擎、多區/單區比價、幸運輪盤、SVG 特效引擎）
+│   ├── i18n.js          # 零依賴 4 語系翻譯字典（繁/簡/英/日）、37 區/50+ 標籤對照與 3 層時區本地地區偵測引擎
+│   ├── app.js           # 前端互動邏輯（本機 API / 靜態 Gzip 雙引擎、動態本地實價、多區/單區比價、幸運輪盤、SVG 特效引擎）
 │   ├── favicon.svg      # 品牌純 SVG 網站圖示
 │   └── og-image.png     # Open Graph / Twitter Card 社群分享預覽卡片（1200×630）
 ├── dist/                # 執行 build_static_site.py 後產生的靜態部署目錄（不納入版控）
@@ -234,7 +237,7 @@ python build_static_site.py --db data/indiegala.db --out dist
 
 支援參數：`--db`（預設 `data/indiegala.db`）、`--out`（預設 `dist`）、`--static`（預設 `static`）、`--site-url`（預設 `https://superboy234.github.io/indiegala-price-compare/`）。
 
-輸出目錄 `dist/` 包含前端資產（`index.html`、`style.css`、`app.js`、`favicon.svg`、`og-image.png`）、搜尋引擎檔案（`.nojekyll`、`robots.txt`、`sitemap.xml`）以及 `dist/data/` 內的緊湊資料包（Gzip `compresslevel=9`，供前端原生 `DecompressionStream('gzip')` 載入）：
+輸出目錄 `dist/` 包含前端資產（`index.html`、`style.css`、`i18n.js`、`app.js`、`favicon.svg`、`og-image.png`）、搜尋引擎檔案（`.nojekyll`、`robots.txt`、`sitemap.xml`）以及 `dist/data/` 內的緊湊資料包（Gzip `compresslevel=9`，供前端原生 `DecompressionStream('gzip')` 載入）：
 
 | 檔案 | 說明 |
 | :--- | :--- |
@@ -275,7 +278,10 @@ python build_static_site.py --db data/indiegala.db --out dist
 | `min_usd` / `max_usd` | float ≥ 0（可選） | 美區實價下限 / 上限（USD；若 `min_usd > max_usd` 會自動交換正規化） |
 | `on_sale` | `1` / `true` | 僅顯示特價中商品（已排除過期假折扣） |
 | `steam_only` | `1` / `true` | 僅顯示 Steam Key 商品 |
-| `tw_only` | `1` / `true` | 僅顯示台灣（TW）可售商品 |
+| `home_currency` | 3 碼幣別（預設 `TWD`） | 指定使用者本地幣別（如 `TWD`、`JPY`、`EUR`、`GBP`、`USD`），每筆結果回傳 `home_final`/`home_usd`/`home_available`/`home_banned`；非法幣別回 `400` |
+| `home_country` | 2 碼國碼（預設依幣別推導） | 指定使用者本地國碼（如 `TW`、`JP`、`DE`、`GB`、`US`），搭配 `not_available_regions` 精準判定當地禁售；非法國碼回 `400` |
+| `home_only` | `1` / `true` | 僅顯示所選本地地區有庫存且未被禁售的商品 |
+| `tw_only` | `1` / `true` | 僅顯示台灣（TW）可售商品（100% 向後相容保留） |
 | `exclude_locked_sku` | `1` / `true` | 排除明顯鎖區 SKU（如 `US_SKU`、`EU_SKU`、`LATAM_SKU` 等） |
 | `exclude_three_currency` | `1` / `true` | 排除僅有 USD/EUR/GBP 三幣別的無區價商品 |
 | `min_positive_pct` / `max_positive_pct` | int 0..100（可選） | Steam 好評率下限 / 上限（百分比整數；若下限 > 上限會自動交換正規化，非整數或超出 0..100 回 `400`） |
@@ -284,7 +290,7 @@ python build_static_site.py --db data/indiegala.db --out dist
 | `tags` | 逗號分隔正整數（可選） | 依 Steam `tag_id` 篩選遊戲類型（例如 `tags=3799,122`，多選採交集） |
 | `ids` | 逗號分隔商品 ID（可選，上限 500） | 限定僅查詢指定商品 ID 清單（供「稍後觀看」主表聯動與即時報價刷新使用）；明確傳 `ids=` 空值安全回傳 0 筆，超過 500 個 ID 回 `400 Bad Request` |
 | `watch_later_empty` | `1` / `true` | 標記空稍後觀看清單篩選，安全回傳 0 筆結果 |
-| `sort` | 預設 `ratio` | 排序欄位：`ratio`、`target_usd`、`save_usd`、`usd_final`、`usd_discount_pct`、`twd_final`、`title`、`review_pct`、`review_count`、`value_score`、`price_drop_pct` |
+| `sort` | 預設 `ratio` | 排序欄位：`ratio`、`target_usd`、`save_usd`、`usd_final`、`usd_discount_pct`、`home_final`、`twd_final`、`title`、`review_pct`、`review_count`、`value_score`、`price_drop_pct` |
 | `order` | `asc` \| `desc`（預設 `asc`） | 遞增或遞減排序 |
 | `page` | int ≥ 1（預設 `1`） | 頁碼 |
 | `page_size` | int 1..500（預設 `50`） | 每頁筆數（上限 500，支援稍後觀看清單一次拉取最新報價） |
