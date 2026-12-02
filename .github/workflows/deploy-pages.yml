@@ -55,8 +55,10 @@ jobs:
           path: |
             data/steam_meta.json
             data/steam_tags.json
-          key: steam-meta-${{ steps.cache-meta.outputs.week }}-${{ github.run_id }}
+          key: steam-meta-v2-${{ steps.cache-meta.outputs.week }}-${{ github.run_id }}
           restore-keys: |
+            steam-meta-v2-${{ steps.cache-meta.outputs.week }}-
+            steam-meta-v2-
             steam-meta-${{ steps.cache-meta.outputs.week }}-
             steam-meta-
 

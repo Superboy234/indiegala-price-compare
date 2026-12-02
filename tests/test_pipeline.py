@@ -3770,5 +3770,918 @@ process.stdout.write(JSON.stringify({ jsResults, titlesByLang, csvHeadersByLang 
             conn.close()
 
 
+class TestGlassSelectNoHScrollAndShortcuts(unittest.TestCase):
+    """驗證 Apple 26 Liquid Glass 下拉選單（6 個 select）、語言高辨識設計、零橫向捲軸表格與完整鍵盤快捷鍵系統。"""
+
+    def setUp(self) -> None:
+        self.html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        self.html_no_comments = re.sub(r"<!--.*?-->", "", self.html, flags=re.DOTALL)
+        self.css = (STATIC_DIR / "style.css").read_text(encoding="utf-8")
+        self.css_no_comments = re.sub(r"/\*.*?\*/", "", self.css, flags=re.DOTALL)
+        self.js = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+        self.i18n_js = (STATIC_DIR / "i18n.js").read_text(encoding="utf-8")
+
+    def test_html_glass_select_translate_icon_and_shortcuts_dialog(self) -> None:
+        """驗證 #ig-icon-translate、#ig-icon-keyboard、全站 6 個 select 掛載、9 欄表格與 #shortcuts-dialog。"""
+        # 1. 純 SVG 圖示存在且有對應引用
+        self.assertIn('id="ig-icon-translate"', self.html_no_comments)
+        self.assertIn('href="#ig-icon-translate"', self.html_no_comments)
+        self.assertIn('id="ig-icon-keyboard"', self.html_no_comments)
+        self.assertIn('href="#ig-icon-keyboard"', self.html_no_comments)
+
+        # 2. 6 個 <select> 全數具備 GlassSelect 掛載容器與 data-glass-select 標記
+        expected_selects = (
+            ("user-region-select", "region"),
+            ("lang-select", "lang"),
+            ("single-currency-select", "currency"),
+            ("quick-sort-select", "sort"),
+            ("page-size-select", "pagesize"),
+            ("wl-sort-select", "wl-sort"),
+        )
+        for sid, kind in expected_selects:
+            self.assertIn(f'id="{sid}"', self.html_no_comments, f"缺少 <select id=\"{sid}\">")
+            self.assertIn(f'data-glass-select="{kind}"', self.html_no_comments, f"缺少 data-glass-select=\"{kind}\"")
+
+        # 3. 語言切換永遠附帶國際共通詞 Language
+        lang_match = re.search(r'<select\b[^>]*\bid="lang-select"[^>]*>', self.html_no_comments)
+        self.assertIsNotNone(lang_match)
+        self.assertIn("Language", lang_match.group(0))
+
+        # 4. 搜尋框鍵帽提示、頂欄快捷鍵鈕與 #shortcuts-dialog（closedby="any" + aria-labelledby）
+        self.assertIn('id="search-kbd-hint"', self.html_no_comments)
+        self.assertIn('id="btn-shortcuts"', self.html_no_comments)
+        sc_dialog = re.search(r'<dialog\b[^>]*\bid="shortcuts-dialog"[^>]*>', self.html_no_comments)
+        self.assertIsNotNone(sc_dialog, "缺少 <dialog id=\"shortcuts-dialog\">")
+        self.assertRegex(sc_dialog.group(0), r'closedby=["\']any["\']')
+        self.assertRegex(sc_dialog.group(0), r'aria-labelledby=["\']shortcuts-dialog-title["\']')
+
+        # 5. 表格精簡為 9 欄（折扣整合至美區實價欄，無獨立 .col-discount）
+        self.assertNotIn("col-discount", self.html_no_comments)
+        self.assertIn('colspan="9"', self.html_no_comments)
+
+    def test_css_glass_select_scrollbars_and_zero_horizontal_scroll(self) -> None:
+        """驗證 GlassSelect 液態玻璃樣式、base-select 漸進增強、標準與 WebKit 捲軸、以及桌機零橫向捲軸規範。"""
+        for token in (
+            ".glass-select-popover",
+            ".glass-select-trigger--lang",
+            "appearance: base-select",
+            "::picker(select)",
+            "scrollbar-width: thin",
+            "scrollbar-color: var(--glass-scroll-thumb) transparent",
+            "@supports not (scrollbar-color: auto)",
+            "::-webkit-scrollbar-thumb",
+            "@starting-style",
+            ".glass-select-popover:popover-open",
+            "has-open-glass-select",
+            ".shortcuts-dialog",
+            ".kbd-cap",
+            ".search-kbd-hint",
+            "overflow-x: clip",
+        ):
+            self.assertIn(token, self.css_no_comments, f"style.css 缺少必要樣式：{token}")
+
+        # 確認 @supports not (scrollbar-color: auto) 內部確實含 scrollbar-width: auto 重設
+        webkit_fallback = re.search(
+            r"@supports\s+not\s*\(\s*scrollbar-color\s*:\s*auto\s*\)\s*\{([\s\S]*?)\n\}",
+            self.css_no_comments,
+        )
+        self.assertIsNotNone(webkit_fallback, "缺少 @supports not (scrollbar-color: auto) 回退區塊")
+        self.assertIn("scrollbar-width: auto", webkit_fallback.group(1))
+
+        # 驗證 .price-table 採用 table-layout: fixed 且無任何會撐爆 1280px 桌機的 min-width（> 1024px）
+        price_table_blocks = re.findall(
+            r"\.price-table\s*\{([^}]*)\}",
+            self.css_no_comments,
+        )
+        self.assertTrue(price_table_blocks, "找不到 .price-table 規則")
+        merged_pt = "\n".join(price_table_blocks)
+        self.assertIn("table-layout: fixed", merged_pt)
+        self.assertIn("width: 100%", merged_pt)
+        for mw in re.findall(r"min-width\s*:\s*(\d+)px", merged_pt):
+            self.assertLessEqual(int(mw), 1024, f".price-table min-width 過寬將導致桌機橫向捲軸：{mw}px")
+
+        # 不可對 html 或 body 套用會破壞 position: sticky 的 overflow-x: hidden
+        for sel_name in ("html", "body"):
+            for blk in re.findall(rf"(?:^|\n){sel_name}\s*\{{([^}}]*)\}}", self.css_no_comments):
+                self.assertNotIn("overflow-x: hidden", blk, f"{sel_name} 不可使用 overflow-x: hidden 破壞 sticky")
+
+        # 確認零 SVG <filter>
+        self.assertNotRegex(self.html_no_comments, r"<(?:filter|feGaussianBlur)\b")
+
+    def test_node_vm_glass_select_language_search_sync_and_shortcuts(self) -> None:
+        """透過 Node VM 實測 GlassSelect 語言雙語選單、多語搜尋過濾、DOM 同步與全域鍵盤快捷鍵系統。"""
+        node_script = r"""
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const [staticDir] = process.argv.slice(2);
+
+const memStorage = new Map();
+globalThis.localStorage = {
+  getItem: (k) => (memStorage.has(k) ? memStorage.get(k) : null),
+  setItem: (k, v) => { memStorage.set(k, String(v)); },
+  removeItem: (k) => { memStorage.delete(k); },
+};
+
+// 輕量模擬 DOM 節點，實測 mountGlassSelect + 切換同步
+class MiniClassList {
+  constructor() { this.set = new Set(); }
+  add(...cs) { cs.forEach((c) => c && this.set.add(c)); }
+  remove(...cs) { cs.forEach((c) => this.set.delete(c)); }
+  toggle(c, force) {
+    if (force === undefined) {
+      if (this.set.has(c)) { this.set.delete(c); return false; }
+      this.set.add(c); return true;
+    }
+    if (force) this.set.add(c); else this.set.delete(c);
+    return Boolean(force);
+  }
+  contains(c) { return this.set.has(c); }
+}
+
+class MiniEl {
+  constructor(tag) {
+    this.tagName = String(tag).toUpperCase();
+    this.children = [];
+    this.parentNode = null;
+    this.attributes = new Map();
+    this.listeners = new Map();
+    this.dataset = {};
+    this.style = { setProperty() {} };
+    this.classList = new MiniClassList();
+    this.hidden = false;
+    this.disabled = false;
+    this.tabIndex = 0;
+    this.value = '';
+    this.textContent = '';
+    this.isConnected = true;
+    this._popoverOpen = false;
+  }
+  get id() { return this.attributes.get('id') || ''; }
+  set id(v) { this.attributes.set('id', String(v)); }
+  get className() { return Array.from(this.classList.set).join(' '); }
+  set className(v) {
+    this.classList = new MiniClassList();
+    String(v || '').split(/\s+/).filter(Boolean).forEach((c) => this.classList.add(c));
+  }
+  get options() {
+    const out = [];
+    const walk = (n) => {
+      for (const ch of n.children) {
+        if (ch.tagName === 'OPTION') out.push(ch);
+        else if (ch.tagName === 'OPTGROUP') walk(ch);
+      }
+    };
+    walk(this);
+    return out;
+  }
+  setAttribute(k, v) {
+    this.attributes.set(k, String(v));
+    if (k === 'class') this.className = v;
+  }
+  getAttribute(k) { return this.attributes.has(k) ? this.attributes.get(k) : null; }
+  removeAttribute(k) { this.attributes.delete(k); }
+  hasAttribute(k) { return this.attributes.has(k); }
+  append(...nodes) {
+    for (const n of nodes) {
+      if (!n) continue;
+      if (n.tagName === '#FRAGMENT') {
+        this.append(...n.children);
+        continue;
+      }
+      n.parentNode = this;
+      this.children.push(n);
+    }
+  }
+  replaceChildren(...nodes) {
+    this.children = [];
+    this.append(...nodes);
+  }
+  insertBefore(newNode, refNode) {
+    const idx = this.children.indexOf(refNode);
+    newNode.parentNode = this;
+    if (idx >= 0) this.children.splice(idx, 0, newNode);
+    else this.children.push(newNode);
+  }
+  remove() {
+    if (!this.parentNode) return;
+    const idx = this.parentNode.children.indexOf(this);
+    if (idx >= 0) this.parentNode.children.splice(idx, 1);
+    this.parentNode = null;
+  }
+  addEventListener(type, fn) {
+    if (!this.listeners.has(type)) this.listeners.set(type, []);
+    this.listeners.get(type).push(fn);
+  }
+  removeEventListener() {}
+  dispatchEvent(ev) {
+    const list = this.listeners.get(ev.type) || [];
+    for (const fn of list) fn(ev);
+    return true;
+  }
+  closest(sel) {
+    let cur = this;
+    while (cur) {
+      if (sel === '.glass-select-host' && cur.classList.contains('glass-select-host')) return cur;
+      if (sel === 'dialog' && cur.tagName === 'DIALOG') return cur;
+      cur = cur.parentNode;
+    }
+    return null;
+  }
+  contains(other) {
+    let cur = other;
+    while (cur) {
+      if (cur === this) return true;
+      cur = cur.parentNode;
+    }
+    return false;
+  }
+  focus() {}
+  blur() {}
+  getBoundingClientRect() { return { left: 900, right: 1060, top: 20, bottom: 52, width: 160, height: 32 }; }
+  collectText() {
+    const parts = [];
+    if (this.textContent) parts.push(this.textContent);
+    for (const ch of this.children) parts.push(ch.collectText());
+    return parts.join(' ').replace(/\s+/g, ' ').trim();
+  }
+}
+
+const bodyEl = new MiniEl('body');
+globalThis.Node = MiniEl;
+globalThis.Element = MiniEl;
+globalThis.HTMLElement = MiniEl;
+globalThis.window = {
+  innerWidth: 1280,
+  innerHeight: 800,
+  location: { hostname: 'superboy234.github.io', origin: 'https://superboy234.github.io' },
+  matchMedia: () => ({ matches: false, addEventListener() {} }),
+  addEventListener() {},
+  removeEventListener() {},
+};
+globalThis.requestAnimationFrame = (cb) => cb();
+globalThis.document = {
+  documentElement: { dataset: {}, lang: 'zh-Hant' },
+  body: bodyEl,
+  activeElement: null,
+  createElement: (tag) => new MiniEl(tag),
+  createElementNS: (_ns, tag) => new MiniEl(tag),
+  createDocumentFragment: () => new MiniEl('#fragment'),
+  getElementById: () => null,
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  addEventListener() {},
+  removeEventListener() {},
+};
+
+globalThis.__IG_TEST_MODE__ = true;
+await import(pathToFileURL(path.join(staticDir, 'app.js')).href);
+const eng = globalThis.__IG_STATIC_ENGINE__;
+
+// 1. 驗證全站 6 個 <select> 納管與搜尋門檻
+const ids = eng.GLASS_SELECT_IDS;
+const threshold = eng.GLASS_SELECT_SEARCH_THRESHOLD;
+
+// 2. 驗證 4 語系 topbar.langTip 皆含國際詞 Language，且語言選單 4 項皆含原生名 + 國際英文副標
+const langTips = {};
+for (const lang of eng.i18n.SUPPORTED_LANGS) {
+  langTips[lang] = eng.i18n.t('topbar.langTip', null, lang);
+}
+const langEntries = eng.buildGlassSelectEntriesFromSelect(null, 'lang');
+
+// 3. 驗證 37 主力區地區選單搜尋（JP / Japan / 日本 / UAH / 烏克蘭 / 無命中）
+const regionEntries = eng.buildGlassSelectEntriesFromSelect(null, 'region', {
+  lang: 'zh-Hant',
+  autoDetected: { country: 'TW', currency: 'TWD', source: 'timezone', manual: false },
+});
+const regionSearch = {
+  total: regionEntries.length,
+  firstAuto: regionEntries[0],
+  jpByCode: eng.filterGlassSelectEntries(regionEntries, 'JP').map((x) => x.value),
+  jpByEn: eng.filterGlassSelectEntries(regionEntries, 'Japan').map((x) => x.value),
+  jpByZh: eng.filterGlassSelectEntries(regionEntries, '日本').map((x) => x.value),
+  uaByCur: eng.filterGlassSelectEntries(regionEntries, 'UAH').map((x) => x.value),
+  uaByZh: eng.filterGlassSelectEntries(regionEntries, '烏克蘭').map((x) => x.value),
+  emptyHit: eng.filterGlassSelectEntries(regionEntries, 'NoSuchRegion999').length,
+};
+
+// 4. 驗證幣別選單搜尋（含 optgroup 分組過濾與多語匹配）
+const fakeCurSelect = new MiniEl('select');
+fakeCurSelect.id = 'single-currency-select';
+const gMajor = new MiniEl('optgroup');
+gMajor.label = '主力幣別';
+for (const c of ['UAH', 'JPY', 'TWD', 'USD', 'EUR']) {
+  const o = new MiniEl('option');
+  o.value = c;
+  o.textContent = c;
+  gMajor.append(o);
+}
+fakeCurSelect.append(gMajor);
+const curEntries = eng.buildGlassSelectEntriesFromSelect(fakeCurSelect, 'currency', {
+  lang: 'zh-Hant',
+  currencyMap: new Map([
+    ['UAH', { currency: 'UAH', name_zh: '烏克蘭赫里夫納', country_codes: ['UA'], tier: 'major', is_anomaly_fx: false }],
+    ['JPY', { currency: 'JPY', name_zh: '日圓', country_codes: ['JP'], tier: 'major', is_anomaly_fx: false }],
+    ['TWD', { currency: 'TWD', name_zh: '新台幣', country_codes: ['TW'], tier: 'major', is_anomaly_fx: false }],
+    ['USD', { currency: 'USD', name_zh: '美元', country_codes: ['US'], tier: 'major', is_anomaly_fx: false }],
+    ['EUR', { currency: 'EUR', name_zh: '歐元', country_codes: ['DE', 'FR'], tier: 'major', is_anomaly_fx: false }],
+  ]),
+});
+const curSearch = {
+  uahByZh: eng.filterGlassSelectEntries(curEntries, '烏克蘭').filter((x) => x.type === 'option').map((x) => x.value),
+  jpyByEn: eng.filterGlassSelectEntries(curEntries, 'Japan').filter((x) => x.type === 'option').map((x) => x.value),
+  eurByDe: eng.filterGlassSelectEntries(curEntries, 'DE').filter((x) => x.type === 'option').map((x) => x.value),
+};
+
+// 5. 驗證真實掛載 mountGlassSelect 並切換語言與地區時，底層 <select> 與視覺觸發鈕同步
+const hostLang = new MiniEl('div');
+hostLang.className = 'glass-select-host';
+hostLang.dataset.glassSelect = 'lang';
+const selLang = new MiniEl('select');
+selLang.id = 'lang-select';
+selLang.setAttribute('data-tip', eng.i18n.t('topbar.langTip', null, 'zh-Hant'));
+for (const code of ['zh-Hant', 'zh-Hans', 'en', 'ja']) {
+  const o = new MiniEl('option');
+  o.value = code;
+  o.textContent = code;
+  selLang.append(o);
+}
+selLang.value = 'zh-Hant';
+hostLang.append(selLang);
+bodyEl.append(hostLang);
+
+let langChangeCount = 0;
+selLang.addEventListener('change', () => { langChangeCount += 1; });
+const langInst = eng.mountGlassSelect(selLang);
+const triggerBefore = langInst.triggerBtn.collectText();
+selLang.value = 'ja';
+selLang.dispatchEvent(new Event('change'));
+const triggerAfterJa = langInst.triggerBtn.collectText();
+langInst.destroy();
+
+// 5b. 驗證地區選單掛載與點擊選項同步底層 <select> 與視覺觸發鈕
+const hostReg = new MiniEl('div');
+hostReg.className = 'glass-select-host';
+hostReg.dataset.glassSelect = 'region';
+const selReg = new MiniEl('select');
+selReg.id = 'user-region-select';
+for (const code of ['auto', 'TW', 'JP', 'UA']) {
+  const o = new MiniEl('option');
+  o.value = code;
+  o.textContent = code;
+  selReg.append(o);
+}
+selReg.value = 'auto';
+hostReg.append(selReg);
+bodyEl.append(hostReg);
+
+let regChangeCount = 0;
+selReg.addEventListener('change', () => { regChangeCount += 1; });
+const regInst = eng.mountGlassSelect(selReg);
+const regTriggerAuto = regInst.triggerBtn.collectText();
+regInst.open();
+const jpBtn = regInst.listEl.children.find((n) => n.dataset && n.dataset.value === 'JP');
+jpBtn.dispatchEvent({ type: 'click', preventDefault() {}, stopPropagation() {} });
+const regValueAfterClick = selReg.value;
+const regTriggerAfterJp = regInst.triggerBtn.collectText();
+regInst.destroy();
+
+// 6. 驗證快捷鍵輸入框防誤觸與全部 10 組按鍵派發
+const editableChecks = {
+  input: eng.isEditableShortcutTarget({ tagName: 'INPUT' }),
+  textarea: eng.isEditableShortcutTarget({ tagName: 'TEXTAREA' }),
+  select: eng.isEditableShortcutTarget({ tagName: 'SELECT' }),
+  contentEditable: eng.isEditableShortcutTarget({ tagName: 'DIV', isContentEditable: true }),
+  button: eng.isEditableShortcutTarget({ tagName: 'BUTTON' }),
+  body: eng.isEditableShortcutTarget({ tagName: 'BODY' }),
+};
+
+const fired = [];
+let dialogOpen = false;
+let watchLaterOpen = false;
+let shortcutsOpen = false;
+let selectOpen = false;
+let searchFocused = false;
+let activeTarget = { tagName: 'BODY' };
+
+const hooks = {
+  hasOpenDialog: () => dialogOpen,
+  isWatchLaterOpen: () => watchLaterOpen,
+  isShortcutsOpen: () => shortcutsOpen,
+  hasOpenGlassSelect: () => selectOpen,
+  getActiveElement: () => activeTarget,
+  focusSearch: () => { fired.push('focus-search'); searchFocused = true; },
+  blurSearchIfFocused: () => {
+    if (!searchFocused) return false;
+    searchFocused = false;
+    fired.push('blur-search');
+    return true;
+  },
+  closeGlassSelects: () => { if (selectOpen) { selectOpen = false; fired.push('close-select'); } },
+  closeOpenDialogs: () => {
+    dialogOpen = false; watchLaterOpen = false; shortcutsOpen = false;
+    fired.push('close-dialog');
+  },
+  toggleAdvanced: () => fired.push('toggle-advanced'),
+  toggleWatchLater: () => {
+    watchLaterOpen = !watchLaterOpen;
+    dialogOpen = watchLaterOpen;
+    fired.push('toggle-watch-later');
+  },
+  openLucky: () => fired.push('open-lucky'),
+  resetFilters: () => fired.push('reset-filters'),
+  toggleCurrency: () => fired.push('toggle-currency'),
+  cycleTheme: () => fired.push('cycle-theme'),
+  prevPage: () => fired.push('prev-page'),
+  nextPage: () => fired.push('next-page'),
+  toggleShortcuts: () => {
+    shortcutsOpen = !shortcutsOpen;
+    dialogOpen = shortcutsOpen;
+    fired.push('toggle-shortcuts');
+  },
+};
+
+const mkEv = (key, opts = {}) => ({
+  key,
+  ctrlKey: Boolean(opts.ctrlKey),
+  metaKey: Boolean(opts.metaKey),
+  altKey: Boolean(opts.altKey),
+  shiftKey: Boolean(opts.shiftKey),
+  isComposing: Boolean(opts.isComposing),
+  target: opts.target || activeTarget,
+  preventDefault() {},
+});
+
+const shortcutResults = {
+  slash: eng.handleGlobalShortcutKeydown(mkEv('/'), hooks),
+  escBlurSearch: eng.handleGlobalShortcutKeydown(mkEv('Escape'), hooks),
+  ctrlK: eng.handleGlobalShortcutKeydown(mkEv('k', { ctrlKey: true }), hooks),
+  escBlurAfterCtrlK: eng.handleGlobalShortcutKeydown(mkEv('Escape'), hooks),
+  advA: eng.handleGlobalShortcutKeydown(mkEv('a'), hooks),
+  wlOpenW: eng.handleGlobalShortcutKeydown(mkEv('w'), hooks),
+  wlCloseW: eng.handleGlobalShortcutKeydown(mkEv('W'), hooks),
+  luckyL: eng.handleGlobalShortcutKeydown(mkEv('l'), hooks),
+  resetR: eng.handleGlobalShortcutKeydown(mkEv('r'), hooks),
+  curC: eng.handleGlobalShortcutKeydown(mkEv('c'), hooks),
+  themeT: eng.handleGlobalShortcutKeydown(mkEv('t'), hooks),
+  prevArrow: eng.handleGlobalShortcutKeydown(mkEv('ArrowLeft'), hooks),
+  nextArrow: eng.handleGlobalShortcutKeydown(mkEv('ArrowRight'), hooks),
+  prevBracket: eng.handleGlobalShortcutKeydown(mkEv('['), hooks),
+  nextBracket: eng.handleGlobalShortcutKeydown(mkEv(']'), hooks),
+  helpOpenQ: eng.handleGlobalShortcutKeydown(mkEv('?', { shiftKey: true }), hooks),
+  helpCloseQ: eng.handleGlobalShortcutKeydown(mkEv('?', { shiftKey: true }), hooks),
+  // 防誤觸測試：在 input / textarea / contenteditable / composing / Ctrl+R 中必須回 null
+  blockedInInput: eng.handleGlobalShortcutKeydown(mkEv('a', { target: { tagName: 'INPUT' } }), hooks),
+  blockedInTextarea: eng.handleGlobalShortcutKeydown(mkEv('r', { target: { tagName: 'TEXTAREA' } }), hooks),
+  blockedInContentEditable: eng.handleGlobalShortcutKeydown(mkEv('w', { target: { tagName: 'DIV', isContentEditable: true } }), hooks),
+  blockedComposing: eng.handleGlobalShortcutKeydown(mkEv('a', { isComposing: true }), hooks),
+  blockedCtrlR: eng.handleGlobalShortcutKeydown(mkEv('r', { ctrlKey: true }), hooks),
+  blockedAltT: eng.handleGlobalShortcutKeydown(mkEv('t', { altKey: true }), hooks),
+};
+
+process.stdout.write(JSON.stringify({
+  ids,
+  threshold,
+  langTips,
+  langEntries,
+  regionSearch,
+  curSearch,
+  triggerBefore,
+  triggerAfterJa,
+  langChangeCount,
+  regTriggerAuto,
+  regValueAfterClick,
+  regTriggerAfterJp,
+  regChangeCount,
+  editableChecks,
+  shortcutResults,
+}));
+"""
+        with tempfile.TemporaryDirectory(prefix="ig_glass_select_") as tmp:
+            runner = Path(tmp) / "verify_glass_select.mjs"
+            runner.write_text(node_script, encoding="utf-8")
+            proc = subprocess.run(
+                ["node", str(runner), str(STATIC_DIR)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=15,
+            )
+            self.assertEqual(proc.returncode, 0, f"Node VM GlassSelect/Shortcuts 驗證失敗：\n{proc.stderr}")
+            out = json.loads(proc.stdout)
+
+            # 1. 全站 6 個 <select> 與搜尋門檻
+            self.assertEqual(
+                out["ids"],
+                [
+                    "user-region-select",
+                    "lang-select",
+                    "single-currency-select",
+                    "quick-sort-select",
+                    "page-size-select",
+                    "wl-sort-select",
+                ],
+            )
+            self.assertEqual(out["threshold"], 8)
+
+            # 2. 語言選單 4 項皆含原生名 + 國際英文副標 + 徽章，且 4 語 tip 永遠包含 Language
+            for lang, tip in out["langTips"].items():
+                self.assertIn("Language", tip, f"{lang} topbar.langTip 必須含國際詞 Language")
+            lang_by_code = {x["value"]: x for x in out["langEntries"]}
+            self.assertEqual(set(lang_by_code.keys()), {"zh-Hant", "zh-Hans", "en", "ja"})
+            self.assertEqual(
+                (lang_by_code["zh-Hant"]["badge"], lang_by_code["zh-Hant"]["primaryText"], lang_by_code["zh-Hant"]["subText"]),
+                ("繁", "繁體中文", "Traditional Chinese · ZH-TW"),
+            )
+            self.assertEqual(
+                (lang_by_code["zh-Hans"]["badge"], lang_by_code["zh-Hans"]["primaryText"], lang_by_code["zh-Hans"]["subText"]),
+                ("简", "简体中文", "Simplified Chinese · ZH-CN"),
+            )
+            self.assertEqual(
+                (lang_by_code["en"]["badge"], lang_by_code["en"]["primaryText"], lang_by_code["en"]["subText"]),
+                ("EN", "English", "International · EN"),
+            )
+            self.assertEqual(
+                (lang_by_code["ja"]["badge"], lang_by_code["ja"]["primaryText"], lang_by_code["ja"]["subText"]),
+                ("JA", "日本語", "Japanese · JA"),
+            )
+
+            # 3. 地區選單（38 項 > 8）與幣別選單即時多語搜尋
+            rs = out["regionSearch"]
+            self.assertEqual(rs["total"], 38)
+            self.assertEqual(rs["firstAuto"]["value"], "auto")
+            self.assertEqual(rs["firstAuto"]["badge"], "AUTO")
+            self.assertTrue(rs["firstAuto"]["dividerAfter"])
+            self.assertIn("JP", rs["jpByCode"])
+            self.assertIn("JP", rs["jpByEn"])
+            self.assertIn("JP", rs["jpByZh"])
+            self.assertIn("UA", rs["uaByCur"])
+            self.assertIn("UA", rs["uaByZh"])
+            self.assertEqual(rs["emptyHit"], 0)
+
+            cs = out["curSearch"]
+            self.assertIn("UAH", cs["uahByZh"])
+            self.assertIn("JPY", cs["jpyByEn"])
+            self.assertIn("EUR", cs["eurByDe"])
+
+            # 4. DOM 掛載與視覺觸發鈕同步（語言＋地區點選同步底層 <select> 與 change 事件）
+            self.assertIn("繁體中文", out["triggerBefore"])
+            self.assertIn("ZH-TW", out["triggerBefore"])
+            self.assertIn("日本語", out["triggerAfterJa"])
+            self.assertIn("JA", out["triggerAfterJa"])
+            self.assertEqual(out["langChangeCount"], 1)
+            self.assertEqual(out["regValueAfterClick"], "JP")
+            self.assertIn("日本", out["regTriggerAfterJp"])
+            self.assertIn("JPY", out["regTriggerAfterJp"])
+            self.assertEqual(out["regChangeCount"], 1)
+
+            # 5. 快捷鍵防誤觸與全 10 組派發驗證
+            self.assertEqual(
+                out["editableChecks"],
+                {
+                    "input": True,
+                    "textarea": True,
+                    "select": True,
+                    "contentEditable": True,
+                    "button": False,
+                    "body": False,
+                },
+            )
+            sr = out["shortcutResults"]
+            self.assertEqual(sr["slash"], "focus-search")
+            self.assertEqual(sr["escBlurSearch"], "blur-search")
+            self.assertEqual(sr["ctrlK"], "focus-search")
+            self.assertEqual(sr["escBlurAfterCtrlK"], "blur-search")
+            self.assertEqual(sr["advA"], "toggle-advanced")
+            self.assertEqual(sr["wlOpenW"], "toggle-watch-later")
+            self.assertEqual(sr["wlCloseW"], "toggle-watch-later")
+            self.assertEqual(sr["luckyL"], "open-lucky")
+            self.assertEqual(sr["resetR"], "reset-filters")
+            self.assertEqual(sr["curC"], "toggle-currency")
+            self.assertEqual(sr["themeT"], "cycle-theme")
+            self.assertEqual(sr["prevArrow"], "prev-page")
+            self.assertEqual(sr["nextArrow"], "next-page")
+            self.assertEqual(sr["prevBracket"], "prev-page")
+            self.assertEqual(sr["nextBracket"], "next-page")
+            self.assertEqual(sr["helpOpenQ"], "toggle-shortcuts")
+            self.assertEqual(sr["helpCloseQ"], "toggle-shortcuts")
+            for blocked_key in (
+                "blockedInInput",
+                "blockedInTextarea",
+                "blockedInContentEditable",
+                "blockedComposing",
+                "blockedCtrlR",
+                "blockedAltT",
+            ):
+                self.assertIsNone(sr[blocked_key], f"快捷鍵在 {blocked_key} 情境下應被安全忽略")
+
+
+class TestSteamRegionFallbackEnrichment(unittest.TestCase):
+    """驗證 steam_enrich.py 多國鎖區回補（TW -> US -> GB -> JP）、舊快取自癒與實庫 Silent Hill Homecoming 直連。"""
+
+    def test_is_country_restricted_and_parse_store_item_guards(self) -> None:
+        import steam_enrich as se  # noqa: PLC0415
+
+        # 1. 官方拼字 unvailable 與標準拼字 unavailable 皆辨識為鎖區
+        self.assertTrue(
+            se.is_country_restricted_item(
+                {
+                    "id": 19000,
+                    "success": 15,
+                    "visible": False,
+                    "unvailable_for_country_restriction": True,
+                    "name": "Silent Hill Homecoming",
+                    "store_url_path": "app/19000/Silent_Hill_Homecoming",
+                }
+            )
+        )
+        self.assertTrue(
+            se.is_country_restricted_item(
+                {
+                    "id": 19000,
+                    "unavailable_for_country_restriction": True,
+                    "name": "Silent Hill Homecoming",
+                }
+            )
+        )
+        self.assertTrue(
+            se.is_country_restricted_item(
+                {
+                    "id": 326350,
+                    "visible": False,
+                    "store_url_path": "app/326350/Maszyny_Rolnicze_2015/",
+                    "name": "Maszyny Rolnicze 2015",
+                }
+            )
+        )
+
+        # 2. 假 ID / PackageID（appid=0, app/0/）不可誤判為鎖區，且即使開啟 fallback 仍維持 valid=False
+        fake_raw = {
+            "id": 1062,
+            "appid": 0,
+            "success": 15,
+            "visible": False,
+            "name": "",
+            "store_url_path": "app/0/",
+        }
+        self.assertFalse(se.is_country_restricted_item(fake_raw))
+        parsed_fake = se.parse_store_item(fake_raw, requested_appid=1062, allow_restricted_fallback=True)
+        self.assertFalse(parsed_fake["valid"])
+        self.assertEqual(parsed_fake.get("region_checked"), se.STEAM_REGION_CHECK_VERSION)
+
+        # 3. 真實鎖區但具備有效 app/<id>/ 路徑與名稱時，開啟 allow_restricted_fallback 回傳最小有效紀錄
+        locked_raw = {
+            "id": 326350,
+            "success": 15,
+            "visible": False,
+            "unvailable_for_country_restriction": True,
+            "name": "Maszyny Rolnicze 2015",
+            "store_url_path": "app/326350/Maszyny_Rolnicze_2015/",
+        }
+        parsed_fallback = se.parse_store_item(
+            locked_raw, requested_appid=326350, allow_restricted_fallback=True
+        )
+        self.assertTrue(parsed_fallback["valid"])
+        self.assertTrue(parsed_fallback.get("region_restricted"))
+        self.assertEqual(parsed_fallback["appid"], 326350)
+        self.assertEqual(parsed_fallback["name_zh"], "Maszyny Rolnicze 2015")
+
+    def test_enrich_multi_region_fallback_chain_and_cache_self_heal(self) -> None:
+        from unittest import mock  # noqa: PLC0415
+        from urllib.parse import parse_qs, urlparse  # noqa: PLC0415
+
+        import steam_enrich as se  # noqa: PLC0415
+
+        calls: list[tuple[str, str, list[int]]] = []
+
+        def fake_http_get_json(url: str, *, timeout: int = 30, retries: int = 3) -> dict[str, Any]:
+            parsed = urlparse(url)
+            qs = parse_qs(parsed.query)
+            input_json = json.loads(qs["input_json"][0])
+            ctx = input_json.get("context") or {}
+            cc = str(ctx.get("country_code") or "")
+            lang = str(ctx.get("language") or "")
+            ids = [int(x["appid"]) for x in input_json.get("ids") or []]
+            calls.append((cc, lang, ids))
+
+            store_items = []
+            for aid in ids:
+                if aid == 19000:
+                    if cc == "US":
+                        store_items.append(
+                            {
+                                "id": 19000,
+                                "appid": 19000,
+                                "success": 1,
+                                "visible": True,
+                                "type": 0,
+                                "name": "Silent Hill Homecoming",
+                                "store_url_path": "app/19000/Silent_Hill_Homecoming/",
+                                "basic_info": {
+                                    "publishers": [{"name": "KONAMI"}],
+                                    "developers": [{"name": "Double Helix Games"}],
+                                },
+                                "tagids": [1667, 21],
+                            }
+                        )
+                    else:
+                        store_items.append(
+                            {
+                                "id": 19000,
+                                "success": 15,
+                                "visible": False,
+                                "unvailable_for_country_restriction": True,
+                                "name": "Silent Hill Homecoming",
+                                "store_url_path": "app/19000/Silent_Hill_Homecoming/",
+                            }
+                        )
+                elif aid == 106000:
+                    if cc == "GB":
+                        store_items.append(
+                            {
+                                "id": 106000,
+                                "appid": 106000,
+                                "success": 1,
+                                "visible": True,
+                                "type": 0,
+                                "name": "The Cursed Crusade",
+                                "store_url_path": "app/106000/The_Cursed_Crusade/",
+                                "basic_info": {"publishers": [{"name": "ATLUS USA"}]},
+                            }
+                        )
+                    else:
+                        store_items.append(
+                            {
+                                "id": 106000,
+                                "success": 15,
+                                "visible": False,
+                                "unvailable_for_country_restriction": True,
+                                "name": "The Cursed Crusade",
+                                "store_url_path": "app/106000/The_Cursed_Crusade/",
+                            }
+                        )
+                elif aid == 777001:
+                    if cc == "JP":
+                        store_items.append(
+                            {
+                                "id": 777001,
+                                "appid": 777001,
+                                "success": 1,
+                                "visible": True,
+                                "type": 0,
+                                "name": "JP Exclusive Visual Novel",
+                                "store_url_path": "app/777001/JP_VN/",
+                                "basic_info": {"publishers": [{"name": "JP Studio"}]},
+                            }
+                        )
+                    else:
+                        store_items.append(
+                            {
+                                "id": 777001,
+                                "success": 15,
+                                "visible": False,
+                                "unvailable_for_country_restriction": True,
+                                "name": "JP Exclusive Visual Novel",
+                                "store_url_path": "app/777001/JP_VN/",
+                            }
+                        )
+                elif aid == 326350:
+                    store_items.append(
+                        {
+                            "id": 326350,
+                            "success": 15,
+                            "visible": False,
+                            "unvailable_for_country_restriction": True,
+                            "name": "Maszyny Rolnicze 2015",
+                            "store_url_path": "app/326350/Maszyny_Rolnicze_2015/",
+                        }
+                    )
+                elif aid == 1062:
+                    store_items.append(
+                        {
+                            "id": 1062,
+                            "appid": 0,
+                            "success": 15,
+                            "visible": False,
+                            "name": "",
+                            "store_url_path": "app/0/",
+                        }
+                    )
+            return {"response": {"store_items": store_items}}
+
+        with tempfile.TemporaryDirectory(prefix="ig_region_fb_") as tmp:
+            tmp_dir = Path(tmp)
+            meta_path = tmp_dir / "steam_meta.json"
+            tags_path = tmp_dir / "steam_tags.json"
+
+            # 預置舊版無 region_checked 的 valid: False 快取與基本標籤快取
+            tags_path.write_text(
+                json.dumps({"tags": {str(k): v for k, v in se.FALLBACK_TAG_MAP.items()} | {str(90000 + i): f"T{i}" for i in range(25)}}),
+                encoding="utf-8",
+            )
+            legacy_cache = {
+                "updated_at": "2026-11-01T00:00:00Z",
+                "items": {
+                    "19000": {"appid": 19000, "valid": False},
+                    "106000": {"appid": 106000, "valid": False},
+                    "777001": {"appid": 777001, "valid": False},
+                    "326350": {"appid": 326350, "valid": False},
+                    "1062": {"appid": 1062, "valid": False},
+                },
+            }
+            meta_path.write_text(json.dumps(legacy_cache), encoding="utf-8")
+
+            with mock.patch.object(se, "_http_get_json", side_effect=fake_http_get_json), mock.patch.object(
+                se.time, "sleep", return_value=None
+            ):
+                meta_items, _, _ = se.enrich_steam_metadata(
+                    [19000, 106000, 777001, 326350, 1062],
+                    meta_cache_path=meta_path,
+                    tags_cache_path=tags_path,
+                    batch_size=100,
+                    workers=1,
+                )
+
+            # 確認依序呼叫 TW/tchinese -> US/english -> GB/english -> JP/japanese，且假 ID 1062 不送回補
+            self.assertEqual(
+                [(cc, lang) for cc, lang, _ in calls],
+                [("TW", "tchinese"), ("US", "english"), ("GB", "english"), ("JP", "japanese")],
+            )
+            self.assertNotIn(1062, calls[1][2])
+            self.assertNotIn(1062, calls[2][2])
+            self.assertNotIn(1062, calls[3][2])
+
+            self.assertTrue(meta_items["19000"]["valid"])
+            self.assertEqual(meta_items["19000"]["publishers"], ["KONAMI"])
+            self.assertEqual(meta_items["19000"].get("region_fallback"), "US")
+
+            self.assertTrue(meta_items["106000"]["valid"])
+            self.assertEqual(meta_items["106000"].get("region_fallback"), "GB")
+
+            self.assertTrue(meta_items["777001"]["valid"])
+            self.assertEqual(meta_items["777001"].get("region_fallback"), "JP")
+
+            self.assertTrue(meta_items["326350"]["valid"])
+            self.assertTrue(meta_items["326350"].get("region_restricted"))
+            self.assertEqual(meta_items["326350"]["name_zh"], "Maszyny Rolnicze 2015")
+
+            self.assertFalse(meta_items["1062"]["valid"])
+            self.assertEqual(meta_items["1062"].get("region_checked"), se.STEAM_REGION_CHECK_VERSION)
+
+            # 二次執行必須 0 網路請求（全數命中快取）
+            calls.clear()
+            with mock.patch.object(se, "_http_get_json", side_effect=fake_http_get_json):
+                se.enrich_steam_metadata(
+                    [19000, 106000, 777001, 326350, 1062],
+                    meta_cache_path=meta_path,
+                    tags_cache_path=tags_path,
+                )
+            self.assertEqual(calls, [], "已自癒完成的快取二次執行應 0 網路請求")
+
+    @unittest.skipUnless(REAL_DB_PATH.exists(), "本機尚未建立 data/indiegala.db，略過實庫整合測試")
+    def test_real_db_rescued_region_locked_steam_games_and_fake_id_guards(self) -> None:
+        """驗證實庫中 Silent Hill Homecoming (19000/19000_US)、GB/全鎖兜底與假 ID 守門全部正確。"""
+        import db  # noqa: PLC0415
+
+        conn = db.get_connection(REAL_DB_PATH)
+        try:
+            for gid in ("19000", "19000_US"):
+                detail = db.get_game_detail(conn, gid)
+                self.assertIsNotNone(detail, f"實庫應收錄 {gid}")
+                self.assertEqual(detail["steam_appid"], 19000)
+                self.assertIn("konami", str(detail.get("publisher") or "").lower())
+                raw_row = conn.execute(
+                    "SELECT steam_publisher FROM games WHERE id = ?", (gid,)
+                ).fetchone()
+                self.assertIn("KONAMI", str(raw_row["steam_publisher"] or ""))
+                self.assertIn("Double Helix Games", str(detail.get("developer") or ""))
+                self.assertEqual(
+                    detail["steamdb_packages_url"],
+                    "https://steamdb.info/app/19000/subs/",
+                )
+
+            cursed = db.get_game_detail(conn, "106000_m")
+            if cursed is not None:
+                self.assertEqual(cursed["steam_appid"], 106000)
+                self.assertEqual(cursed["steamdb_packages_url"], "https://steamdb.info/app/106000/subs/")
+
+            maszyny = db.get_game_detail(conn, "326350")
+            if maszyny is not None:
+                self.assertEqual(maszyny["steam_appid"], 326350)
+                self.assertEqual(maszyny["steamdb_packages_url"], "https://steamdb.info/app/326350/subs/")
+
+            # 撞號與假 ID / PackageID 必須維持 steam_appid=None
+            for bad_gid in ("1150220", "1412913_us", "1062", "10026"):
+                rec = db.get_game_detail(conn, bad_gid)
+                if rec is not None:
+                    self.assertIsNone(rec["steam_appid"], f"{bad_gid} 不得誤掛 steam_appid")
+                    self.assertTrue(
+                        str(rec["steamdb_packages_url"]).startswith("https://steamdb.info/search/?a=sub&q="),
+                        f"{bad_gid} 應安全退回 SteamDB 搜尋頁",
+                    )
+        finally:
+            conn.close()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

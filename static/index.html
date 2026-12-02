@@ -535,6 +535,18 @@
       <path d="M3.5 9h17M3.5 15h17" fill="none" stroke="currentColor" stroke-width="1.6"/>
     </symbol>
 
+    <!-- 國際雙語翻譯純 SVG 圖示（文 / A，讓非中文使用者一眼鎖定語言切換） -->
+    <symbol id="ig-icon-translate" viewBox="0 0 24 24">
+      <path d="M3.2 6.6h9.6M8 3.6v3M10.7 6.6c-.6 3.5-2.8 6.4-6.3 8.1M5.8 9.2c1.2 2.2 3.1 4 5.5 5.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M13 20.4l3.9-10 3.9 10M14.3 17.2h5.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+
+    <!-- 鍵盤快捷鍵純 SVG 圖示 -->
+    <symbol id="ig-icon-keyboard" viewBox="0 0 24 24">
+      <rect x="2.5" y="5.5" width="19" height="13" rx="2.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+      <path d="M6 9.5h1.5M10 9.5h1.5M14 9.5h1.5M17.5 9.5H19M6 12.5h2M10.5 12.5h2M15 12.5h3M8.5 15.5h7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+
     <symbol id="ig-icon-pin" viewBox="0 0 24 24">
       <path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 1 1 13 0c0 5.4-6.5 11-6.5 11z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
       <circle cx="12" cy="10" r="2.3" fill="currentColor"/>
@@ -868,23 +880,6 @@
           <span class="fx-pill-value num" id="fx-rate-value">1 USD ≈ — TWD</span>
         </div>
 
-        <label class="topbar-select-pill" for="user-region-select" data-tip="切換您的本地地區與幣別（自動偵測依瀏覽器時區，零外連 API）" data-i18n-tip="topbar.regionTip">
-          <svg width="14" height="14" class="topbar-select-icon" aria-hidden="true" focusable="false"><use href="#ig-icon-pin"/></svg>
-          <select id="user-region-select" class="topbar-select" aria-label="選擇本地地區" data-i18n-aria="topbar.regionAria">
-            <option value="auto">自動（台灣 · TWD）</option>
-          </select>
-        </label>
-
-        <label class="topbar-select-pill" for="lang-select" data-tip="切換介面語言（繁體中文／简体中文／English／日本語）" data-i18n-tip="topbar.langTip">
-          <svg width="14" height="14" class="topbar-select-icon" aria-hidden="true" focusable="false"><use href="#ig-icon-globe"/></svg>
-          <select id="lang-select" class="topbar-select" aria-label="切換介面語言" data-i18n-aria="topbar.langAria">
-            <option value="zh-Hant">繁體中文</option>
-            <option value="zh-Hans">简体中文</option>
-            <option value="en">English</option>
-            <option value="ja">日本語</option>
-          </select>
-        </label>
-
         <button type="button" class="btn btn-fx-toggle btn-sm" id="fx-toggle-btn" aria-pressed="true" data-tooltip="切換純 SVG 動態幾何背景、小貓跟隨夥伴、水晶指針游標與點擊粒子特效" data-i18n-tip="topbar.fxToggleTip">
           <svg width="15" height="15" aria-hidden="true" focusable="false"><use href="#ig-icon-sparkles"/></svg>
           <span data-i18n="topbar.fxToggle">視覺特效</span>
@@ -907,6 +902,31 @@
           <button type="button" class="seg-btn" data-theme-choice="dark" aria-pressed="false" aria-label="切換為深色主題" data-i18n-aria="topbar.themeDarkAria" data-tooltip="切換為深色 Liquid Glass 主題" data-i18n-tip="topbar.themeDarkTip">
             <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-theme-dark"/></svg>
             <span data-i18n="topbar.themeDark">深色</span>
+          </button>
+        </div>
+
+        <div class="topbar-locale-group">
+          <div class="glass-select-host glass-select-host--region" data-glass-select="region" data-glass-icon="ig-icon-pin">
+            <label for="user-region-select" class="sr-only" data-i18n="topbar.regionAria">選擇本地地區</label>
+            <svg width="14" height="14" class="glass-select-fallback-icon" aria-hidden="true" focusable="false"><use href="#ig-icon-pin"/></svg>
+            <select id="user-region-select" class="topbar-select glass-select-native" aria-label="選擇本地地區" data-i18n-aria="topbar.regionAria" data-tip="切換您的本地地區與幣別（自動偵測依瀏覽器時區，零外連 API）" data-i18n-tip="topbar.regionTip">
+              <option value="auto">自動（台灣 · TWD）</option>
+            </select>
+          </div>
+
+          <div class="glass-select-host glass-select-host--lang" data-glass-select="lang" data-glass-icon="ig-icon-translate">
+            <label for="lang-select" class="sr-only" data-i18n="topbar.langAria">Language · 切換介面語言</label>
+            <svg width="15" height="15" class="glass-select-fallback-icon" aria-hidden="true" focusable="false"><use href="#ig-icon-translate"/></svg>
+            <select id="lang-select" class="topbar-select glass-select-native" aria-label="Language · 切換介面語言" data-i18n-aria="topbar.langAria" data-tip="Language · 切換介面語言（繁體中文／简体中文／English／日本語）" data-i18n-tip="topbar.langTip">
+              <option value="zh-Hant">繁體中文</option>
+              <option value="zh-Hans">简体中文</option>
+              <option value="en">English</option>
+              <option value="ja">日本語</option>
+            </select>
+          </div>
+
+          <button type="button" class="btn btn-icon-pill btn-shortcuts" id="btn-shortcuts" aria-label="鍵盤快捷鍵一覽（?）" data-i18n-aria="shortcuts.openAria" data-tip="鍵盤快捷鍵一覽（按 ? 開啟）" data-i18n-tip="shortcuts.openTip">
+            <svg width="15" height="15" aria-hidden="true" focusable="false"><use href="#ig-icon-keyboard"/></svg>
           </button>
         </div>
       </div>
@@ -986,6 +1006,7 @@
           <div class="input-with-clear input-with-leading">
             <svg class="input-leading-icon" width="15" height="15" aria-hidden="true" focusable="false"><use href="#ig-icon-search"/></svg>
             <input type="search" id="filter-q" class="input" placeholder="搜尋遊戲名、繁中譯名、發行商（如 Shiravune / SEGA）、標籤或 ID（Enter 立即查，按 / 聚焦）…" data-i18n-placeholder="controls.searchPlaceholder" autocomplete="off">
+            <kbd class="search-kbd-hint" id="search-kbd-hint" aria-hidden="true">/</kbd>
             <button type="button" class="clear-input-btn" id="clear-q-btn" aria-label="清除搜尋關鍵字" data-i18n-aria="controls.clearSearch" data-tooltip="清除搜尋關鍵字" data-i18n-tip="controls.clearSearch" hidden>
               <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-close"/></svg>
             </button>
@@ -1005,8 +1026,10 @@
           </div>
 
           <div class="hub-single-picker" id="single-currency-wrap" hidden>
-            <label for="single-currency-select" class="sr-only" data-i18n="controls.singleCurrencyLabel">選擇單一檢視區域幣別</label>
-            <select id="single-currency-select" class="select select-sm" data-tooltip="切換單一區域檢視的目標幣別" data-i18n-tip="controls.singleCurrencyTip"></select>
+            <div class="glass-select-host glass-select-host--currency" data-glass-select="currency" data-glass-icon="ig-icon-globe">
+              <label for="single-currency-select" class="sr-only" data-i18n="controls.singleCurrencyLabel">選擇單一檢視區域幣別</label>
+              <select id="single-currency-select" class="select select-sm glass-select-native" aria-label="選擇單一檢視區域幣別" data-i18n-aria="controls.singleCurrencyLabel" data-tooltip="切換單一區域檢視的目標幣別" data-i18n-tip="controls.singleCurrencyTip"></select>
+            </div>
           </div>
         </div>
 
@@ -1434,26 +1457,30 @@
 
         <div class="pagination-controls">
           <label for="quick-sort-select" class="field-label-inline" data-i18n="table.sortLabel">排序</label>
-          <select id="quick-sort-select" class="select select-sm" aria-label="快速切換排序依據" data-i18n-aria="table.sortAria">
-            <option value="ratio:asc" data-i18n="table.sortOptRatio">佔美區 %（低→高）</option>
-            <option value="value_score:desc" data-i18n="table.sortOptValue">神價綜合推薦（高→低）</option>
-            <option value="price_drop_pct:desc" data-i18n="table.sortOptDrop">今日降幅（高→低）</option>
-            <option value="review_pct:desc" data-i18n="table.sortOptReviewPct">Steam 好評率（高→低）</option>
-            <option value="review_count:desc" data-i18n="table.sortOptReviewCount">Steam 評論數（高→低）</option>
-            <option value="save_usd:desc" data-i18n="table.sortOptSave">省下金額（高→低）</option>
-            <option value="target_usd:asc" data-i18n="table.sortOptTargetUsd">折合最低價（低→高）</option>
-            <option value="usd_discount_pct:desc" data-i18n="table.sortOptDiscount">美區折扣（高→低）</option>
-            <option value="usd_final:asc" data-i18n="table.sortOptUsdFinal">美區實價（低→高）</option>
-            <option value="home_final:asc" id="sort-opt-home-final">台區實價（低→高）</option>
-            <option value="title:asc" data-i18n="table.sortOptTitle">遊戲名稱（A→Z）</option>
-          </select>
+          <div class="glass-select-host glass-select-host--sort" data-glass-select="sort" data-glass-icon="ig-icon-sort-both">
+            <select id="quick-sort-select" class="select select-sm glass-select-native" aria-label="快速切換排序依據" data-i18n-aria="table.sortAria">
+              <option value="ratio:asc" data-i18n="table.sortOptRatio">佔美區 %（低→高）</option>
+              <option value="value_score:desc" data-i18n="table.sortOptValue">神價綜合推薦（高→低）</option>
+              <option value="price_drop_pct:desc" data-i18n="table.sortOptDrop">今日降幅（高→低）</option>
+              <option value="review_pct:desc" data-i18n="table.sortOptReviewPct">Steam 好評率（高→低）</option>
+              <option value="review_count:desc" data-i18n="table.sortOptReviewCount">Steam 評論數（高→低）</option>
+              <option value="save_usd:desc" data-i18n="table.sortOptSave">省下金額（高→低）</option>
+              <option value="target_usd:asc" data-i18n="table.sortOptTargetUsd">折合最低價（低→高）</option>
+              <option value="usd_discount_pct:desc" data-i18n="table.sortOptDiscount">美區折扣（高→低）</option>
+              <option value="usd_final:asc" data-i18n="table.sortOptUsdFinal">美區實價（低→高）</option>
+              <option value="home_final:asc" id="sort-opt-home-final">台區實價（低→高）</option>
+              <option value="title:asc" data-i18n="table.sortOptTitle">遊戲名稱（A→Z）</option>
+            </select>
+          </div>
 
           <label for="page-size-select" class="field-label-inline" data-i18n="table.perPageLabel">每頁</label>
-          <select id="page-size-select" class="select select-sm">
-            <option value="50" selected>50 筆</option>
-            <option value="100">100 筆</option>
-            <option value="200">200 筆</option>
-          </select>
+          <div class="glass-select-host glass-select-host--compact" data-glass-select="pagesize">
+            <select id="page-size-select" class="select select-sm glass-select-native" aria-label="每頁" data-i18n-aria="table.perPageLabel">
+              <option value="50" selected>50 筆</option>
+              <option value="100">100 筆</option>
+              <option value="200">200 筆</option>
+            </select>
+          </div>
           <nav class="pager" id="pager-top" aria-label="頂部分頁導覽" data-i18n-aria="table.pagerTopAria"></nav>
         </div>
       </div>
@@ -1499,16 +1526,6 @@
               <th scope="col" class="col-num col-usd" data-sort="usd_final">
                 <button type="button" class="sort-btn sort-btn-right" commandfor="price-table" command="--sort" data-sort-key="usd_final">
                   <span data-i18n="table.colUsd">美區實價</span>
-                  <span class="sort-indicator" aria-hidden="true">
-                    <svg class="sort-ico sort-ico-both" width="12" height="12"><use href="#ig-icon-sort-both"/></svg>
-                    <svg class="sort-ico sort-ico-asc" width="12" height="12"><use href="#ig-icon-sort-asc"/></svg>
-                    <svg class="sort-ico sort-ico-desc" width="12" height="12"><use href="#ig-icon-sort-desc"/></svg>
-                  </span>
-                </button>
-              </th>
-              <th scope="col" class="col-num col-discount" data-sort="usd_discount_pct">
-                <button type="button" class="sort-btn sort-btn-right" commandfor="price-table" command="--sort" data-sort-key="usd_discount_pct">
-                  <span data-i18n="table.colDiscount">美區折扣</span>
                   <span class="sort-indicator" aria-hidden="true">
                     <svg class="sort-ico sort-ico-both" width="12" height="12"><use href="#ig-icon-sort-both"/></svg>
                     <svg class="sort-ico sort-ico-asc" width="12" height="12"><use href="#ig-icon-sort-asc"/></svg>
@@ -1564,7 +1581,7 @@
           </thead>
           <tbody id="price-tbody">
             <tr class="state-row">
-              <td colspan="10" data-i18n="table.loadingData">正在載入比價資料…</td>
+              <td colspan="9" data-i18n="table.loadingData">正在載入比價資料…</td>
             </tr>
           </tbody>
         </table>
@@ -1954,13 +1971,15 @@
               <span id="wl-filter-main-label" data-i18n="wl.filterMainBtn">僅在主表顯示清單</span>
             </button>
 
-            <label for="wl-sort-select" class="sr-only" data-i18n="wl.sortAria">清單排序方式</label>
-            <select id="wl-sort-select" class="select select-sm" data-tip="調整稍後觀看清單內的排列順序" data-i18n-tip="wl.sortTip">
-              <option value="added_desc" selected data-i18n="wl.sortAdded">排序：最新加入</option>
-              <option value="price_asc" data-i18n="wl.sortPrice">排序：折合最低價（低→高）</option>
-              <option value="ratio_asc" data-i18n="wl.sortRatio">排序：佔美區比例（低→高）</option>
-              <option value="drop_desc" data-i18n="wl.sortDrop">排序：較收藏時降幅（高→低）</option>
-            </select>
+            <div class="glass-select-host glass-select-host--sort" data-glass-select="wl-sort" data-glass-icon="ig-icon-sort-both">
+              <label for="wl-sort-select" class="sr-only" data-i18n="wl.sortAria">清單排序方式</label>
+              <select id="wl-sort-select" class="select select-sm glass-select-native" aria-label="清單排序方式" data-i18n-aria="wl.sortAria" data-tip="調整稍後觀看清單內的排列順序" data-i18n-tip="wl.sortTip">
+                <option value="added_desc" selected data-i18n="wl.sortAdded">排序：最新加入</option>
+                <option value="price_asc" data-i18n="wl.sortPrice">排序：折合最低價（低→高）</option>
+                <option value="ratio_asc" data-i18n="wl.sortRatio">排序：佔美區比例（低→高）</option>
+                <option value="drop_desc" data-i18n="wl.sortDrop">排序：較收藏時降幅（高→低）</option>
+              </select>
+            </div>
           </div>
 
           <div class="wl-toolbar-right">
@@ -2003,6 +2022,99 @@
         </div>
         <div class="dialog-footer-right">
           <button type="button" class="btn btn-secondary btn-sm" id="wl-close-footer-btn" commandfor="watch-later-dialog" command="close" data-i18n="detail.closeBtn">關閉</button>
+        </div>
+      </footer>
+    </div>
+  </dialog>
+
+  <!-- Apple 26 Liquid Glass 鍵盤快捷鍵一覽彈窗（原生 light-dismiss closedby="any" + 4 語完整支援） -->
+  <dialog id="shortcuts-dialog" class="shortcuts-dialog" closedby="any" aria-labelledby="shortcuts-dialog-title">
+    <div class="dialog-surface shortcuts-surface">
+      <header class="dialog-header shortcuts-header">
+        <div class="shortcuts-header-title">
+          <span class="shortcuts-icon-badge" aria-hidden="true">
+            <svg width="19" height="19" focusable="false"><use href="#ig-icon-keyboard"/></svg>
+          </span>
+          <div>
+            <h2 id="shortcuts-dialog-title" class="dialog-title" data-i18n="shortcuts.title">鍵盤快捷鍵一覽</h2>
+            <p class="dialog-subtitle" data-i18n="shortcuts.subtitle">純鍵盤快速搜尋、篩選、翻頁與切換外觀（輸入文字時自動停用）</p>
+          </div>
+        </div>
+        <button type="button" class="dialog-close-btn" id="shortcuts-close-btn" commandfor="shortcuts-dialog" command="close" aria-label="關閉鍵盤快捷鍵視窗" data-i18n-aria="shortcuts.closeAria" data-tip="關閉視窗（Esc）" data-i18n-tip="detail.closeTip">
+          <svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#ig-icon-close"/></svg>
+        </button>
+      </header>
+
+      <div class="dialog-body shortcuts-body">
+        <div class="shortcuts-grid">
+          <section class="shortcuts-group" aria-labelledby="shortcuts-group-nav">
+            <h3 id="shortcuts-group-nav" class="shortcuts-group-title" data-i18n="shortcuts.groupNav">搜尋與瀏覽導覽</h3>
+            <ul class="shortcuts-list">
+              <li class="shortcut-row">
+                <span class="shortcut-desc" data-i18n="shortcuts.searchDesc">聚焦搜尋框並全選內容</span>
+                <span class="shortcut-keys">
+                  <kbd class="kbd-cap">/</kbd>
+                  <span class="shortcut-sep">/</span>
+                  <kbd class="kbd-cap">Ctrl</kbd><span class="shortcut-plus">+</span><kbd class="kbd-cap">K</kbd>
+                </span>
+              </li>
+              <li class="shortcut-row">
+                <span class="shortcut-desc" data-i18n="shortcuts.escDesc">搜尋框失焦，或關閉開啟的彈窗／下拉選單</span>
+                <span class="shortcut-keys"><kbd class="kbd-cap">Esc</kbd></span>
+              </li>
+              <li class="shortcut-row">
+                <span class="shortcut-desc" data-i18n="shortcuts.pageDesc">上一頁／下一頁翻頁</span>
+                <span class="shortcut-keys">
+                  <kbd class="kbd-cap">←</kbd><kbd class="kbd-cap">→</kbd>
+                  <span class="shortcut-sep">/</span>
+                  <kbd class="kbd-cap">[</kbd><kbd class="kbd-cap">]</kbd>
+                </span>
+              </li>
+              <li class="shortcut-row">
+                <span class="shortcut-desc" data-i18n="shortcuts.helpDesc">開啟／關閉此鍵盤快捷鍵說明視窗</span>
+                <span class="shortcut-keys"><kbd class="kbd-cap">?</kbd></span>
+              </li>
+            </ul>
+          </section>
+
+          <section class="shortcuts-group" aria-labelledby="shortcuts-group-tools">
+            <h3 id="shortcuts-group-tools" class="shortcuts-group-title" data-i18n="shortcuts.groupTools">篩選與快速動作</h3>
+            <ul class="shortcuts-list">
+              <li class="shortcut-row">
+                <span class="shortcut-desc" data-i18n="shortcuts.advancedDesc">展開／收合「進階篩選」面板</span>
+                <span class="shortcut-keys"><kbd class="kbd-cap">A</kbd></span>
+              </li>
+              <li class="shortcut-row">
+                <span class="shortcut-desc" data-i18n="shortcuts.watchLaterDesc">開啟／關閉「稍後觀看」待購清單彈窗</span>
+                <span class="shortcut-keys"><kbd class="kbd-cap">W</kbd></span>
+              </li>
+              <li class="shortcut-row">
+                <span class="shortcut-desc" data-i18n="shortcuts.luckyDesc">開啟「幸運挑選」神價輪盤</span>
+                <span class="shortcut-keys"><kbd class="kbd-cap">L</kbd></span>
+              </li>
+              <li class="shortcut-row">
+                <span class="shortcut-desc" data-i18n="shortcuts.resetDesc">一鍵重設全部篩選條件</span>
+                <span class="shortcut-keys"><kbd class="kbd-cap">R</kbd></span>
+              </li>
+              <li class="shortcut-row">
+                <span class="shortcut-desc" data-i18n="shortcuts.currencyDesc">切換基準顯示幣別（USD ↔ 本地幣別）</span>
+                <span class="shortcut-keys"><kbd class="kbd-cap">C</kbd></span>
+              </li>
+              <li class="shortcut-row">
+                <span class="shortcut-desc" data-i18n="shortcuts.themeDesc">循環切換顯示主題（系統 → 淺色 → 深色）</span>
+                <span class="shortcut-keys"><kbd class="kbd-cap">T</kbd></span>
+              </li>
+            </ul>
+          </section>
+        </div>
+      </div>
+
+      <footer class="dialog-footer shortcuts-footer">
+        <div class="dialog-footer-left">
+          <span class="shortcuts-footer-hint" data-i18n="shortcuts.footerHint">在輸入框內打字或按住修飾鍵時單鍵快捷鍵自動停用，絕不干擾輸入</span>
+        </div>
+        <div class="dialog-footer-right">
+          <button type="button" class="btn btn-secondary btn-sm" id="shortcuts-close-footer-btn" commandfor="shortcuts-dialog" command="close" data-i18n="detail.closeBtn">關閉</button>
         </div>
       </footer>
     </div>

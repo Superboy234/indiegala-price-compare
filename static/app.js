@@ -1013,6 +1013,7 @@ const dom = {
   watchLaterDropDot: document.getElementById('watch-later-drop-dot'),
   topbarLuckyBtn: document.getElementById('topbar-lucky-btn'),
   fxToggleBtn: document.getElementById('fx-toggle-btn'),
+  btnShortcuts: document.getElementById('btn-shortcuts'),
 
   // 統計卡
   statTotalGames: document.getElementById('stat-total-games'),
@@ -1042,6 +1043,7 @@ const dom = {
 
   // 主工具列（第一層）
   filterQ: document.getElementById('filter-q'),
+  searchKbdHint: document.getElementById('search-kbd-hint'),
   clearQBtn: document.getElementById('clear-q-btn'),
   tabMulti: document.getElementById('tab-multi'),
   tabSingle: document.getElementById('tab-single'),
@@ -1276,6 +1278,11 @@ const dom = {
   wlList: document.getElementById('wl-list'),
   wlFooterHint: document.getElementById('wl-footer-hint'),
 
+  // 鍵盤快捷鍵說明彈窗
+  shortcutsDialog: document.getElementById('shortcuts-dialog'),
+  shortcutsCloseBtn: document.getElementById('shortcuts-close-btn'),
+  shortcutsCloseFooterBtn: document.getElementById('shortcuts-close-footer-btn'),
+
   // 視覺特效覆蓋層與背景貓咪圖層
   fxOverlay: document.getElementById('fx-overlay'),
   fxTrailSvg: document.getElementById('fx-trail-svg'),
@@ -1441,6 +1448,7 @@ const glassTooltip = (() => {
   function bind() {
     document.addEventListener('pointerover', (event) => {
       if (event.pointerType === 'touch') return;
+      if (hasAnyOpenGlassSelect()) return;
       const target = event.target instanceof Element ? event.target.closest(TOOLTIP_SELECTOR) : null;
       if (!target) return;
       if (target === activeAnchor && (isShown || showTimer !== null)) return;
@@ -1451,6 +1459,10 @@ const glassTooltip = (() => {
       if (!activeAnchor) return;
       const related = event.relatedTarget instanceof Element ? event.relatedTarget : null;
       if (related && activeAnchor.contains(related)) return;
+      if (hasAnyOpenGlassSelect()) {
+        hide();
+        return;
+      }
       const nextTooltipAnchor = related?.closest(TOOLTIP_SELECTOR) || null;
       if (nextTooltipAnchor && nextTooltipAnchor !== activeAnchor) {
         scheduleShow(nextTooltipAnchor, 90);
@@ -1460,6 +1472,7 @@ const glassTooltip = (() => {
     });
 
     document.addEventListener('focusin', (event) => {
+      if (hasAnyOpenGlassSelect()) return;
       const target = event.target instanceof Element ? event.target.closest(TOOLTIP_SELECTOR) : null;
       if (!target) return;
       scheduleShow(target, 80);
@@ -1548,6 +1561,1191 @@ const glassToast = (() => {
 })();
 
 /* ==========================================================================
+   Apple 26 Liquid Glass 自訂下拉選單元件（GlassSelect + Top-Layer Popover）
+   涵蓋全站 6 個 <select>：
+     #user-region-select / #lang-select / #single-currency-select /
+     #quick-sort-select / #page-size-select / #wl-sort-select
+   設計重點：
+   - 保留底層語意 <select> 的 value / options / change 事件，100% 相容既有業務與測試
+   - 使用 popover="auto" 掛載於最近 <dialog>（若有）或 document.body，自然浮於彈窗上層且非 inert
+   - 選項數 > 8 自動啟用即時搜尋（4 語國家名、英文名、ISO 國碼、幣別代碼秒篩）
+   - 智慧邊緣防裁切（flip-block 上下翻轉、flip-inline 右緣自動對齊、捲動/縮放自動重算）
+   - 完整鍵盤無障礙（ArrowUp/Down/Home/End/Enter/Escape）與 Top-Layer 游標安全交接
+   ========================================================================== */
+
+const GLASS_SELECT_IDS = Object.freeze([
+  'user-region-select',
+  'lang-select',
+  'single-currency-select',
+  'quick-sort-select',
+  'page-size-select',
+  'wl-sort-select',
+]);
+
+const GLASS_SELECT_SEARCH_THRESHOLD = 8;
+
+const GLASS_SELECT_DEFAULTS = Object.freeze({
+  'user-region-select': { kind: 'region', icon: 'ig-icon-pin', minWidth: 300, maxWidth: 356 },
+  'lang-select': { kind: 'lang', icon: 'ig-icon-translate', minWidth: 256, maxWidth: 304 },
+  'single-currency-select': { kind: 'currency', icon: 'ig-icon-globe', minWidth: 304, maxWidth: 372 },
+  'quick-sort-select': { kind: 'sort', icon: 'ig-icon-sort-both', minWidth: 238, maxWidth: 310 },
+  'page-size-select': { kind: 'pagesize', icon: '', minWidth: 112, maxWidth: 164 },
+  'wl-sort-select': { kind: 'wl-sort', icon: 'ig-icon-sort-both', minWidth: 242, maxWidth: 312 },
+});
+
+const glassSelectByEl = new WeakMap();
+const glassSelectInstances = new Set();
+let glassSelectIdSeq = 0;
+
+function hasAnyOpenGlassSelect() {
+  for (const inst of glassSelectInstances) {
+    if (inst.isOpen()) return true;
+  }
+  return false;
+}
+
+function syncGlassSelectCursorGuard() {
+  if (typeof document === 'undefined' || !document.body) return;
+  const anyOpen = hasAnyOpenGlassSelect();
+  document.body.classList.toggle('has-open-glass-select', anyOpen);
+  if (anyOpen) {
+    dom.fxCursorSvg?.classList.remove('is-visible', 'is-pressing');
+  }
+}
+
+function closeAllGlassSelects({ except = null, restoreFocus = false } = {}) {
+  for (const inst of glassSelectInstances) {
+    if (inst !== except && inst.isOpen()) {
+      inst.close({ restoreFocus });
+    }
+  }
+  syncGlassSelectCursorGuard();
+}
+
+function buildLangSelectEntries(rawOptions = null) {
+  const values =
+    Array.isArray(rawOptions) && rawOptions.length > 0
+      ? rawOptions.map((o) => String(o.value || ''))
+      : SUPPORTED_LANGS;
+
+  const extraKeywords = {
+    'zh-Hant': ['zh-hant', 'zh-tw', 'tw', 'hk', 'traditional', 'chinese', '繁體', '繁体', '中文', '台灣', '台湾'],
+    'zh-Hans': ['zh-hans', 'zh-cn', 'cn', 'sg', 'simplified', 'chinese', '简体', '簡體', '中文', '中国', '中國'],
+    en: ['en', 'en-us', 'en-gb', 'english', 'international', '英文', '英語', '英语', '英語'],
+    ja: ['ja', 'jp', 'ja-jp', 'japanese', '日本語', '日文', '日语', '日本'],
+  };
+
+  return values.map((val) => {
+    const meta = LANG_META[val] || {
+      code: val,
+      nativeName: val,
+      shortCode: String(val).toUpperCase(),
+      badge: String(val).slice(0, 2).toUpperCase(),
+      enSubtitle: String(val),
+    };
+    const kw = [
+      meta.code,
+      meta.nativeName,
+      meta.shortCode,
+      meta.badge,
+      meta.enSubtitle,
+      ...(extraKeywords[meta.code] || []),
+    ];
+    return {
+      type: 'option',
+      value: meta.code,
+      badge: meta.badge,
+      badgeVariant: 'lang',
+      primaryText: meta.nativeName,
+      subText: meta.enSubtitle,
+      tailPill: '',
+      tailTone: '',
+      shortCode: meta.shortCode,
+      disabled: false,
+      dividerAfter: false,
+      searchText: kw.join(' ').toLowerCase(),
+    };
+  });
+}
+
+function buildRegionSelectEntries(rawOptions = null, { lang = getLang(), autoDetected = null } = {}) {
+  const detected = autoDetected || detectUserRegion({ savedRegion: 'auto' });
+  const autoName = getRegionName(detected.country, lang);
+  const detectedReg = getRegionInfoByCountry(detected.country);
+  const sourceOpts =
+    Array.isArray(rawOptions) && rawOptions.length > 0
+      ? rawOptions
+      : [
+          { value: 'auto', text: '', disabled: false },
+          ...MAJOR_REGIONS.map((r) => ({ value: r.country, text: '', disabled: false })),
+        ];
+
+  const entries = [];
+  for (const opt of sourceOpts) {
+    const val = String(opt.value ?? '');
+    if (val === 'auto') {
+      const kw = [
+        'auto',
+        '自動',
+        '自动',
+        'automatic',
+        detected.country,
+        detected.currency,
+        autoName,
+        ...(detectedReg?.name ? Object.values(detectedReg.name) : []),
+        ...(detectedReg?.currencyName ? Object.values(detectedReg.currencyName) : []),
+      ];
+      entries.push({
+        type: 'option',
+        value: 'auto',
+        badge: 'AUTO',
+        badgeVariant: 'auto',
+        primaryText: t('topbar.regionAutoTitle', { name: autoName, currency: detected.currency }, lang),
+        subText: t('topbar.regionAutoSub', null, lang),
+        tailPill: detected.currency,
+        tailTone: '',
+        disabled: Boolean(opt.disabled),
+        dividerAfter: true,
+        searchText: kw.join(' ').toLowerCase(),
+      });
+      continue;
+    }
+
+    const reg = getRegionInfoByCountry(val);
+    if (reg) {
+      const kw = [
+        reg.country,
+        reg.currency,
+        reg.symbol || '',
+        ...Object.values(reg.name || {}),
+        ...Object.values(reg.short || {}),
+        ...Object.values(reg.currencyName || {}),
+      ];
+      entries.push({
+        type: 'option',
+        value: reg.country,
+        badge: reg.country,
+        badgeVariant: 'code',
+        primaryText: getRegionName(reg.country, lang),
+        subText: '',
+        tailPill: reg.currency,
+        tailTone: '',
+        disabled: Boolean(opt.disabled),
+        dividerAfter: false,
+        searchText: kw.join(' ').toLowerCase(),
+      });
+    } else {
+      const labelText = String(opt.text || val);
+      entries.push({
+        type: 'option',
+        value: val,
+        badge: val.slice(0, 4).toUpperCase(),
+        badgeVariant: 'code',
+        primaryText: labelText,
+        subText: '',
+        tailPill: '',
+        tailTone: '',
+        disabled: Boolean(opt.disabled),
+        dividerAfter: false,
+        searchText: `${val} ${labelText}`.toLowerCase(),
+      });
+    }
+  }
+  return entries;
+}
+
+function buildCurrencySelectEntries(rawNodes, { lang = getLang(), currencyMap = state.currencyMap } = {}) {
+  const entries = [];
+  const pushOption = (opt) => {
+    const code = String(opt.value || '').toUpperCase();
+    const curInfo = currencyMap?.get(code) || null;
+    const majorReg = getRegionInfoByCurrency(code);
+    const locName = getLocalizedCurrencyName(code, curInfo?.name_zh || '', lang);
+    const countryCodes = Array.isArray(curInfo?.country_codes)
+      ? curInfo.country_codes
+      : majorReg
+        ? [majorReg.country]
+        : [];
+    const primaryRegionName = majorReg ? getRegionName(majorReg.country, lang) : '';
+
+    let tailPill = '';
+    let tailTone = '';
+    if (curInfo?.is_anomaly_fx) {
+      tailPill = t('advanced.tagAnomalyFx', null, lang);
+      tailTone = 'warn';
+    } else if (code === 'RUB') {
+      tailPill = t('advanced.tagDefaultExcluded', null, lang);
+      tailTone = 'rub';
+    } else if (majorReg) {
+      tailPill = majorReg.country;
+    } else if (countryCodes.length > 0) {
+      tailPill = countryCodes[0];
+    }
+
+    const subParts = [];
+    if (primaryRegionName && primaryRegionName !== locName) {
+      subParts.push(primaryRegionName);
+    } else if (countryCodes.length > 0) {
+      subParts.push(countryCodes.slice(0, 4).join(', '));
+    }
+
+    const kw = [
+      code,
+      locName,
+      curInfo?.name_zh || '',
+      String(opt.text || ''),
+      ...countryCodes,
+      ...(majorReg?.name ? Object.values(majorReg.name) : []),
+      ...(majorReg?.short ? Object.values(majorReg.short) : []),
+      ...(majorReg?.currencyName ? Object.values(majorReg.currencyName) : []),
+    ];
+
+    entries.push({
+      type: 'option',
+      value: String(opt.value || ''),
+      badge: code,
+      badgeVariant: 'code',
+      primaryText: locName || code,
+      subText: subParts.join(' · '),
+      tailPill,
+      tailTone,
+      disabled: Boolean(opt.disabled),
+      dividerAfter: false,
+      searchText: kw.join(' ').toLowerCase(),
+    });
+  };
+
+  for (const node of rawNodes) {
+    if (node.kind === 'group') {
+      if (node.label) {
+        entries.push({ type: 'group', label: node.label });
+      }
+      for (const childOpt of node.options) {
+        pushOption(childOpt);
+      }
+    } else {
+      pushOption(node);
+    }
+  }
+  return entries;
+}
+
+function extractRawSelectStructure(selectEl) {
+  const nodes = [];
+  const flatOptions = [];
+  if (!selectEl) return { nodes, flatOptions };
+
+  const children = Array.from(selectEl.children || []);
+  if (children.length > 0) {
+    for (const child of children) {
+      const tag = String(child.tagName || '').toUpperCase();
+      if (tag === 'OPTGROUP') {
+        const groupOpts = Array.from(child.children || [])
+          .filter((c) => String(c.tagName || '').toUpperCase() === 'OPTION')
+          .map((opt) => ({
+            kind: 'option',
+            value: String(opt.value ?? ''),
+            text: String(opt.textContent || '').trim(),
+            disabled: Boolean(opt.disabled),
+          }));
+        nodes.push({ kind: 'group', label: String(child.label || child.getAttribute?.('label') || '').trim(), options: groupOpts });
+        flatOptions.push(...groupOpts);
+      } else if (tag === 'OPTION') {
+        const item = {
+          kind: 'option',
+          value: String(child.value ?? ''),
+          text: String(child.textContent || '').trim(),
+          disabled: Boolean(child.disabled),
+        };
+        nodes.push(item);
+        flatOptions.push(item);
+      }
+    }
+  } else if (selectEl.options) {
+    for (const opt of Array.from(selectEl.options)) {
+      const item = {
+        kind: 'option',
+        value: String(opt.value ?? ''),
+        text: String(opt.textContent || '').trim(),
+        disabled: Boolean(opt.disabled),
+      };
+      nodes.push(item);
+      flatOptions.push(item);
+    }
+  }
+  return { nodes, flatOptions };
+}
+
+function buildGlassSelectEntriesFromSelect(
+  selectEl,
+  kind,
+  { lang = getLang(), autoDetected = null, currencyMap = state.currencyMap } = {}
+) {
+  const { nodes, flatOptions } = extractRawSelectStructure(selectEl);
+
+  if (kind === 'lang') {
+    return buildLangSelectEntries(flatOptions);
+  }
+  if (kind === 'region') {
+    return buildRegionSelectEntries(flatOptions, { lang, autoDetected });
+  }
+  if (kind === 'currency') {
+    return buildCurrencySelectEntries(nodes, { lang, currencyMap });
+  }
+
+  const entries = [];
+  const pushPlain = (opt) => {
+    const labelText = String(opt.text || opt.value || '');
+    entries.push({
+      type: 'option',
+      value: String(opt.value ?? ''),
+      badge: '',
+      badgeVariant: '',
+      primaryText: labelText,
+      subText: '',
+      tailPill: '',
+      tailTone: '',
+      disabled: Boolean(opt.disabled),
+      dividerAfter: false,
+      searchText: `${opt.value || ''} ${labelText}`.toLowerCase(),
+    });
+  };
+
+  for (const node of nodes) {
+    if (node.kind === 'group') {
+      if (node.label) entries.push({ type: 'group', label: node.label });
+      for (const childOpt of node.options) pushPlain(childOpt);
+    } else {
+      pushPlain(node);
+    }
+  }
+  return entries;
+}
+
+function filterGlassSelectEntries(entries, rawQuery) {
+  const needle = String(rawQuery || '').trim().toLowerCase();
+  if (!needle) return entries;
+  const tokens = needle.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return entries;
+
+  const matchesOption = (item) => {
+    const hay = String(item.searchText || '');
+    return tokens.every((tok) => hay.includes(tok));
+  };
+
+  const out = [];
+  let pendingGroup = null;
+  for (const entry of entries) {
+    if (entry.type === 'group') {
+      pendingGroup = entry;
+      continue;
+    }
+    if (entry.type === 'option' && matchesOption(entry)) {
+      if (pendingGroup) {
+        out.push(pendingGroup);
+        pendingGroup = null;
+      }
+      out.push({ ...entry, dividerAfter: false });
+    }
+  }
+  return out;
+}
+
+function buildGlassSelectTriggerModel(
+  selectEl,
+  kind,
+  entries,
+  { lang = getLang(), autoDetected = null, icon = '' } = {}
+) {
+  const currentValue = String(selectEl?.value ?? '');
+  const optionEntries = entries.filter((e) => e.type === 'option');
+  const selected = optionEntries.find((e) => e.value === currentValue) || optionEntries[0] || null;
+
+  if (kind === 'lang') {
+    const meta = LANG_META[selected?.value || currentValue] || LANG_META['zh-Hant'];
+    return {
+      icon: icon || 'ig-icon-translate',
+      primaryText: meta.nativeName,
+      codeBadge: meta.shortCode,
+      tailPill: '',
+    };
+  }
+
+  if (kind === 'region') {
+    const detected = autoDetected || detectUserRegion({ savedRegion: 'auto' });
+    if (!currentValue || currentValue === 'auto') {
+      return {
+        icon: icon || 'ig-icon-pin',
+        primaryText: t('topbar.regionAutoShort', { country: detected.country }, lang),
+        codeBadge: '',
+        tailPill: detected.currency,
+      };
+    }
+    const reg = getRegionInfoByCountry(currentValue);
+    if (reg) {
+      return {
+        icon: icon || 'ig-icon-pin',
+        primaryText: getRegionName(reg.country, lang),
+        codeBadge: '',
+        tailPill: reg.currency,
+      };
+    }
+  }
+
+  if (kind === 'currency' && selected) {
+    return {
+      icon: icon || 'ig-icon-globe',
+      primaryText: selected.primaryText,
+      codeBadge: '',
+      tailPill: selected.badge || selected.value,
+    };
+  }
+
+  return {
+    icon,
+    primaryText: selected ? selected.primaryText : '',
+    codeBadge: '',
+    tailPill: '',
+  };
+}
+
+function mountGlassSelect(selectEl, options = {}) {
+  if (!selectEl || typeof document === 'undefined') return null;
+  if (glassSelectByEl.has(selectEl)) {
+    const existing = glassSelectByEl.get(selectEl);
+    existing.refresh();
+    return existing;
+  }
+
+  const preset = GLASS_SELECT_DEFAULTS[selectEl.id] || {};
+  const hostEl =
+    selectEl.closest?.('.glass-select-host') ||
+    (() => {
+      const wrap = el('div', { className: 'glass-select-host' });
+      selectEl.parentNode?.insertBefore(wrap, selectEl);
+      wrap.append(selectEl);
+      return wrap;
+    })();
+
+  const kind = options.kind || hostEl.dataset?.glassSelect || preset.kind || 'generic';
+  const icon = options.icon ?? hostEl.dataset?.glassIcon ?? preset.icon ?? '';
+  const minWidth = Number(options.minWidth || preset.minWidth || 180);
+  const maxWidth = Number(options.maxWidth || preset.maxWidth || 340);
+
+  glassSelectIdSeq += 1;
+  const listboxId = `glass-select-listbox-${glassSelectIdSeq}`;
+
+  // 隱藏原生 <select> 但完整保留在 DOM（value / options / change 事件 100% 相容）
+  hostEl.classList.add('is-enhanced');
+  selectEl.classList.add('glass-select-native--hidden');
+  selectEl.tabIndex = -1;
+  selectEl.setAttribute('aria-hidden', 'true');
+
+  // 建立液態玻璃觸發膠囊按鈕
+  const triggerBtn = el('button', {
+    type: 'button',
+    className: `glass-select-trigger glass-select-trigger--${kind}`,
+    'aria-haspopup': 'listbox',
+    'aria-expanded': 'false',
+    'aria-controls': listboxId,
+  });
+  hostEl.append(triggerBtn);
+
+  // 建立 Top-Layer 液態玻璃浮層面板（若在 <dialog> 內則掛載於該 <dialog> 避免 inert 阻擋點擊）
+  const popoverEl = el('div', {
+    className: `glass-select-popover glass-select-popover--${kind}`,
+    popover: 'auto',
+    dataset: {
+      glassSelectPopover: kind,
+      placement: 'bottom',
+      align: 'start',
+    },
+  });
+
+  const headerEl = el('div', { className: 'glass-select-header', hidden: true });
+  const searchWrapEl = el('div', { className: 'glass-select-search-wrap', hidden: true });
+  const searchInputEl = el('input', {
+    type: 'search',
+    className: 'glass-select-search-input',
+    autocomplete: 'off',
+    spellcheck: 'false',
+  });
+  const searchClearBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'glass-select-search-clear',
+      hidden: true,
+    },
+    svgIcon('ig-icon-close', { width: 12, height: 12 })
+  );
+  searchWrapEl.append(
+    svgIcon('ig-icon-search', { width: 14, height: 14, className: 'svg-icon glass-select-search-icon' }),
+    searchInputEl,
+    searchClearBtn
+  );
+
+  const listEl = el('div', {
+    id: listboxId,
+    className: 'glass-select-list',
+    role: 'listbox',
+    tabindex: '-1',
+  });
+
+  popoverEl.append(headerEl, searchWrapEl, listEl);
+  const mountRoot = selectEl.closest?.('dialog') || document.body;
+  mountRoot?.append(popoverEl);
+
+  let allEntries = [];
+  let visibleOptions = [];
+  let optionButtons = [];
+  let activeIndex = -1;
+  let searchQuery = '';
+  let isSearchEnabled = false;
+  let openFlag = false;
+  let wasOpenAtPointerDown = false;
+  let typeaheadBuf = '';
+  let typeaheadTimer = null;
+
+  function isOpen() {
+    if (supportsPopover) {
+      try {
+        return popoverEl.matches(':popover-open');
+      } catch {
+        return openFlag;
+      }
+    }
+    return openFlag;
+  }
+
+  function syncTriggerAttrs() {
+    const ariaLabel = selectEl.getAttribute('aria-label') || '';
+    if (ariaLabel) {
+      triggerBtn.setAttribute('aria-label', ariaLabel);
+      listEl.setAttribute('aria-label', ariaLabel);
+    }
+    const tipText = selectEl.getAttribute('data-tip') || selectEl.getAttribute('data-tooltip') || '';
+    if (tipText) {
+      triggerBtn.setAttribute('data-tip', tipText);
+    } else {
+      triggerBtn.removeAttribute('data-tip');
+    }
+    triggerBtn.disabled = Boolean(selectEl.disabled);
+  }
+
+  function renderTriggerContent() {
+    const model = buildGlassSelectTriggerModel(selectEl, kind, allEntries, { icon });
+    const leadChildren = [];
+    if (model.icon) {
+      leadChildren.push(
+        svgIcon(model.icon, {
+          width: kind === 'lang' ? 15 : 14,
+          height: kind === 'lang' ? 15 : 14,
+          className: 'svg-icon glass-select-trigger-icon',
+        })
+      );
+    }
+    leadChildren.push(el('span', { className: 'glass-select-trigger-text', text: model.primaryText }));
+    if (model.codeBadge) {
+      leadChildren.push(el('span', { className: 'glass-select-lang-code', text: model.codeBadge }));
+    }
+    if (model.tailPill) {
+      leadChildren.push(el('span', { className: 'glass-select-trigger-pill', text: model.tailPill }));
+    }
+
+    triggerBtn.replaceChildren(
+      el('span', { className: 'glass-select-trigger-lead' }, ...leadChildren),
+      svgIcon('ig-icon-chevron-down', {
+        width: 13,
+        height: 13,
+        className: 'svg-icon glass-select-chevron',
+      })
+    );
+  }
+
+  function renderPopoverChrome() {
+    if (kind === 'lang') {
+      headerEl.hidden = false;
+      headerEl.replaceChildren(
+        el(
+          'span',
+          { className: 'glass-select-header-lead' },
+          svgIcon('ig-icon-translate', { width: 14, height: 14 }),
+          el('span', { text: t('select.langMenuHeader') })
+        )
+      );
+    } else if (kind === 'region') {
+      headerEl.hidden = false;
+      headerEl.replaceChildren(
+        el(
+          'span',
+          { className: 'glass-select-header-lead' },
+          svgIcon('ig-icon-pin', { width: 13, height: 13 }),
+          el('span', { text: t('select.regionMenuHeader') })
+        )
+      );
+    } else {
+      headerEl.hidden = true;
+      headerEl.replaceChildren();
+    }
+
+    const totalOptionCount = allEntries.filter((e) => e.type === 'option').length;
+    isSearchEnabled = totalOptionCount > GLASS_SELECT_SEARCH_THRESHOLD;
+    searchWrapEl.hidden = !isSearchEnabled;
+
+    if (isSearchEnabled) {
+      const placeholderKey =
+        kind === 'region'
+          ? 'select.searchRegionPlaceholder'
+          : kind === 'currency'
+            ? 'select.searchCurrencyPlaceholder'
+            : 'select.searchGenericPlaceholder';
+      searchInputEl.setAttribute('placeholder', t(placeholderKey));
+      searchInputEl.setAttribute('aria-label', t(placeholderKey));
+      searchClearBtn.setAttribute('aria-label', t('select.searchClearAria'));
+      searchClearBtn.hidden = searchQuery === '';
+    }
+  }
+
+  function setActiveOptionIndex(idx, { scroll = true } = {}) {
+    if (optionButtons.length === 0) {
+      activeIndex = -1;
+      return;
+    }
+    const clamped = Math.max(0, Math.min(optionButtons.length - 1, idx));
+    activeIndex = clamped;
+    for (let i = 0; i < optionButtons.length; i += 1) {
+      optionButtons[i].classList.toggle('is-active', i === clamped);
+    }
+    if (scroll && optionButtons[clamped]?.scrollIntoView) {
+      optionButtons[clamped].scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  function selectValueAndClose(nextValue) {
+    const valStr = String(nextValue ?? '');
+    const changed = selectEl.value !== valStr;
+    if (changed) {
+      selectEl.value = valStr;
+    }
+    renderTriggerContent();
+    close({ restoreFocus: true });
+    if (changed) {
+      selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }
+
+  function renderOptionsList() {
+    const filtered = isSearchEnabled ? filterGlassSelectEntries(allEntries, searchQuery) : allEntries;
+    const currentValue = String(selectEl.value ?? '');
+    const frag = document.createDocumentFragment();
+    visibleOptions = [];
+    optionButtons = [];
+
+    let selectedIdx = -1;
+    for (const entry of filtered) {
+      if (entry.type === 'group') {
+        frag.append(el('div', { className: 'glass-select-group-label', role: 'presentation', text: entry.label }));
+        continue;
+      }
+
+      const idx = visibleOptions.length;
+      const isSelected = entry.value === currentValue;
+      if (isSelected && selectedIdx === -1) selectedIdx = idx;
+      visibleOptions.push(entry);
+
+      const children = [];
+      if (entry.badge) {
+        const badgeCls =
+          entry.badgeVariant === 'auto'
+            ? 'glass-select-badge glass-select-badge--auto'
+            : entry.badgeVariant === 'lang'
+              ? 'glass-select-badge glass-select-badge--lang'
+              : 'glass-select-badge';
+        children.push(el('span', { className: badgeCls, text: entry.badge }));
+      }
+
+      const mainNodes = [el('span', { className: 'glass-select-opt-title', text: entry.primaryText })];
+      if (entry.subText) {
+        mainNodes.push(el('span', { className: 'glass-select-opt-sub', text: entry.subText }));
+      }
+      children.push(el('span', { className: 'glass-select-opt-main' }, ...mainNodes));
+
+      const tailNodes = [];
+      if (entry.tailPill) {
+        const pillCls =
+          entry.tailTone === 'warn'
+            ? 'glass-select-cur-pill glass-select-cur-pill--warn'
+            : entry.tailTone === 'rub'
+              ? 'glass-select-cur-pill glass-select-cur-pill--rub'
+              : 'glass-select-cur-pill';
+        tailNodes.push(el('span', { className: pillCls, text: entry.tailPill }));
+      }
+      tailNodes.push(
+        el(
+          'span',
+          { className: 'glass-select-check', 'aria-hidden': 'true' },
+          svgIcon('ig-icon-check', { width: 14, height: 14 })
+        )
+      );
+      children.push(el('span', { className: 'glass-select-opt-tail' }, ...tailNodes));
+
+      const optBtn = el(
+        'button',
+        {
+          type: 'button',
+          className: 'glass-select-option',
+          role: 'option',
+          tabindex: '-1',
+          disabled: entry.disabled,
+          'aria-selected': String(isSelected),
+          dataset: { value: entry.value },
+          onPointerEnter: () => setActiveOptionIndex(idx, { scroll: false }),
+          onClick: (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!entry.disabled) {
+              selectValueAndClose(entry.value);
+            }
+          },
+        },
+        ...children
+      );
+
+      optionButtons.push(optBtn);
+      frag.append(optBtn);
+
+      if (entry.dividerAfter) {
+        frag.append(el('div', { className: 'glass-select-divider', role: 'separator' }));
+      }
+    }
+
+    if (visibleOptions.length === 0) {
+      frag.append(
+        el('div', {
+          className: 'glass-select-empty',
+          role: 'status',
+          text: t('select.emptySearch', { query: searchQuery.trim() }),
+        })
+      );
+    }
+
+    listEl.replaceChildren(frag);
+    if (visibleOptions.length > 0) {
+      setActiveOptionIndex(selectedIdx >= 0 ? selectedIdx : 0, { scroll: false });
+    } else {
+      activeIndex = -1;
+    }
+  }
+
+  function positionPopover() {
+    if (!isOpen() || !triggerBtn.isConnected) return;
+    const rect = triggerBtn.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const EDGE = 12;
+    const GAP = 6;
+
+    // 若觸發鈕已完全滾出可視區域，優雅收起避免浮層懸空飄浮
+    if (rect.width === 0 && rect.height === 0) {
+      close({ restoreFocus: false });
+      return;
+    }
+    if (rect.bottom < -12 || rect.top > vh + 12) {
+      close({ restoreFocus: false });
+      return;
+    }
+
+    const desiredWidth = Math.min(vw - EDGE * 2, Math.max(rect.width, minWidth));
+    const cappedWidth = Math.min(desiredWidth, Math.max(rect.width, maxWidth));
+    popoverEl.style.width = `${Math.round(cappedWidth)}px`;
+
+    const spaceBelow = Math.max(0, vh - rect.bottom - EDGE - GAP);
+    const spaceAbove = Math.max(0, rect.top - EDGE - GAP);
+
+    const headerH = headerEl.hidden ? 0 : headerEl.offsetHeight || 34;
+    const searchH = searchWrapEl.hidden ? 0 : searchWrapEl.offsetHeight || 46;
+    const chromeH = headerH + searchH + 4;
+
+    // 決定上下放置（flip-block：下方空間不足且上方較充裕時向上翻轉）
+    const preferredListH = Math.min(320, Math.max(120, listEl.scrollHeight || 220));
+    const needTotalH = chromeH + preferredListH;
+    let placement = 'bottom';
+    if (spaceBelow < Math.min(needTotalH, 240) && spaceAbove > spaceBelow) {
+      placement = 'top';
+    }
+
+    const availBlock = Math.max(120, placement === 'bottom' ? spaceBelow : spaceAbove);
+    const listMaxH = Math.max(88, Math.min(340, availBlock - chromeH));
+    listEl.style.maxHeight = `${Math.round(listMaxH)}px`;
+
+    const actualPanelW = popoverEl.offsetWidth || cappedWidth;
+    const actualPanelH = popoverEl.offsetHeight || Math.min(needTotalH, availBlock);
+
+    // 決定水平放置（flip-inline：右側溢出時自動靠右對齊觸發鈕右緣）
+    let align = 'start';
+    let left = rect.left;
+    if (left + actualPanelW > vw - EDGE) {
+      align = 'end';
+      left = rect.right - actualPanelW;
+    }
+    left = Math.max(EDGE, Math.min(vw - actualPanelW - EDGE, left));
+
+    let top = placement === 'bottom' ? rect.bottom + GAP : rect.top - actualPanelH - GAP;
+    top = Math.max(EDGE, Math.min(vh - actualPanelH - EDGE, top));
+
+    popoverEl.dataset.placement = placement;
+    popoverEl.dataset.align = align;
+    popoverEl.style.left = `${Math.round(left)}px`;
+    popoverEl.style.top = `${Math.round(top)}px`;
+  }
+
+  function handleWindowScroll(event) {
+    if (!isOpen()) return;
+    const target = event?.target;
+    if (target instanceof Node && popoverEl.contains(target)) return;
+    positionPopover();
+  }
+
+  function handleWindowResize() {
+    if (!isOpen()) return;
+    positionPopover();
+  }
+
+  function handleFallbackOutsidePointerDown(event) {
+    if (!isOpen() || supportsPopover) return;
+    const target = event.target;
+    if (target instanceof Node && (popoverEl.contains(target) || triggerBtn.contains(target))) {
+      return;
+    }
+    close({ restoreFocus: false });
+  }
+
+  function onOpenedState() {
+    openFlag = true;
+    triggerBtn.classList.add('is-open');
+    triggerBtn.setAttribute('aria-expanded', 'true');
+    glassTooltip.hide();
+    syncGlassSelectCursorGuard();
+
+    window.addEventListener('scroll', handleWindowScroll, { capture: true, passive: true });
+    window.addEventListener('resize', handleWindowResize, { passive: true });
+    if (!supportsPopover) {
+      document.addEventListener('pointerdown', handleFallbackOutsidePointerDown, true);
+    }
+
+    positionPopover();
+    requestAnimationFrame(() => {
+      if (!isOpen()) return;
+      positionPopover();
+      if (activeIndex >= 0 && optionButtons[activeIndex]?.scrollIntoView) {
+        optionButtons[activeIndex].scrollIntoView({ block: 'nearest' });
+      }
+      if (isSearchEnabled) {
+        searchInputEl.focus({ preventScroll: true });
+      } else {
+        listEl.focus({ preventScroll: true });
+      }
+    });
+  }
+
+  function onClosedState({ restoreFocus = false } = {}) {
+    openFlag = false;
+    triggerBtn.classList.remove('is-open');
+    triggerBtn.setAttribute('aria-expanded', 'false');
+    window.removeEventListener('scroll', handleWindowScroll, { capture: true });
+    window.removeEventListener('resize', handleWindowResize);
+    if (!supportsPopover) {
+      document.removeEventListener('pointerdown', handleFallbackOutsidePointerDown, true);
+    }
+
+    if (searchQuery) {
+      searchQuery = '';
+      searchInputEl.value = '';
+      searchClearBtn.hidden = true;
+    }
+    syncGlassSelectCursorGuard();
+    if (restoreFocus && triggerBtn.isConnected) {
+      triggerBtn.focus({ preventScroll: true });
+    }
+  }
+
+  function open() {
+    if (selectEl.disabled) return;
+    refresh();
+    glassTooltip.hide();
+    closeAllGlassSelects({ except: instance, restoreFocus: false });
+    searchQuery = '';
+    searchInputEl.value = '';
+    searchClearBtn.hidden = true;
+    renderOptionsList();
+
+    if (supportsPopover) {
+      try {
+        if (!popoverEl.matches(':popover-open')) {
+          popoverEl.showPopover();
+        } else {
+          onOpenedState();
+        }
+      } catch {
+        popoverEl.classList.add('is-fallback-open');
+        onOpenedState();
+      }
+    } else {
+      popoverEl.classList.add('is-fallback-open');
+      onOpenedState();
+    }
+  }
+
+  function close({ restoreFocus = false } = {}) {
+    if (!isOpen()) return;
+    if (supportsPopover) {
+      try {
+        if (popoverEl.matches(':popover-open')) {
+          popoverEl.hidePopover();
+          if (restoreFocus && triggerBtn.isConnected) {
+            triggerBtn.focus({ preventScroll: true });
+          }
+          return;
+        }
+      } catch {
+        // 退回手動狀態清理
+      }
+    }
+    popoverEl.classList.remove('is-fallback-open');
+    onClosedState({ restoreFocus });
+  }
+
+  function handlePopoverKeydown(event) {
+    if (!isOpen()) return;
+    const key = event.key;
+    if (key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      close({ restoreFocus: true });
+      return;
+    }
+    if (key === 'Tab') {
+      close({ restoreFocus: false });
+      return;
+    }
+    if (key === 'ArrowDown') {
+      event.preventDefault();
+      if (optionButtons.length > 0) {
+        setActiveOptionIndex((activeIndex + 1) % optionButtons.length);
+      }
+      return;
+    }
+    if (key === 'ArrowUp') {
+      event.preventDefault();
+      if (optionButtons.length > 0) {
+        setActiveOptionIndex((activeIndex - 1 + optionButtons.length) % optionButtons.length);
+      }
+      return;
+    }
+    if (key === 'Home') {
+      if (event.target === searchInputEl && searchInputEl.value) return;
+      event.preventDefault();
+      if (optionButtons.length > 0) setActiveOptionIndex(0);
+      return;
+    }
+    if (key === 'End') {
+      if (event.target === searchInputEl && searchInputEl.value) return;
+      event.preventDefault();
+      if (optionButtons.length > 0) setActiveOptionIndex(optionButtons.length - 1);
+      return;
+    }
+    if (key === 'Enter' || (key === ' ' && event.target !== searchInputEl)) {
+      event.preventDefault();
+      const chosen = visibleOptions[activeIndex];
+      if (chosen && !chosen.disabled) {
+        selectValueAndClose(chosen.value);
+      }
+      return;
+    }
+
+    // 非搜尋面板支援快捷字元跳轉
+    if (
+      !isSearchEnabled &&
+      key.length === 1 &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      typeaheadBuf += key.toLowerCase();
+      clearTimeout(typeaheadTimer);
+      typeaheadTimer = setTimeout(() => {
+        typeaheadBuf = '';
+      }, 650);
+      const hitIdx = visibleOptions.findIndex((item) =>
+        String(item.searchText || '').includes(typeaheadBuf)
+      );
+      if (hitIdx >= 0) {
+        setActiveOptionIndex(hitIdx);
+      }
+    }
+  }
+
+  function refresh() {
+    allEntries = buildGlassSelectEntriesFromSelect(selectEl, kind);
+    syncTriggerAttrs();
+    renderTriggerContent();
+    renderPopoverChrome();
+    if (isOpen()) {
+      renderOptionsList();
+      positionPopover();
+    }
+  }
+
+  // 事件綁定
+  triggerBtn.addEventListener('pointerdown', () => {
+    wasOpenAtPointerDown = isOpen();
+  });
+
+  triggerBtn.addEventListener('click', (event) => {
+    event.preventDefault();
+    if (wasOpenAtPointerDown) {
+      wasOpenAtPointerDown = false;
+      close({ restoreFocus: true });
+      return;
+    }
+    if (isOpen()) {
+      close({ restoreFocus: true });
+    } else {
+      open();
+    }
+  });
+
+  triggerBtn.addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      if (!isOpen()) {
+        open();
+      }
+    }
+  });
+
+  popoverEl.addEventListener('toggle', (event) => {
+    if (event.newState === 'open') {
+      onOpenedState();
+    } else {
+      onClosedState({ restoreFocus: false });
+    }
+  });
+
+  popoverEl.addEventListener('keydown', handlePopoverKeydown);
+
+  searchInputEl.addEventListener('input', () => {
+    searchQuery = searchInputEl.value;
+    searchClearBtn.hidden = searchQuery === '';
+    renderOptionsList();
+    positionPopover();
+  });
+
+  searchClearBtn.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    searchQuery = '';
+    searchInputEl.value = '';
+    searchClearBtn.hidden = true;
+    renderOptionsList();
+    positionPopover();
+    searchInputEl.focus({ preventScroll: true });
+  });
+
+  // 同步外部程式直接對原 <select> 的 change 或 label 點擊焦點導轉
+  selectEl.addEventListener('change', () => {
+    refresh();
+  });
+  selectEl.addEventListener('focus', () => {
+    triggerBtn.focus({ preventScroll: true });
+  });
+
+  if (selectEl.id) {
+    const boundLabels = document.querySelectorAll?.(`label[for="${selectEl.id}"]`) || [];
+    for (const lbl of boundLabels) {
+      lbl.addEventListener('click', (event) => {
+        event.preventDefault();
+        triggerBtn.focus({ preventScroll: true });
+        if (!isOpen()) open();
+      });
+    }
+  }
+
+  // MutationObserver 自動監聽底層 <select> 的 option 重建與屬性更新
+  let mo = null;
+  if (typeof MutationObserver !== 'undefined') {
+    mo = new MutationObserver(() => {
+      refresh();
+    });
+    mo.observe(selectEl, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['data-tip', 'data-tooltip', 'aria-label', 'disabled'],
+    });
+  }
+
+  const instance = {
+    selectEl,
+    hostEl,
+    triggerBtn,
+    popoverEl,
+    listEl,
+    searchInputEl,
+    kind,
+    open,
+    close,
+    isOpen,
+    refresh,
+    destroy() {
+      close({ restoreFocus: false });
+      mo?.disconnect();
+      triggerBtn.remove();
+      popoverEl.remove();
+      selectEl.classList.remove('glass-select-native--hidden');
+      selectEl.removeAttribute('aria-hidden');
+      selectEl.tabIndex = 0;
+      hostEl.classList.remove('is-enhanced');
+      glassSelectByEl.delete(selectEl);
+      glassSelectInstances.delete(instance);
+    },
+  };
+
+  glassSelectByEl.set(selectEl, instance);
+  glassSelectInstances.add(instance);
+  refresh();
+  return instance;
+}
+
+function refreshGlassSelect(selectEl) {
+  if (!selectEl) return;
+  const inst = glassSelectByEl.get(selectEl);
+  if (inst) {
+    inst.refresh();
+  }
+}
+
+function refreshAllGlassSelects() {
+  for (const inst of glassSelectInstances) {
+    inst.refresh();
+  }
+}
+
+function initAllGlassSelects() {
+  const mounted = [];
+  for (const id of GLASS_SELECT_IDS) {
+    const sel = document.getElementById(id);
+    if (sel) {
+      const inst = mountGlassSelect(sel);
+      if (inst) mounted.push(inst);
+    }
+  }
+  return mounted;
+}
+
+/* ==========================================================================
    原生 <dialog open> Top-Layer 游標保護（確保游標在任何彈窗下 100% 可見）
    ========================================================================== */
 
@@ -1556,6 +2754,7 @@ function hasAnyOpenDialog() {
     dom.detailDialog?.open ||
       dom.luckyDialog?.open ||
       dom.watchLaterDialog?.open ||
+      dom.shortcutsDialog?.open ||
       document.querySelector('dialog[open]')
   );
 }
@@ -2864,10 +4063,13 @@ const fxEngine = (() => {
   function syncCursorActiveState() {
     if (!active) return;
     const dialogOpen = hasAnyOpenDialog();
+    const selectOpen = hasAnyOpenGlassSelect();
     document.body.classList.toggle('fx-cursor-active', active);
     document.body.classList.toggle('has-open-dialog', dialogOpen);
-    if (dialogOpen) {
+    document.body.classList.toggle('has-open-glass-select', selectOpen);
+    if (dialogOpen || selectOpen) {
       stopAutoScroll();
+      dom.fxCursorSvg?.classList.remove('is-visible', 'is-pressing');
     } else if (pointerVisible) {
       dom.fxCursorSvg?.classList.add('is-visible');
     }
@@ -2878,6 +4080,11 @@ const fxEngine = (() => {
     if (hasAnyOpenDialog()) {
       stopAutoScroll();
       syncDialogCursorGuard();
+      return;
+    }
+    if (hasAnyOpenGlassSelect()) {
+      stopAutoScroll();
+      syncGlassSelectCursorGuard();
       return;
     }
 
@@ -3241,6 +4448,7 @@ function renderUserRegionOptions() {
   }
   dom.userRegionSelect.replaceChildren(frag);
   dom.userRegionSelect.value = state.userRegionSetting || 'auto';
+  refreshGlassSelect(dom.userRegionSelect);
 }
 
 function syncPageSizeOptionsUi() {
@@ -3251,6 +4459,7 @@ function syncPageSizeOptionsUi() {
       opt.textContent = t('table.perPageOpt', { count: num });
     }
   }
+  refreshGlassSelect(dom.pageSizeSelect);
 }
 
 function syncUserRegionUi() {
@@ -3269,6 +4478,7 @@ function syncUserRegionUi() {
   }
   if (dom.sortOptHomeFinal) {
     dom.sortOptHomeFinal.textContent = t('table.sortOptHomeFinal', { regionShort });
+    refreshGlassSelect(dom.quickSortSelect);
   }
 
   // 2. 快捷開關：「{region}可售」與 tooltip
@@ -3343,6 +4553,7 @@ function applyUserRegion(countryOrAuto, { persist = true, shouldFetch = true } =
 
   if (dom.userRegionSelect) {
     dom.userRegionSelect.value = state.userRegionSetting;
+    refreshGlassSelect(dom.userRegionSelect);
   }
 
   syncUserRegionUi();
@@ -3368,6 +4579,7 @@ function applyLang(nextLang, { persist = true, rerender = true } = {}) {
   syncPageSizeOptionsUi();
   renderUserRegionOptions();
   syncUserRegionUi();
+  refreshAllGlassSelects();
 
   if (!rerender) return;
 
@@ -4004,6 +5216,7 @@ function syncSortIndicatorsUi() {
     );
     if (fallbackOpt) dom.quickSortSelect.value = fallbackOpt.value;
   }
+  refreshGlassSelect(dom.quickSortSelect);
 }
 
 /* ==========================================================================
@@ -4225,6 +5438,7 @@ function renderSingleCurrencyOptions() {
       : state.currencies[0]?.currency || 'UAH';
   }
   dom.singleCurrencySelect.value = state.singleCurrency;
+  refreshGlassSelect(dom.singleCurrencySelect);
   syncSingleQuickChips();
 }
 
@@ -5932,7 +7146,7 @@ function setInitialLoadingStatus(message) {
   if (dom.resultRangeText) dom.resultRangeText.textContent = message;
   if (dom.priceTbody) {
     dom.priceTbody.replaceChildren(
-      el('tr', { className: 'state-row' }, el('td', { colspan: '10', text: message }))
+      el('tr', { className: 'state-row' }, el('td', { colspan: '9', text: message }))
     );
   }
 }
@@ -6259,7 +7473,7 @@ function renderEmptyTableState(message) {
     svgIcon('ig-icon-empty-box', { width: 108, height: 81, className: 'empty-illustration' }),
     el('span', { text: message })
   );
-  const row = el('tr', { className: 'state-row' }, el('td', { colspan: '10' }, box));
+  const row = el('tr', { className: 'state-row' }, el('td', { colspan: '9' }, box));
   dom.priceTbody.replaceChildren(row);
 }
 
@@ -6557,27 +7771,31 @@ function renderTableRows(items) {
     // 2. Steam 評價欄
     const reviewCell = el('td', { className: 'col-num col-review' }, buildSteamReviewBadgeNode(item));
 
-    // 3. 美區實價
+    // 3. 美區實價（優雅整合原價刪除線與 -XX% 折扣膠囊，省下獨立折扣欄徹底消滅橫向捲軸）
     const usdChildren = [el('span', { className: 'price-main', text: formatUsd(usdFinal) })];
-    if (usdBase !== null && usdFinal !== null && usdBase > usdFinal + 0.005) {
-      usdChildren.push(el('span', { className: 'price-strike', text: formatUsd(usdBase) }));
+    const hasUsdStrike = usdBase !== null && usdFinal !== null && usdBase > usdFinal + 0.005;
+    if (hasUsdStrike || discountPct > 0) {
+      const subItems = [];
+      if (hasUsdStrike) {
+        subItems.push(el('span', { className: 'price-strike', text: formatUsd(usdBase) }));
+      }
+      if (discountPct > 0) {
+        subItems.push(
+          el('span', {
+            className: 'badge badge-sale badge-sale-inline num',
+            text: `-${Math.round(discountPct)}%`,
+          })
+        );
+      }
+      usdChildren.push(el('div', { className: 'usd-price-subrow' }, ...subItems));
     }
     const usdCell = el(
       'td',
-      { className: 'col-num' },
+      { className: 'col-num col-usd' },
       el('div', { className: 'price-stack num' }, ...usdChildren)
     );
 
-    // 4. 美區折扣
-    const discountCell = el(
-      'td',
-      { className: 'col-num num' },
-      discountPct > 0
-        ? el('span', { className: 'badge badge-sale num', text: `-${Math.round(discountPct)}%` })
-        : el('span', { className: 'price-sub', text: '—' })
-    );
-
-    // 5. 目標／最低價區
+    // 4. 目標／最低價區
     const targetCode = item.target_currency || '—';
     const targetInfo = state.currencyMap.get(targetCode);
     const targetName = targetInfo ? getLocalizedCurrencyName(targetCode, targetInfo.name_zh || '') : '';
@@ -6608,21 +7826,21 @@ function renderTableRows(items) {
       )
     );
 
-    // 6. 折合基準價
-    const baseCell = el('td', { className: 'col-num' }, buildBasePriceStack(item.target_usd));
+    // 5. 折合基準價
+    const baseCell = el('td', { className: 'col-num col-base' }, buildBasePriceStack(item.target_usd));
 
-    // 7. 佔美區 %
+    // 6. 佔美區 %
     const ratioCell = el(
       'td',
-      { className: 'col-num' },
+      { className: 'col-num col-ratio' },
       el('span', {
         className: getRatioBadgeClass(item.ratio),
         text: formatRatioPercent(item.ratio),
       })
     );
 
-    // 8. 省下金額
-    const saveCell = el('td', { className: 'col-num' }, buildSavePriceStack(item.save_usd));
+    // 7. 省下金額
+    const saveCell = el('td', { className: 'col-num col-save' }, buildSavePriceStack(item.save_usd));
 
     // 9. 使用者本地地區實價（支援全 37 主力區動態切換與禁售標示）
     const hasHomeFields = item.home_available !== undefined;
@@ -6680,9 +7898,9 @@ function renderTableRows(items) {
     } else {
       homeContent = el('span', { className: 'price-sub', text: '—' });
     }
-    const homeCell = el('td', { className: 'col-num' }, homeContent);
+    const homeCell = el('td', { className: 'col-num col-twd' }, homeContent);
 
-    // 10. 操作區（稍後觀看書籤 + 詳情 + SteamDB Packages 鎖區鑰匙按鈕 + IndieGala 商店）
+    // 9. 操作區（稍後觀看書籤 + 詳情 + SteamDB Packages 鎖區鑰匙按鈕 + IndieGala 商店外連圖示鈕）
     const actionNodes = [
       createBookmarkButtonNode(item, { compact: true }),
       el('button', {
@@ -6713,14 +7931,14 @@ function renderTableRows(items) {
         el(
           'a',
           {
-            className: 'btn btn-ghost btn-xs',
+            className: 'btn btn-ghost btn-xs btn-store-icon',
             href: storeHref,
             target: '_blank',
             rel: 'noopener noreferrer',
+            'aria-label': storeTipText,
             'data-tooltip': storeTipText,
           },
-          el('span', { text: t('table.btnStore') }),
-          svgIcon('ig-icon-external', { width: 12, height: 12 })
+          svgIcon('ig-icon-external', { width: 13, height: 13 })
         )
       );
     }
@@ -6738,7 +7956,6 @@ function renderTableRows(items) {
         gameCell,
         reviewCell,
         usdCell,
-        discountCell,
         targetCell,
         baseCell,
         ratioCell,
@@ -6958,10 +8175,12 @@ function bindLightDismissDialog(dialogEl, closeButtons = []) {
 
   dialogEl.addEventListener('close', () => {
     glassTooltip.hide();
+    closeAllGlassSelects({ restoreFocus: false });
     syncDialogCursorGuard();
   });
   dialogEl.addEventListener('cancel', () => {
     glassTooltip.hide();
+    closeAllGlassSelects({ restoreFocus: false });
     syncDialogCursorGuard();
   });
 
@@ -9921,6 +11140,7 @@ async function openWatchLaterDialog() {
   if (!dom.watchLaterDialog.open) {
     dom.watchLaterDialog.showModal();
   }
+  refreshGlassSelect(dom.wlSortSelect);
   syncDialogCursorGuard();
 
   await refreshWatchLaterLivePrices({ showLoading: true });
@@ -10325,6 +11545,7 @@ function resetAllFilters() {
 
   dom.filterQ.value = '';
   dom.clearQBtn.hidden = true;
+  if (dom.searchKbdHint) dom.searchKbdHint.hidden = false;
   dom.filterOnSale.checked = false;
   dom.filterSteamOnly.checked = false;
   dom.filterTwOnly.checked = false;
@@ -10539,6 +11760,7 @@ function bindControls() {
       if (!code || !state.currencyMap.has(code)) return;
       state.singleCurrency = code;
       dom.singleCurrencySelect.value = code;
+      refreshGlassSelect(dom.singleCurrencySelect);
       writeStorage(STORAGE_KEYS.singleCurrency, code);
       syncSingleQuickChips();
       updateModeHintUi();
@@ -10559,8 +11781,15 @@ function bindControls() {
     () => (DATA_ENGINE.mode === 'static' ? 40 : 120)
   );
 
+  const syncSearchKbdHint = () => {
+    const hasVal = dom.filterQ.value !== '';
+    dom.clearQBtn.hidden = !hasVal;
+    if (dom.searchKbdHint) dom.searchKbdHint.hidden = hasVal;
+  };
+  syncSearchKbdHint();
+
   dom.filterQ.addEventListener('input', () => {
-    dom.clearQBtn.hidden = dom.filterQ.value === '';
+    syncSearchKbdHint();
     debouncedSearch();
   });
 
@@ -10568,7 +11797,7 @@ function bindControls() {
     if (event.key === 'Enter') {
       event.preventDefault();
       debouncedSearch.cancel();
-      dom.clearQBtn.hidden = dom.filterQ.value === '';
+      syncSearchKbdHint();
       state.filters.q = dom.filterQ.value;
       state.page = 1;
       fetchGames();
@@ -10578,7 +11807,7 @@ function bindControls() {
   dom.clearQBtn.addEventListener('click', () => {
     debouncedSearch.cancel();
     dom.filterQ.value = '';
-    dom.clearQBtn.hidden = true;
+    syncSearchKbdHint();
     state.filters.q = '';
     state.page = 1;
     fetchGames();
@@ -10766,6 +11995,7 @@ function bindControls() {
 
   // 每頁筆數
   dom.pageSizeSelect.value = String(state.pageSize);
+  refreshGlassSelect(dom.pageSizeSelect);
   dom.pageSizeSelect.addEventListener('change', () => {
     const nextSize = Number(dom.pageSizeSelect.value);
     if ([50, 100, 200].includes(nextSize)) {
@@ -10781,14 +12011,9 @@ function bindControls() {
   dom.retryFetchBtn.addEventListener('click', () => fetchGames());
   dom.exportCsvBtn.addEventListener('click', triggerCsvExport);
 
-  // 鍵盤快捷鍵：按 / 快速聚焦搜尋框
+  // 全域鍵盤快捷鍵系統（/、Ctrl+K、Esc、A、W、L、R、C、T、←/→ 或 [/]、?）
   document.addEventListener('keydown', (event) => {
-    if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (hasAnyOpenDialog()) return;
-    const tag = document.activeElement?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-    event.preventDefault();
-    dom.filterQ.focus();
+    handleGlobalShortcutKeydown(event);
   });
 
   // 初始化 4 組雙頭拉桿、高評價與 Active Chips
@@ -10798,6 +12023,282 @@ function bindControls() {
   syncReviewsSliderUi();
   syncHighRatedUi();
   syncActiveFiltersUi();
+}
+
+/* ==========================================================================
+   全域鍵盤快捷鍵系統 ＋ Apple 26 Liquid Glass 說明彈窗（#shortcuts-dialog）
+   ========================================================================== */
+
+function isEditableShortcutTarget(node) {
+  if (!node || typeof node !== 'object') return false;
+  const tag = String(node.tagName || '').toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (node.isContentEditable) return true;
+  if (typeof node.getAttribute === 'function') {
+    const ce = node.getAttribute('contenteditable');
+    if (ce !== null && ce !== 'false') return true;
+  }
+  if (typeof node.closest === 'function') {
+    if (node.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function openShortcutsDialog() {
+  if (!dom.shortcutsDialog) return;
+  glassTooltip.hide();
+  closeAllGlassSelects({ restoreFocus: false });
+  if (!dom.shortcutsDialog.open) {
+    dom.shortcutsDialog.showModal();
+  }
+  syncDialogCursorGuard();
+}
+
+function closeShortcutsDialog() {
+  if (dom.shortcutsDialog?.open) {
+    dom.shortcutsDialog.close();
+  }
+  syncDialogCursorGuard();
+}
+
+function toggleShortcutsDialog() {
+  if (dom.shortcutsDialog?.open) {
+    closeShortcutsDialog();
+  } else {
+    openShortcutsDialog();
+  }
+}
+
+function bindShortcutsDialog() {
+  if (!dom.shortcutsDialog) return;
+  bindLightDismissDialog(dom.shortcutsDialog, [dom.shortcutsCloseBtn, dom.shortcutsCloseFooterBtn]);
+  dom.btnShortcuts?.addEventListener('click', () => {
+    toggleShortcutsDialog();
+  });
+}
+
+function stepPaginationByDelta(delta) {
+  const totalPages = Math.max(1, Number(state.lastResponse?.total_pages) || 1);
+  const nextPage = Math.max(1, Math.min(totalPages, (Number(state.page) || 1) + delta));
+  if (nextPage === state.page) return false;
+  state.page = nextPage;
+  fetchGames({ scrollToTable: true });
+  return true;
+}
+
+function cycleThemeChoice() {
+  const order = ['auto', 'light', 'dark'];
+  const curIdx = order.indexOf(state.theme);
+  const nextChoice = order[(curIdx + 1) % order.length];
+  applyTheme(nextChoice);
+  const labelKey =
+    nextChoice === 'light'
+      ? 'topbar.themeLight'
+      : nextChoice === 'dark'
+        ? 'topbar.themeDark'
+        : 'topbar.themeAuto';
+  const icon =
+    nextChoice === 'light'
+      ? 'ig-icon-theme-light'
+      : nextChoice === 'dark'
+        ? 'ig-icon-theme-dark'
+        : 'ig-icon-theme-auto';
+  glassToast.show(t('shortcuts.toastTheme', { theme: t(labelKey) }), {
+    icon,
+    tone: 'neutral',
+    durationMs: 1800,
+  });
+  return nextChoice;
+}
+
+function toggleDisplayCurrencyShortcut() {
+  const homeCurrency = getHomeCurrencyCode();
+  if (homeCurrency === 'USD') {
+    glassToast.show(t('shortcuts.toastCurrencyUsdOnly'), {
+      icon: 'ig-icon-fx',
+      tone: 'neutral',
+      durationMs: 1800,
+    });
+    return 'USD';
+  }
+  const nextCurrency = state.displayCurrency === 'USD' ? 'LOCAL' : 'USD';
+  applyDisplayCurrency(nextCurrency, { persist: true });
+  const shownCode = nextCurrency === 'LOCAL' ? homeCurrency : 'USD';
+  glassToast.show(t('shortcuts.toastCurrency', { currency: shownCode }), {
+    icon: 'ig-icon-fx',
+    tone: 'emerald',
+    durationMs: 1800,
+  });
+  return shownCode;
+}
+
+function handleGlobalShortcutKeydown(event, hooks = null) {
+  if (!event || event.isComposing) return null;
+
+  const h = hooks || {
+    hasOpenDialog: hasAnyOpenDialog,
+    isWatchLaterOpen: () => Boolean(dom.watchLaterDialog?.open),
+    isShortcutsOpen: () => Boolean(dom.shortcutsDialog?.open),
+    hasOpenGlassSelect: hasAnyOpenGlassSelect,
+    getActiveElement: () => (typeof document !== 'undefined' ? document.activeElement : null),
+    focusSearch: () => {
+      if (dom.shortcutsDialog?.open) closeShortcutsDialog();
+      if (dom.filterQ) {
+        dom.filterQ.focus();
+        if (typeof dom.filterQ.select === 'function') dom.filterQ.select();
+      }
+    },
+    blurSearchIfFocused: () => {
+      const ae = typeof document !== 'undefined' ? document.activeElement : null;
+      if (ae && ae === dom.filterQ && typeof ae.blur === 'function') {
+        ae.blur();
+        return true;
+      }
+      return false;
+    },
+    closeGlassSelects: () => closeAllGlassSelects({ restoreFocus: true }),
+    closeOpenDialogs: () => {
+      for (const dlg of [dom.shortcutsDialog, dom.watchLaterDialog, dom.luckyDialog, dom.detailDialog]) {
+        if (dlg?.open) dlg.close();
+      }
+    },
+    toggleAdvanced: () => applyAdvancedDrawerState(!state.advancedOpen),
+    toggleWatchLater: () => {
+      if (dom.watchLaterDialog?.open) {
+        dom.watchLaterDialog.close();
+      } else {
+        openWatchLaterDialog();
+      }
+    },
+    openLucky: () => triggerLuckyPick(),
+    resetFilters: () => {
+      resetAllFilters();
+      glassToast.show(t('shortcuts.toastReset'), {
+        icon: 'ig-icon-reset',
+        tone: 'neutral',
+        durationMs: 2000,
+      });
+    },
+    toggleCurrency: () => toggleDisplayCurrencyShortcut(),
+    cycleTheme: () => cycleThemeChoice(),
+    prevPage: () => stepPaginationByDelta(-1),
+    nextPage: () => stepPaginationByDelta(1),
+    toggleShortcuts: () => toggleShortcutsDialog(),
+  };
+
+  const key = String(event.key || '');
+  const lower = key.toLowerCase();
+  const hasPrimaryMod = Boolean(event.ctrlKey || event.metaKey);
+
+  // 1. Ctrl+K / Cmd+K：隨時聚焦搜尋框並選取內容（僅在非其他 modal 彈窗阻擋時生效）
+  if (hasPrimaryMod && !event.altKey && lower === 'k') {
+    if (h.hasOpenDialog() && !h.isShortcutsOpen()) return null;
+    event.preventDefault?.();
+    h.closeGlassSelects();
+    h.focusSearch();
+    return 'focus-search';
+  }
+
+  // 2. Escape：搜尋框失焦，或關閉開啟中的自訂下拉選單／彈窗
+  if (key === 'Escape') {
+    if (h.hasOpenGlassSelect()) {
+      event.preventDefault?.();
+      h.closeGlassSelects();
+      return 'close-select';
+    }
+    if (h.blurSearchIfFocused()) {
+      event.preventDefault?.();
+      return 'blur-search';
+    }
+    if (h.hasOpenDialog()) {
+      h.closeOpenDialogs();
+      return 'close-dialog';
+    }
+    return null;
+  }
+
+  // 3. 按住 Ctrl / Meta / Alt 則不攔截瀏覽器系統快捷鍵
+  if (hasPrimaryMod || event.altKey) return null;
+
+  // 4. 在任何可編輯元素內打字（input / textarea / select / contenteditable）絕不誤觸單鍵快捷鍵
+  const activeEl = h.getActiveElement();
+  if (isEditableShortcutTarget(event.target) || isEditableShortcutTarget(activeEl)) {
+    return null;
+  }
+
+  // 5. 自訂下拉選單開啟時交由選單鍵盤導覽處理
+  if (h.hasOpenGlassSelect()) return null;
+
+  // 6. ? 鍵：開啟／關閉快捷鍵一覽（允許在無其他彈窗或僅快捷鍵彈窗開啟時切換）
+  if (key === '?' || (key === '/' && event.shiftKey)) {
+    if (h.hasOpenDialog() && !h.isShortcutsOpen()) return null;
+    event.preventDefault?.();
+    h.toggleShortcuts();
+    return 'toggle-shortcuts';
+  }
+
+  // 7. W 鍵：開啟／關閉稍後觀看彈窗（若正開啟稍後觀看彈窗，再按 W 可直接關閉）
+  if (lower === 'w' && !event.shiftKey) {
+    if (h.hasOpenDialog() && !h.isWatchLaterOpen()) return null;
+    event.preventDefault?.();
+    h.toggleWatchLater();
+    return 'toggle-watch-later';
+  }
+
+  // 以下快捷鍵僅在無 modal dialog 開啟時觸發
+  if (h.hasOpenDialog()) return null;
+
+  if (key === '/' && !event.shiftKey) {
+    event.preventDefault?.();
+    h.focusSearch();
+    return 'focus-search';
+  }
+
+  if (lower === 'a' && !event.shiftKey) {
+    event.preventDefault?.();
+    h.toggleAdvanced();
+    return 'toggle-advanced';
+  }
+
+  if (lower === 'l' && !event.shiftKey) {
+    event.preventDefault?.();
+    h.openLucky();
+    return 'open-lucky';
+  }
+
+  if (lower === 'r' && !event.shiftKey) {
+    event.preventDefault?.();
+    h.resetFilters();
+    return 'reset-filters';
+  }
+
+  if (lower === 'c' && !event.shiftKey) {
+    event.preventDefault?.();
+    h.toggleCurrency();
+    return 'toggle-currency';
+  }
+
+  if (lower === 't' && !event.shiftKey) {
+    event.preventDefault?.();
+    h.cycleTheme();
+    return 'cycle-theme';
+  }
+
+  if (key === 'ArrowLeft' || key === '[') {
+    event.preventDefault?.();
+    h.prevPage();
+    return 'prev-page';
+  }
+
+  if (key === 'ArrowRight' || key === ']') {
+    event.preventDefault?.();
+    h.nextPage();
+    return 'next-page';
+  }
+
+  return null;
 }
 
 /* ==========================================================================
@@ -10814,7 +12315,9 @@ async function bootstrap() {
   bindDetailDialog();
   bindLuckyDialog();
   bindWatchLaterDialog();
+  bindShortcutsDialog();
   bindControls();
+  initAllGlassSelects();
   syncWatchLaterBadgeUi();
 
   try {
@@ -10912,6 +12415,18 @@ if (typeof globalThis !== 'undefined' && globalThis.__IG_TEST_MODE__) {
     exportWatchLaterJsonPayload,
     importWatchLaterJsonText,
     buildWatchLaterCsvString,
+    GLASS_SELECT_IDS,
+    GLASS_SELECT_SEARCH_THRESHOLD,
+    buildGlassSelectEntriesFromSelect,
+    filterGlassSelectEntries,
+    buildGlassSelectTriggerModel,
+    mountGlassSelect,
+    refreshGlassSelect,
+    refreshAllGlassSelects,
+    initAllGlassSelects,
+    closeAllGlassSelects,
+    isEditableShortcutTarget,
+    handleGlobalShortcutKeydown,
   };
 } else {
   bootstrap();

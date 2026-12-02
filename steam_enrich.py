@@ -48,6 +48,24 @@ USER_AGENT: str = (
 # 排除前導零（如 00001_ig 內部包號），僅擷取 3~8 位有效候選 Steam AppID
 CANDIDATE_APPID_RE: re.Pattern[str] = re.compile(r"^([1-9]\d{2,7})(?:_|$)")
 
+# 嚴格驗證 Valve store_url_path 是否指向真實正整數 AppID（排除假 ID 的 "app/0/"）
+VALID_APP_STORE_URL_RE: re.Pattern[str] = re.compile(r"^/?app/([1-9]\d*)(?:/|$)")
+
+# 多國鎖區回補版本與查詢順序：先查 TW（繁中），遇地區限制依序以 US -> GB -> JP 回補
+STEAM_REGION_CHECK_VERSION: int = 2
+PRIMARY_STEAM_REGION: tuple[str, str] = ("TW", "tchinese")
+FALLBACK_STEAM_REGIONS: tuple[tuple[str, str], ...] = (
+    ("US", "english"),
+    ("GB", "english"),
+    ("JP", "japanese"),
+)
+REGION_LANGUAGE_MAP: dict[str, str] = {
+    "TW": "tchinese",
+    "US": "english",
+    "GB": "english",
+    "JP": "japanese",
+}
+
 # 若 GetTagList 離線或失敗時使用的內建繁中常見標籤對照備援表
 FALLBACK_TAG_MAP: dict[int, str] = {
     9: "策略",
@@ -385,35 +403,177 @@ def _extract_named_list(raw_list: Any) -> list[str]:
     return result
 
 
+def _to_positive_int(val: Any) -> int:
+    try:
+        num = int(val)
+        return num if num > 0 else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def _extract_valid_app_path_id(raw_item: dict[str, Any]) -> int | None:
+    """若 store_url_path 明確指向 app/<正整數>，回傳該 AppID；否則回傳 None（排除 app/0/）。"""
+    store_url_path = str(raw_item.get("store_url_path") or "").strip()
+    m = VALID_APP_STORE_URL_RE.match(store_url_path)
+    if not m:
+        return None
+    return int(m.group(1))
+
+
+def is_country_restricted_item(raw_item: dict[str, Any]) -> bool:
+    """判斷 Valve GetItems 單筆回應是否屬於「因地區限制被攔截」的真實 Steam AppID。
+
+    會精準排除假 AppID / PackageID（Valve 回傳 appid=0、store_url_path='app/0/'、name=''）。
+    """
+    if not isinstance(raw_item, dict):
+        return False
+
+    # 1. Valve 明確給出地區限制布林旗標（含官方 API 拼字 unvailable 與標準拼字 unavailable）
+    if (
+        raw_item.get("unvailable_for_country_restriction") is True
+        or raw_item.get("unavailable_for_country_restriction") is True
+    ):
+        return True
+
+    # 2. 若明確給出 appid <= 0，屬無效/假 AppID，不可誤判為鎖區
+    raw_appid = raw_item.get("appid")
+    if raw_appid is not None:
+        try:
+            if int(raw_appid) <= 0:
+                return False
+        except (TypeError, ValueError):
+            pass
+
+    # 3. 退回訊號：success == 15 或 visible is False，且具備明確的 app/<正整數> 商店路徑
+    if _extract_valid_app_path_id(raw_item) is None:
+        return False
+
+    raw_success = raw_item.get("success")
+    try:
+        success_int: int | None = int(raw_success) if raw_success is not None else None
+    except (TypeError, ValueError):
+        success_int = None
+
+    if success_int == 15 or raw_item.get("visible") is False:
+        return True
+    return False
+
+
+def _needs_metadata_fetch(rec: dict[str, Any] | None) -> bool:
+    """判斷既有快取紀錄是否缺漏、待升級欄位，或屬尚未完成多區鎖區自癒的舊版 valid=False。"""
+    if not isinstance(rec, dict):
+        return True
+    if rec.get("valid", True):
+        return "app_type" not in rec
+    try:
+        checked = int(rec.get("region_checked") or 0)
+    except (TypeError, ValueError):
+        checked = 0
+    return checked < STEAM_REGION_CHECK_VERSION
+
+
+def _build_restricted_fallback_record(
+    appid: int,
+    rec: dict[str, Any],
+) -> dict[str, Any] | None:
+    """全區（TW/US/GB/JP）皆鎖區但具備有效 app/<正整數> 路徑與名稱時，建立最小有效紀錄供 SteamDB 直連。"""
+    name_zh = html.unescape(str(rec.get("name_zh") or "")).strip()
+    if not name_zh or name_zh.lower() in {"none", "null"}:
+        return None
+    store_url_path = str(rec.get("store_url_path") or "").strip()
+    m = VALID_APP_STORE_URL_RE.match(store_url_path)
+    if not m:
+        return None
+    resolved_appid = int(m.group(1)) or _to_positive_int(appid)
+    if resolved_appid <= 0:
+        return None
+    return {
+        "appid": resolved_appid,
+        "valid": True,
+        "region_restricted": True,
+        "app_type": None,
+        "name_zh": name_zh,
+        "publishers": [],
+        "developers": [],
+        "short_desc_zh": "",
+        "review_count": 0,
+        "positive_pct": None,
+        "review_score": 0,
+        "review_label": "",
+        "tagids": [],
+        "content_descriptorids": [],
+    }
+
+
 def parse_store_item(
     raw_item: dict[str, Any],
     requested_appid: int | None = None,
+    *,
+    allow_restricted_fallback: bool = False,
+    source_region: str | None = None,
 ) -> dict[str, Any]:
-    """解析 IStoreBrowseService/GetItems 單筆 store_item 並過濾假 AppID。"""
-    raw_id = raw_item.get("appid") or raw_item.get("id") or requested_appid or 0
-    try:
-        appid = int(raw_id)
-    except (TypeError, ValueError):
-        appid = int(requested_appid or 0)
+    """解析 IStoreBrowseService/GetItems 單筆 store_item、偵測鎖區訊號並過濾假 AppID。"""
+    raw_appid_val = raw_item.get("appid")
+    raw_id_val = raw_item.get("id")
+    path_appid = _extract_valid_app_path_id(raw_item)
+    raw_appid_is_zero = raw_appid_val is not None and _to_positive_int(raw_appid_val) == 0
+
+    appid = (
+        _to_positive_int(raw_appid_val)
+        or _to_positive_int(path_appid)
+        or _to_positive_int(raw_id_val)
+        or _to_positive_int(requested_appid)
+    )
 
     name_zh = html.unescape(str(raw_item.get("name") or "")).strip()
     basic_info = raw_item.get("basic_info")
     has_basic = isinstance(basic_info, dict) and bool(basic_info)
     visible = raw_item.get("visible")
-    success = raw_item.get("success")
+    raw_success = raw_item.get("success")
+    try:
+        success_int: int | None = int(raw_success) if raw_success is not None else None
+    except (TypeError, ValueError):
+        success_int = None
 
-    # 假 AppID / 無效 ID 過濾：無名稱、回傳狀態失敗、或不可見且無基本資訊均標記 valid=False
-    is_valid = bool(name_zh) and name_zh.lower() not in {"none", "null"}
-    if success is not None and int(success) != 1:
+    restricted = is_country_restricted_item(raw_item)
+    has_valid_name = bool(name_zh) and name_zh.lower() not in {"none", "null"}
+    has_valid_app_path = path_appid is not None and not raw_appid_is_zero
+    store_url_path = str(raw_item.get("store_url_path") or "").strip()
+
+    # 假 AppID / 無效 ID 過濾：無名稱、明確 appid=0、回傳狀態失敗、或不可見且無基本資訊均標記 valid=False
+    is_valid = has_valid_name and not raw_appid_is_zero
+    if success_int is not None and success_int != 1:
         is_valid = False
     if visible is False and not has_basic:
         is_valid = False
 
     if not is_valid:
-        return {
+        if (
+            allow_restricted_fallback
+            and restricted
+            and has_valid_app_path
+            and has_valid_name
+            and appid > 0
+        ):
+            fallback_rec = _build_restricted_fallback_record(
+                appid,
+                {"name_zh": name_zh, "store_url_path": store_url_path},
+            )
+            if fallback_rec is not None:
+                return fallback_rec
+
+        invalid_rec: dict[str, Any] = {
             "appid": appid,
             "valid": False,
+            "region_checked": STEAM_REGION_CHECK_VERSION,
         }
+        if restricted:
+            invalid_rec["region_restricted"] = True
+            if has_valid_name:
+                invalid_rec["name_zh"] = name_zh
+            if has_valid_app_path:
+                invalid_rec["store_url_path"] = store_url_path
+        return invalid_rec
 
     bi = basic_info if isinstance(basic_info, dict) else {}
     publishers = _extract_named_list(bi.get("publishers"))
@@ -502,7 +662,7 @@ def parse_store_item(
             seen_descriptors.add(did_int)
             content_descriptorids.append(did_int)
 
-    return {
+    parsed_rec: dict[str, Any] = {
         "appid": appid,
         "valid": True,
         "app_type": app_type,
@@ -517,21 +677,30 @@ def parse_store_item(
         "tagids": tagids,
         "content_descriptorids": content_descriptorids,
     }
+    if source_region and source_region.upper() != PRIMARY_STEAM_REGION[0]:
+        parsed_rec["region_fallback"] = source_region.upper()
+    return parsed_rec
 
 
 def fetch_items_batch(
     appids: list[int],
     *,
+    country_code: str = PRIMARY_STEAM_REGION[0],
+    language: str | None = None,
     timeout: int = 30,
     retries: int = 3,
+    allow_restricted_fallback: bool = False,
 ) -> dict[str, dict[str, Any]]:
-    """向 Valve IStoreBrowseService/GetItems 批次查詢 AppID；遇錯自動折半重試。"""
+    """向 Valve IStoreBrowseService/GetItems 依指定地區與語系批次查詢 AppID；遇錯自動折半重試。"""
     if not appids:
         return {}
 
+    cc = (country_code or PRIMARY_STEAM_REGION[0]).strip().upper() or PRIMARY_STEAM_REGION[0]
+    lang = (language or REGION_LANGUAGE_MAP.get(cc) or "english").strip()
+
     payload = {
         "ids": [{"appid": int(aid)} for aid in appids],
-        "context": {"language": "tchinese", "country_code": "TW"},
+        "context": {"language": lang, "country_code": cc},
         "data_request": {
             "include_basic_info": True,
             "include_reviews": True,
@@ -550,12 +719,26 @@ def fetch_items_batch(
         if len(appids) > 1:
             mid = len(appids) // 2
             print(
-                f"[拆批重試] 批次 {len(appids)} 筆失敗 ({exc})，拆為 {mid} + {len(appids) - mid} 筆重試...",
+                f"[拆批重試:{cc}] 批次 {len(appids)} 筆失敗 ({exc})，拆為 {mid} + {len(appids) - mid} 筆重試...",
                 file=sys.stderr,
             )
             time.sleep(0.5)
-            left = fetch_items_batch(appids[:mid], timeout=timeout, retries=retries)
-            right = fetch_items_batch(appids[mid:], timeout=timeout, retries=retries)
+            left = fetch_items_batch(
+                appids[:mid],
+                country_code=cc,
+                language=lang,
+                timeout=timeout,
+                retries=retries,
+                allow_restricted_fallback=allow_restricted_fallback,
+            )
+            right = fetch_items_batch(
+                appids[mid:],
+                country_code=cc,
+                language=lang,
+                timeout=timeout,
+                retries=retries,
+                allow_restricted_fallback=allow_restricted_fallback,
+            )
             left.update(right)
             return left
         raise
@@ -564,21 +747,109 @@ def fetch_items_batch(
     if not isinstance(store_items, list):
         raise ValueError("Steam GetItems 回應缺少 response.store_items 陣列")
 
+    requested_set = {int(aid) for aid in appids}
     results: dict[str, dict[str, Any]] = {}
     for raw_item in store_items:
         if not isinstance(raw_item, dict):
             continue
-        parsed = parse_store_item(raw_item)
-        if parsed["appid"] > 0:
+        req_id_int = _to_positive_int(raw_item.get("id"))
+        parsed = parse_store_item(
+            raw_item,
+            requested_appid=req_id_int or None,
+            allow_restricted_fallback=allow_restricted_fallback,
+            source_region=cc,
+        )
+        # 優先以 Valve 回應的請求 id 作為鍵（相容如 201270 重定向至 appid=34330），否則退回 parsed["appid"]
+        if req_id_int > 0 and req_id_int in requested_set:
+            results[str(req_id_int)] = parsed
+        elif parsed["appid"] > 0:
             results[str(parsed["appid"])] = parsed
 
     # 若請求中某 appid 完全未被回傳，標記為無效避免重複浪費請求
     for aid in appids:
         key = str(aid)
         if key not in results:
-            results[key] = {"appid": int(aid), "valid": False}
+            results[key] = {
+                "appid": int(aid),
+                "valid": False,
+                "region_checked": STEAM_REGION_CHECK_VERSION,
+            }
 
     return results
+
+
+def _resolve_region_restricted_items(
+    pending_restricted: dict[str, dict[str, Any]],
+    *,
+    batch_size: int = 100,
+    fallback_regions: Iterable[tuple[str, str]] = FALLBACK_STEAM_REGIONS,
+) -> tuple[dict[str, dict[str, Any]], dict[str, int], int]:
+    """對首批 TW 因地區限制被攔截的 AppID，依序以 US -> GB -> JP 回補；全鎖時依路徑兜底。"""
+    resolved: dict[str, dict[str, Any]] = {}
+    rescued_by_region: dict[str, int] = {}
+    remaining = {str(k): dict(v) for k, v in pending_restricted.items()}
+    clamped_batch = max(1, min(100, int(batch_size)))
+
+    for cc, lang in fallback_regions:
+        if not remaining:
+            break
+        rem_ids = sorted(_to_positive_int(k) for k in remaining if _to_positive_int(k) > 0)
+        if not rem_ids:
+            break
+
+        rescued_here = 0
+        for i in range(0, len(rem_ids), clamped_batch):
+            chunk = rem_ids[i : i + clamped_batch]
+            time.sleep(0.12)
+            try:
+                batch_res = fetch_items_batch(
+                    chunk,
+                    country_code=cc,
+                    language=lang,
+                    timeout=30,
+                    retries=3,
+                )
+            except Exception as exc:  # noqa: BLE001
+                print(
+                    f"[警告] Steam 鎖區回補 ({cc}/{lang}) 批次 {len(chunk)} 筆失敗：{exc}",
+                    file=sys.stderr,
+                )
+                continue
+
+            for key, rec in batch_res.items():
+                if key not in remaining:
+                    continue
+                if rec.get("valid", False):
+                    resolved[key] = rec
+                    del remaining[key]
+                    rescued_here += 1
+                elif rec.get("region_restricted"):
+                    # 仍鎖區時保留較完整的名稱與商店路徑資訊以備最終兜底
+                    prev = remaining[key]
+                    if not prev.get("name_zh") and rec.get("name_zh"):
+                        prev["name_zh"] = rec["name_zh"]
+                    if not prev.get("store_url_path") and rec.get("store_url_path"):
+                        prev["store_url_path"] = rec["store_url_path"]
+
+        if rescued_here > 0:
+            rescued_by_region[cc] = rescued_here
+
+    # 全區皆鎖區但 Valve 仍明確回傳 app/<正整數> 與有效名稱者，保留最小有效紀錄供 SteamDB 直連
+    fallback_only_count = 0
+    for key, prev_rec in remaining.items():
+        aid_int = _to_positive_int(key)
+        fallback_rec = _build_restricted_fallback_record(aid_int, prev_rec)
+        if fallback_rec is not None:
+            resolved[key] = fallback_rec
+            fallback_only_count += 1
+        else:
+            resolved[key] = {
+                "appid": aid_int or _to_positive_int(prev_rec.get("appid")),
+                "valid": False,
+                "region_checked": STEAM_REGION_CHECK_VERSION,
+            }
+
+    return resolved, rescued_by_region, fallback_only_count
 
 
 def enrich_steam_metadata(
@@ -592,7 +863,7 @@ def enrich_steam_metadata(
     skip_network: bool = False,
     save_every: int = 10,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, str], str]:
-    """增量抓取並快取 Steam 元資料與繁中標籤。
+    """增量抓取並快取 Steam 元資料與繁中標籤（含 TW -> US -> GB -> JP 多國鎖區回補與舊快取自癒）。
 
     回傳 (steam_meta_by_appid_str, steam_tags_by_tagid_str, steam_updated_at)。
     """
@@ -616,11 +887,7 @@ def enrich_steam_metadata(
         missing = [
             aid
             for aid in unique_appids
-            if str(aid) not in meta_items
-            or (
-                meta_items[str(aid)].get("valid", True)
-                and "app_type" not in meta_items[str(aid)]
-            )
+            if _needs_metadata_fetch(meta_items.get(str(aid)))
         ]
 
     if not missing:
@@ -642,14 +909,23 @@ def enrich_steam_metadata(
     )
     t0 = time.perf_counter()
 
+    primary_cc, primary_lang = PRIMARY_STEAM_REGION
+
     def _run_batch(batch_idx: int, batch_ids: list[int]) -> tuple[int, dict[str, dict[str, Any]]]:
         time.sleep(0.12)
-        return batch_idx, fetch_items_batch(batch_ids, timeout=30, retries=3)
+        return batch_idx, fetch_items_batch(
+            batch_ids,
+            country_code=primary_cc,
+            language=primary_lang,
+            timeout=30,
+            retries=3,
+        )
 
     completed_batches = 0
     failed_batches = 0
     fetched_total = 0
     valid_fetched = 0
+    pending_restricted: dict[str, dict[str, Any]] = {}
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=clamped_workers) as pool:
         future_map = {
@@ -668,7 +944,18 @@ def enrich_steam_metadata(
                 )
                 continue
 
-            meta_items.update(batch_res)
+            for key, rec in batch_res.items():
+                if not rec.get("valid", True) and rec.get("region_restricted"):
+                    pending_restricted[key] = rec
+                    # 多國回補尚未完成前不標記 region_checked=2，避免中途異常中斷時錯失自癒
+                    meta_items[key] = {
+                        "appid": _to_positive_int(rec.get("appid")) or _to_positive_int(key),
+                        "valid": False,
+                        "region_checked": 1,
+                    }
+                else:
+                    meta_items[key] = rec
+
             completed_batches += 1
             fetched_total += len(batch_res)
             valid_fetched += sum(1 for v in batch_res.values() if v.get("valid", True))
@@ -678,9 +965,33 @@ def enrich_steam_metadata(
                 elapsed = time.perf_counter() - t0
                 print(
                     f"Steam 進度：{completed_batches}/{len(batches)} 批完成"
-                    f"（已取 {fetched_total} 筆、有效 {valid_fetched} 筆，耗時 {elapsed:.1f}s）",
+                    f"（已取 {fetched_total} 筆、有效 {valid_fetched} 筆、"
+                    f"偵測鎖區 {len(pending_restricted)} 筆，耗時 {elapsed:.1f}s）",
                     flush=True,
                 )
+
+    rescued_by_region: dict[str, int] = {}
+    fallback_only_count = 0
+    if pending_restricted:
+        print(
+            f"偵測到 {len(pending_restricted)} 筆 {primary_cc} 地區限制項目，"
+            f"開始依序以 {' -> '.join(cc for cc, _ in FALLBACK_STEAM_REGIONS)} 多國回補...",
+            flush=True,
+        )
+        resolved, rescued_by_region, fallback_only_count = _resolve_region_restricted_items(
+            pending_restricted,
+            batch_size=clamped_batch,
+            fallback_regions=FALLBACK_STEAM_REGIONS,
+        )
+        meta_items.update(resolved)
+        rescued_summary = ", ".join(
+            f"{cc}={cnt}" for cc, cnt in rescued_by_region.items()
+        )
+        print(
+            f"Steam 多國鎖區回補完成：共救回 {sum(rescued_by_region.values()) + fallback_only_count} / "
+            f"{len(pending_restricted)} 筆（{rescued_summary or '無單區命中'}，全鎖路徑兜底={fallback_only_count}）。",
+            flush=True,
+        )
 
     final_updated_at = save_steam_meta_cache(meta_items, meta_cache_path)
     total_valid = sum(
