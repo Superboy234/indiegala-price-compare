@@ -71,6 +71,12 @@ jobs:
             --seed-url "https://superboy234.github.io/indiegala-price-compare/data/price_history.json.gz" \
             --out data/price_history.json
 
+      - name: Validate community contribution packs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python contrib_db.py validate contrib --allow-empty
+
       - name: Fetch IndieGala prices & build SQLite database
         shell: bash
         env:

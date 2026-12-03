@@ -110,11 +110,14 @@ const STORAGE_KEYS = Object.freeze({
   selectedCurrencies: 'ig_price_selected_currencies',
   pageSize: 'ig_price_page_size',
   fxEnabled: 'ig_price_fx_enabled',
+  perfMode: 'ig_perf_mode_v1',
   advancedOpen: 'ig_price_advanced_open',
   nsfwMode: 'ig_price_nsfw_mode',
   watchLater: 'ig_watch_later_v1',
   showcaseOpen: 'ig_price_showcase_open',
 });
+
+const PERF_MODE_STORAGE_KEY = STORAGE_KEYS.perfMode;
 
 const WATCH_LATER_STORAGE_KEY = STORAGE_KEYS.watchLater;
 const WATCH_LATER_MAX_ITEMS = 500;
@@ -882,6 +885,425 @@ function writeStorage(key, value) {
   }
 }
 
+/* ==========================================================================
+   統一遊戲網址解析器（與後端 db.parse_game_link_query 規則 100% 一致）
+   ========================================================================== */
+
+const MAX_LINK_INPUT_LEN = 2048;
+const CTRL_CHARS_RE = /[\x00-\x1f\x7f]+/g;
+const DANGEROUS_SCHEME_RE = /(?:javascript|data|vbscript|file|blob|about)\s*:/i;
+const SHORTCUT_STEAM_RE = /^steam:([1-9]\d{0,7})$/i;
+const SHORTCUT_IG_RE = /^ig:([A-Za-z0-9][A-Za-z0-9_-]{0,63})$/i;
+const SAFE_GAME_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const CANDIDATE_STEAM_APPID_PREFIX_RE = /^([1-9]\d{2,7})(?:$|_)/;
+const STEAM_PROTOCOL_RE =
+  /^steam:\/\/(?:store|run|rungameid|nav\/games\/details)\/([1-9]\d{0,7})(?:[/?#]|$)/i;
+const INDIEGALA_PATH_RE = /^\/store\/(?:game|product)\/([^/?#]+)\/([^/?#]+)(?:\/|$)/i;
+const STEAM_STORE_PATH_RE = /^\/(?:agecheck\/)?app\/([1-9]\d{0,7})(?:\/([^/?#]*))?(?:\/|$)/i;
+const STEAM_COMMUNITY_PATH_RE = /^\/(?:app|games)\/([1-9]\d{0,7})(?:\/|$)/i;
+const APP_PATH_RE = /^\/app\/([1-9]\d{0,7})(?:\/|$)/i;
+const STEAMGRIDDB_PATH_RE = /^\/steam\/([1-9]\d{0,7})(?:\/|$)/i;
+const GGDEALS_PATH_RE = /^\/(?:[a-z]{2}\/)?(?:game|dlc)\/([^/?#]+)(?:\/|$)/i;
+const ITAD_PATH_RE = /^\/game\/([^/?#]+)(?:\/|$)/i;
+const POSITIVE_APPID_RE = /^[1-9]\d{0,7}$/;
+const BARE_HOST_DISALLOWED_LEFT_RE = /[A-Za-z0-9._@/\\-]/;
+const TRAILING_LINK_PUNCT_RE = /[.,;:!?)}\]>'"，。！？）】》」』、]+$/;
+
+const STEAM_RESERVED_SEGMENTS = new Set([
+  '',
+  'discussions',
+  'reviews',
+  'announcements',
+  'news',
+  'events',
+  'images',
+  'videos',
+  'workshop',
+  'broadcasts',
+  'guides',
+  'sub',
+  'bundle',
+  'subs',
+  'charts',
+  'info',
+]);
+
+const LINK_CANDIDATE_RE =
+  /(?:https?|steam):\/\/[^\s<>"'`\u3000\u3001\u3002\uff0c\uff01\uff1f\uff08\uff09\u3010\u3011\u300c\u300d\u300e\u300f]+|(?:www\.)?(?:indiegala\.com|store\.steampowered\.com|steamcommunity\.com|steamdb\.info|protondb\.com|steamcharts\.com|steamgriddb\.com|pcgamingwiki\.com|gg\.deals|isthereanydeal\.com)\/[^\s<>"'`\u3000\u3001\u3002\uff0c\uff01\uff1f\uff08\uff09\u3010\u3011\u300c\u300d\u300e\u300f]+/gi;
+
+function safeDecodeUriComponent(raw) {
+  try {
+    return decodeURIComponent(String(raw || ''));
+  } catch {
+    return String(raw || '');
+  }
+}
+
+function slugToKeywords(slug) {
+  if (!slug) return '';
+  const decoded = safeDecodeUriComponent(slug);
+  return decoded
+    .replace(/[-_+/]+/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
+}
+
+function extractCandidateSteamAppId(gameId) {
+  const m = CANDIDATE_STEAM_APPID_PREFIX_RE.exec(String(gameId || ''));
+  return m ? Number(m[1]) : null;
+}
+
+function parseSingleLinkToken(rawToken) {
+  const token = String(rawToken || '').replace(TRAILING_LINK_PUNCT_RE, '');
+  if (!token) return null;
+
+  const lowToken = token.toLowerCase();
+  if (lowToken.startsWith('steam://')) {
+    const m = STEAM_PROTOCOL_RE.exec(token);
+    if (!m) return null;
+    const appId = Number(m[1]);
+    return {
+      source: 'steam',
+      sourceLabel: 'Steam',
+      mode: 'steam_appid',
+      gameId: null,
+      steamAppId: appId,
+      fallbackKeywords: '',
+      canonicalQuery: `steam:${appId}`,
+      rawUrl: token,
+    };
+  }
+
+  let urlForParse = '';
+  if (lowToken.startsWith('http://') || lowToken.startsWith('https://')) {
+    urlForParse = token;
+  } else if (token.includes('://')) {
+    return null;
+  } else {
+    urlForParse = `https://${token}`;
+  }
+
+  let parts;
+  try {
+    parts = new URL(urlForParse);
+  } catch {
+    return null;
+  }
+
+  const scheme = String(parts.protocol || '').toLowerCase();
+  if (scheme !== 'http:' && scheme !== 'https:') return null;
+  if (parts.username || parts.password) return null;
+
+  const host = String(parts.hostname || '').toLowerCase();
+  if (!host) return null;
+  const pathname = parts.pathname || '';
+
+  // 1. IndieGala
+  if (host === 'indiegala.com' || host === 'www.indiegala.com') {
+    const m = INDIEGALA_PATH_RE.exec(pathname);
+    if (!m) return null;
+    const slugRaw = m[1];
+    const gid = safeDecodeUriComponent(m[2]).trim();
+    if (!SAFE_GAME_ID_RE.test(gid)) return null;
+    const candAppId = extractCandidateSteamAppId(gid);
+    const kw = slugToKeywords(slugRaw);
+    return {
+      source: 'indiegala',
+      sourceLabel: 'IndieGala',
+      mode: 'game_id',
+      gameId: gid,
+      steamAppId: candAppId,
+      fallbackKeywords: kw,
+      canonicalQuery: `ig:${gid}`,
+      rawUrl: token,
+    };
+  }
+
+  // 2. Steam Store
+  if (host === 'store.steampowered.com') {
+    const m = STEAM_STORE_PATH_RE.exec(pathname);
+    if (!m) return null;
+    const appId = Number(m[1]);
+    const slugSeg = m[2] || '';
+    const kw =
+      slugSeg && !STEAM_RESERVED_SEGMENTS.has(slugSeg.trim().toLowerCase())
+        ? slugToKeywords(slugSeg)
+        : '';
+    return {
+      source: 'steam',
+      sourceLabel: 'Steam',
+      mode: 'steam_appid',
+      gameId: null,
+      steamAppId: appId,
+      fallbackKeywords: kw,
+      canonicalQuery: `steam:${appId}`,
+      rawUrl: token,
+    };
+  }
+
+  // 3. Steam Community
+  if (host === 'steamcommunity.com' || host === 'www.steamcommunity.com') {
+    const m = STEAM_COMMUNITY_PATH_RE.exec(pathname);
+    if (!m) return null;
+    const appId = Number(m[1]);
+    return {
+      source: 'steam',
+      sourceLabel: 'Steam',
+      mode: 'steam_appid',
+      gameId: null,
+      steamAppId: appId,
+      fallbackKeywords: '',
+      canonicalQuery: `steam:${appId}`,
+      rawUrl: token,
+    };
+  }
+
+  // 4. SteamDB
+  if (host === 'steamdb.info' || host === 'www.steamdb.info') {
+    const m = APP_PATH_RE.exec(pathname);
+    if (!m) return null;
+    const appId = Number(m[1]);
+    return {
+      source: 'steamdb',
+      sourceLabel: 'SteamDB',
+      mode: 'steam_appid',
+      gameId: null,
+      steamAppId: appId,
+      fallbackKeywords: '',
+      canonicalQuery: `steam:${appId}`,
+      rawUrl: token,
+    };
+  }
+
+  // 5. ProtonDB
+  if (host === 'protondb.com' || host === 'www.protondb.com') {
+    const m = APP_PATH_RE.exec(pathname);
+    if (!m) return null;
+    const appId = Number(m[1]);
+    return {
+      source: 'protondb',
+      sourceLabel: 'ProtonDB',
+      mode: 'steam_appid',
+      gameId: null,
+      steamAppId: appId,
+      fallbackKeywords: '',
+      canonicalQuery: `steam:${appId}`,
+      rawUrl: token,
+    };
+  }
+
+  // 6. SteamCharts
+  if (host === 'steamcharts.com' || host === 'www.steamcharts.com') {
+    const m = APP_PATH_RE.exec(pathname);
+    if (!m) return null;
+    const appId = Number(m[1]);
+    return {
+      source: 'steamcharts',
+      sourceLabel: 'SteamCharts',
+      mode: 'steam_appid',
+      gameId: null,
+      steamAppId: appId,
+      fallbackKeywords: '',
+      canonicalQuery: `steam:${appId}`,
+      rawUrl: token,
+    };
+  }
+
+  // 7. SteamGridDB
+  if (host === 'steamgriddb.com' || host === 'www.steamgriddb.com') {
+    const m = STEAMGRIDDB_PATH_RE.exec(pathname);
+    if (!m) return null;
+    const appId = Number(m[1]);
+    return {
+      source: 'steamgriddb',
+      sourceLabel: 'SteamGridDB',
+      mode: 'steam_appid',
+      gameId: null,
+      steamAppId: appId,
+      fallbackKeywords: '',
+      canonicalQuery: `steam:${appId}`,
+      rawUrl: token,
+    };
+  }
+
+  // 8. PCGamingWiki
+  if (host === 'pcgamingwiki.com' || host === 'www.pcgamingwiki.com') {
+    if (pathname.toLowerCase() !== '/api/appid.php') return null;
+    const rawAppId = String(parts.searchParams.get('appid') || '').trim();
+    if (!POSITIVE_APPID_RE.test(rawAppId)) return null;
+    const appId = Number(rawAppId);
+    return {
+      source: 'pcgamingwiki',
+      sourceLabel: 'PCGamingWiki',
+      mode: 'steam_appid',
+      gameId: null,
+      steamAppId: appId,
+      fallbackKeywords: '',
+      canonicalQuery: `steam:${appId}`,
+      rawUrl: token,
+    };
+  }
+
+  // 9. GG.deals
+  if (host === 'gg.deals' || host === 'www.gg.deals') {
+    const m = GGDEALS_PATH_RE.exec(pathname);
+    if (!m) return null;
+    const kw = slugToKeywords(m[1]);
+    if (!kw) return null;
+    return {
+      source: 'ggdeals',
+      sourceLabel: 'GG.deals',
+      mode: 'slug',
+      gameId: null,
+      steamAppId: null,
+      fallbackKeywords: kw,
+      canonicalQuery: kw,
+      rawUrl: token,
+    };
+  }
+
+  // 10. IsThereAnyDeal
+  if (host === 'isthereanydeal.com' || host === 'www.isthereanydeal.com') {
+    const m = ITAD_PATH_RE.exec(pathname);
+    if (!m) return null;
+    const kw = slugToKeywords(m[1]);
+    if (!kw) return null;
+    return {
+      source: 'itad',
+      sourceLabel: 'IsThereAnyDeal',
+      mode: 'slug',
+      gameId: null,
+      steamAppId: null,
+      fallbackKeywords: kw,
+      canonicalQuery: kw,
+      rawUrl: token,
+    };
+  }
+
+  return null;
+}
+
+function parsePastedGameLink(rawText) {
+  if (typeof rawText !== 'string') return null;
+  let text = rawText.trim();
+  if (!text) return null;
+  if (text.length > MAX_LINK_INPUT_LEN) {
+    text = text.slice(0, MAX_LINK_INPUT_LEN);
+  }
+
+  // 嚴格封鎖危險協定（含控制字元繞過）
+  const ctrlStripped = text.replace(CTRL_CHARS_RE, '');
+  if (DANGEROUS_SCHEME_RE.test(ctrlStripped)) {
+    return null;
+  }
+
+  // 快捷前綴：steam:<appid> / ig:<game_id>
+  const mSteam = SHORTCUT_STEAM_RE.exec(text);
+  if (mSteam) {
+    const appId = Number(mSteam[1]);
+    return {
+      source: 'steam',
+      sourceLabel: 'Steam',
+      mode: 'steam_appid',
+      gameId: null,
+      steamAppId: appId,
+      fallbackKeywords: '',
+      canonicalQuery: `steam:${appId}`,
+      rawUrl: `steam:${appId}`,
+    };
+  }
+
+  const mIg = SHORTCUT_IG_RE.exec(text);
+  if (mIg) {
+    const gid = mIg[1];
+    return {
+      source: 'indiegala',
+      sourceLabel: 'IndieGala',
+      mode: 'game_id',
+      gameId: gid,
+      steamAppId: extractCandidateSteamAppId(gid),
+      fallbackKeywords: '',
+      canonicalQuery: `ig:${gid}`,
+      rawUrl: `ig:${gid}`,
+    };
+  }
+
+  // 掃描完整連結或裸網域（支援夾在分享文字中）
+  LINK_CANDIDATE_RE.lastIndex = 0;
+  let match;
+  while ((match = LINK_CANDIDATE_RE.exec(text)) !== null) {
+    const token = match[0];
+    const start = match.index;
+    const end = start + token.length;
+    if (!token.includes('://') && start > 0) {
+      const prevCh = text.charAt(start - 1);
+      if (BARE_HOST_DISALLOWED_LEFT_RE.test(prevCh)) {
+        continue;
+      }
+    }
+    if (end < text.length) {
+      const nextCh = text.charAt(end);
+      if (nextCh === "'" || nextCh === '"' || nextCh === '`') {
+        const hasMatchingOpen = start > 0 && text.charAt(start - 1) === nextCh;
+        if (!hasMatchingOpen) continue;
+      }
+    }
+    const parsed = parseSingleLinkToken(token);
+    if (parsed) return parsed;
+  }
+
+  return null;
+}
+
+function extractInitialQueryFromLocation(searchStr) {
+  if (!searchStr || typeof searchStr !== 'string') return '';
+  let params;
+  try {
+    params = new URLSearchParams(searchStr);
+  } catch {
+    return '';
+  }
+  const linkParam = String(params.get('link') || '').trim();
+  if (linkParam) return linkParam;
+  const qParam = String(params.get('q') || '').trim();
+  if (qParam) return qParam;
+  const appParam = String(params.get('app') || '').trim();
+  if (POSITIVE_APPID_RE.test(appParam)) {
+    return `steam:${Number(appParam)}`;
+  }
+  return '';
+}
+
+function formatParsedLinkChipLabel(parsed) {
+  if (!parsed) return '';
+  if (parsed.mode === 'game_id' && parsed.gameId) {
+    return t('link.chipIg', { source: parsed.sourceLabel, id: parsed.gameId });
+  }
+  if (parsed.mode === 'steam_appid' && parsed.steamAppId) {
+    return t('link.chipApp', { source: parsed.sourceLabel, appid: parsed.steamAppId });
+  }
+  return t('link.chipSlug', {
+    source: parsed.sourceLabel,
+    keywords: parsed.fallbackKeywords || parsed.canonicalQuery || '',
+  });
+}
+
+function formatParsedLinkToastText(parsed) {
+  if (!parsed) return '';
+  if (parsed.mode === 'game_id' && parsed.gameId) {
+    return t('link.toastIg', { source: parsed.sourceLabel, id: parsed.gameId });
+  }
+  if (parsed.mode === 'steam_appid' && parsed.steamAppId) {
+    return t('link.toastApp', { source: parsed.sourceLabel, appid: parsed.steamAppId });
+  }
+  return t('link.toastSlug', {
+    source: parsed.sourceLabel,
+    keywords: parsed.fallbackKeywords || parsed.canonicalQuery || '',
+  });
+}
+
 function resolveInitialFxEnabled() {
   const saved = readStorage(STORAGE_KEYS.fxEnabled, null);
   if (saved === '1') return true;
@@ -889,6 +1311,11 @@ function resolveInitialFxEnabled() {
   const prefersReduced = Boolean(reducedMotionQuery?.matches);
   const isCoarse = Boolean(coarsePointerQuery?.matches);
   return !prefersReduced && !isCoarse;
+}
+
+function resolveInitialPerfMode() {
+  const saved = String(readStorage(STORAGE_KEYS.perfMode, '0') || '0').trim().toLowerCase();
+  return saved === '1' || saved === 'low' || saved === 'true';
 }
 
 /* ==========================================================================
@@ -918,9 +1345,12 @@ const state = {
   mode: readStorage(STORAGE_KEYS.mode, 'multi') === 'single' ? 'single' : 'multi',
   singleCurrency: (readStorage(STORAGE_KEYS.singleCurrency, 'UAH') || 'UAH').toUpperCase(),
   fxEnabled: resolveInitialFxEnabled(),
+  perfMode: resolveInitialPerfMode(),
   advancedOpen: readStorage(STORAGE_KEYS.advancedOpen, '0') === '1',
   showcaseOpen: readStorage(STORAGE_KEYS.showcaseOpen, '1') !== '0',
   advTab: 'categories',
+  activeParsedLink: null,
+  hiddenLinkRescue: null,
 
   meta: null,
   currencies: [],
@@ -1013,6 +1443,7 @@ const dom = {
   watchLaterDropDot: document.getElementById('watch-later-drop-dot'),
   topbarLuckyBtn: document.getElementById('topbar-lucky-btn'),
   fxToggleBtn: document.getElementById('fx-toggle-btn'),
+  perfModeBtn: document.getElementById('perf-mode-btn'),
   btnShortcuts: document.getElementById('btn-shortcuts'),
 
   // 統計卡
@@ -1042,6 +1473,8 @@ const dom = {
   themeButtons: Array.from(document.querySelectorAll('[data-theme-choice]')),
 
   // 主工具列（第一層）
+  searchInputWrap: document.getElementById('search-input-wrap'),
+  searchLeadingIconUse: document.getElementById('search-leading-icon-use'),
   filterQ: document.getElementById('filter-q'),
   searchKbdHint: document.getElementById('search-kbd-hint'),
   clearQBtn: document.getElementById('clear-q-btn'),
@@ -3096,6 +3529,7 @@ const fxEngine = (() => {
   function canRunMotionFx() {
     return (
       state.fxEnabled &&
+      !state.perfMode &&
       !Boolean(reducedMotionQuery?.matches) &&
       !Boolean(coarsePointerQuery?.matches)
     );
@@ -4232,16 +4666,22 @@ const fxEngine = (() => {
 
   function applyState() {
     buildPoolsOnce();
+    const effectiveFx = state.fxEnabled && !state.perfMode;
     const shouldRun = canRunMotionFx();
     active = shouldRun;
 
-    document.documentElement.dataset.fx = state.fxEnabled ? 'on' : 'off';
+    document.documentElement.dataset.fx = effectiveFx ? 'on' : 'off';
     document.body.classList.toggle('fx-enabled', shouldRun);
     document.body.classList.toggle('fx-cursor-active', shouldRun);
 
     if (dom.fxToggleBtn) {
-      dom.fxToggleBtn.classList.toggle('is-active', state.fxEnabled);
-      dom.fxToggleBtn.setAttribute('aria-pressed', String(state.fxEnabled));
+      dom.fxToggleBtn.classList.toggle('is-active', effectiveFx);
+      dom.fxToggleBtn.classList.toggle('is-perf-suppressed', state.perfMode);
+      dom.fxToggleBtn.setAttribute('aria-pressed', String(effectiveFx));
+      dom.fxToggleBtn.setAttribute(
+        'data-tooltip',
+        state.perfMode ? t('topbar.fxSuppressedTip') : t('topbar.fxToggleTip')
+      );
     }
 
     if (!shouldRun) {
@@ -4322,7 +4762,7 @@ function clearLuckyCelebration() {
 
 function triggerLuckyCelebration() {
   clearLuckyCelebration();
-  if (!state.fxEnabled || Boolean(reducedMotionQuery?.matches)) return;
+  if (!state.fxEnabled || state.perfMode || Boolean(reducedMotionQuery?.matches)) return;
   const svg = dom.luckyConfettiSvg;
   if (!svg) return;
 
@@ -4569,6 +5009,32 @@ function applyUserRegion(countryOrAuto, { persist = true, shouldFetch = true } =
   }
 }
 
+function applyPerfMode(enabled, { persist = true, showToast = false } = {}) {
+  const next = Boolean(enabled);
+  state.perfMode = next;
+  if (persist) {
+    writeStorage(STORAGE_KEYS.perfMode, next ? '1' : '0');
+  }
+  if (next) {
+    document.documentElement.dataset.perf = 'low';
+  } else {
+    delete document.documentElement.dataset.perf;
+  }
+  if (dom.perfModeBtn) {
+    dom.perfModeBtn.classList.toggle('is-active', next);
+    dom.perfModeBtn.setAttribute('aria-pressed', String(next));
+  }
+  fxEngine.applyState();
+  if (showToast) {
+    glassToast.show(next ? t('shortcuts.toastPerfOn') : t('shortcuts.toastPerfOff'), {
+      icon: 'ig-icon-bolt',
+      tone: next ? 'emerald' : 'neutral',
+      durationMs: 2200,
+    });
+  }
+  return next;
+}
+
 function applyLang(nextLang, { persist = true, rerender = true } = {}) {
   const valid = setLang(nextLang, { persist });
   state.lang = valid;
@@ -4580,6 +5046,9 @@ function applyLang(nextLang, { persist = true, rerender = true } = {}) {
   renderUserRegionOptions();
   syncUserRegionUi();
   refreshAllGlassSelects();
+  if (dom.fxToggleBtn && state.perfMode) {
+    dom.fxToggleBtn.setAttribute('data-tooltip', t('topbar.fxSuppressedTip'));
+  }
 
   if (!rerender) return;
 
@@ -4922,7 +5391,7 @@ function syncActiveFiltersUi() {
 
   // 2. 建立所有作用中的條件膠囊
   const chips = [];
-  const addChip = (label, onRemove, extraClass = '') => {
+  const addChip = (label, onRemove, extraClass = '', iconId = null) => {
     chips.push(
       el(
         'button',
@@ -4937,6 +5406,13 @@ function syncActiveFiltersUi() {
             fetchGames();
           },
         },
+        iconId
+          ? el(
+              'span',
+              { className: 'active-chip-icon', 'aria-hidden': 'true' },
+              svgIcon(iconId, { width: 12, height: 12 })
+            )
+          : null,
         el('span', { text: label }),
         el(
           'span',
@@ -4946,6 +5422,17 @@ function syncActiveFiltersUi() {
       )
     );
   };
+
+  if (state.activeParsedLink && state.filters.q.trim() !== '') {
+    addChip(
+      formatParsedLinkChipLabel(state.activeParsedLink),
+      () => {
+        clearSearchQueryOnly();
+      },
+      'active-chip-link',
+      'ig-icon-link'
+    );
+  }
 
   if (state.filters.onlyWatchLater) {
     const wlCount = getWatchLaterIds().length;
@@ -5515,6 +6002,22 @@ function applyMode(mode, shouldFetch = true) {
    查詢參數組裝與 API 請求（v2.1 全新參數對接）
    ========================================================================== */
 
+function getEffectiveSearchQueryForBackend() {
+  const raw = String(state.filters.q || '').trim();
+  if (!raw) return '';
+  const active = state.activeParsedLink;
+  if (
+    active &&
+    active.rawUrl &&
+    active.fallbackKeywords &&
+    raw === active.canonicalQuery &&
+    active.mode !== 'slug'
+  ) {
+    return active.rawUrl;
+  }
+  return raw;
+}
+
 function buildFilterQueryParams({ includePagination = true, includeSort = true } = {}) {
   const params = new URLSearchParams();
   params.set('mode', state.mode);
@@ -5525,8 +6028,9 @@ function buildFilterQueryParams({ includePagination = true, includeSort = true }
     params.set('currencies', Array.from(state.selectedCurrencies).sort().join(','));
   }
 
-  if (state.filters.q.trim() !== '') {
-    params.set('q', state.filters.q.trim());
+  const effectiveQ = getEffectiveSearchQueryForBackend();
+  if (effectiveQ !== '') {
+    params.set('q', effectiveQ);
   }
 
   if (state.filters.contentType !== 'all') {
@@ -6700,6 +7204,130 @@ function sortStaticMatches(matches, sortKey, order) {
   });
 }
 
+function resolveStaticLinkQueryPlan(rawQ) {
+  const parsed = parsePastedGameLink(rawQ);
+  if (!parsed) return null;
+
+  const games = DATA_ENGINE.games || [];
+  const fallbackKw = parsed.fallbackKeywords || '';
+
+  const hasAppIdMatch = (appId) => {
+    const strId = String(appId);
+    const prefix = `${strId}_`;
+    for (let i = 0; i < games.length; i += 1) {
+      const g = games[i];
+      if (g.steam_appid === appId || g.id === strId || g.id.startsWith(prefix)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  if (parsed.mode === 'slug') {
+    return {
+      parsed,
+      matchType: 'keywords',
+      keywords: fallbackKw,
+      exactGameId: null,
+      steamAppId: null,
+      fallbackUsed: false,
+    };
+  }
+
+  if (parsed.mode === 'steam_appid') {
+    const appId = Number(parsed.steamAppId);
+    if (!hasAppIdMatch(appId) && fallbackKw) {
+      return {
+        parsed,
+        matchType: 'keywords',
+        keywords: fallbackKw,
+        exactGameId: null,
+        steamAppId: null,
+        fallbackUsed: true,
+      };
+    }
+    return {
+      parsed,
+      matchType: 'steam_appid',
+      keywords: '',
+      exactGameId: null,
+      steamAppId: appId,
+      fallbackUsed: false,
+    };
+  }
+
+  // mode === 'game_id'
+  const gid = String(parsed.gameId || '');
+  const gidLower = gid.toLowerCase();
+  let exactGame = DATA_ENGINE.gamesById?.get(gid) || null;
+  if (!exactGame) {
+    for (let i = 0; i < games.length; i += 1) {
+      if (games[i].id.toLowerCase() === gidLower) {
+        exactGame = games[i];
+        break;
+      }
+    }
+  }
+
+  if (exactGame) {
+    const relatedAppId =
+      exactGame.steam_appid !== null && exactGame.steam_appid !== undefined
+        ? Number(exactGame.steam_appid)
+        : parsed.steamAppId;
+    return {
+      parsed,
+      matchType: 'exact_game_id',
+      keywords: '',
+      exactGameId: exactGame.id,
+      steamAppId: relatedAppId,
+      fallbackUsed: false,
+    };
+  }
+
+  if (parsed.steamAppId && hasAppIdMatch(parsed.steamAppId)) {
+    return {
+      parsed,
+      matchType: 'steam_appid',
+      keywords: '',
+      exactGameId: null,
+      steamAppId: parsed.steamAppId,
+      fallbackUsed: true,
+    };
+  }
+
+  if (fallbackKw) {
+    return {
+      parsed,
+      matchType: 'keywords',
+      keywords: fallbackKw,
+      exactGameId: null,
+      steamAppId: null,
+      fallbackUsed: true,
+    };
+  }
+
+  return {
+    parsed,
+    matchType: 'exact_game_id',
+    keywords: '',
+    exactGameId: gid,
+    steamAppId: parsed.steamAppId,
+    fallbackUsed: false,
+  };
+}
+
+async function countStaticHiddenLinkMatches(rawQuery) {
+  const parsed = parsePastedGameLink(rawQuery);
+  if (!parsed || (parsed.mode !== 'steam_appid' && parsed.mode !== 'game_id')) {
+    return 0;
+  }
+  const { matched } = await collectStaticMatches({
+    mode: 'multi',
+    q: String(rawQuery || '').trim(),
+  });
+  return matched.length;
+}
+
 async function collectStaticMatches(rawParams) {
   const opts = normalizeStaticQueryOptions(rawParams);
   const useAllPrices = staticQueryNeedsAllPrices(opts);
@@ -6724,14 +7352,28 @@ async function collectStaticMatches(rawParams) {
       ? new Set(opts.currencies)
       : null;
 
-  const qTerms = opts.q ? normalizeSearchText(opts.q).split(/\s+/).filter(Boolean) : [];
+  const linkPlan = opts.q ? resolveStaticLinkQueryPlan(opts.q) : null;
+  const effectiveKeywordQ = linkPlan
+    ? linkPlan.matchType === 'keywords'
+      ? linkPlan.keywords
+      : ''
+    : opts.q;
+  const qTerms = effectiveKeywordQ
+    ? normalizeSearchText(effectiveKeywordQ).split(/\s+/).filter(Boolean)
+    : [];
   const qLen = qTerms.length;
+  const linkMatchType = linkPlan ? linkPlan.matchType : null;
+  const linkExactIdLower =
+    linkPlan && linkPlan.exactGameId ? String(linkPlan.exactGameId).toLowerCase() : '';
+  const linkSteamAppId = linkPlan && linkPlan.steamAppId ? Number(linkPlan.steamAppId) : null;
+  const linkSteamAppIdStr = linkSteamAppId !== null ? String(linkSteamAppId) : '';
+  const linkSteamAppIdPrefix = linkSteamAppId !== null ? `${linkSteamAppIdStr}_` : '';
   const tagLen = opts.tags.length;
   const games = DATA_ENGINE.games;
   const matched = [];
 
   if (opts.gameIdSet !== null && opts.gameIdSet.size === 0) {
-    return { opts, matched };
+    return { opts, matched, linkPlan };
   }
 
   for (let i = 0; i < games.length; i += 1) {
@@ -6739,6 +7381,23 @@ async function collectStaticMatches(rawParams) {
 
     // 0. 指定商品 ID（稍後觀看篩選）優先極速過濾
     if (opts.gameIdSet !== null && !opts.gameIdSet.has(g.id)) continue;
+
+    // 0.5 貼連結精準過濾（與後端 db.py 規則 100% 一致）
+    if (linkMatchType === 'steam_appid') {
+      const hitApp =
+        g.steam_appid === linkSteamAppId ||
+        g.id === linkSteamAppIdStr ||
+        g.id.startsWith(linkSteamAppIdPrefix);
+      if (!hitApp) continue;
+    } else if (linkMatchType === 'exact_game_id') {
+      const hitExact = g.id.toLowerCase() === linkExactIdLower;
+      const hitRelated =
+        linkSteamAppId !== null &&
+        (g.steam_appid === linkSteamAppId ||
+          g.id === linkSteamAppIdStr ||
+          g.id.startsWith(linkSteamAppIdPrefix));
+      if (!hitExact && !hitRelated) continue;
+    }
 
     // 1. 遊戲層級快速布林／枚舉過濾
     if (opts.contentType === 'game' && g.is_dlc) continue;
@@ -6820,11 +7479,11 @@ async function collectStaticMatches(rawParams) {
     matched.push({ game: g, price: targetPrice, home: homePrice });
   }
 
-  return { opts, matched };
+  return { opts, matched, linkPlan };
 }
 
 async function staticQueryGames(rawParams) {
-  const { opts, matched } = await collectStaticMatches(rawParams);
+  const { opts, matched, linkPlan } = await collectStaticMatches(rawParams);
   const isDefaultPreSorted =
     opts.mode === 'multi' &&
     opts.sort === 'ratio' &&
@@ -6835,21 +7494,53 @@ async function staticQueryGames(rawParams) {
     sortStaticMatches(matched, opts.sort, opts.order);
   }
 
+  const exactId =
+    linkPlan && linkPlan.matchType === 'exact_game_id' && linkPlan.exactGameId
+      ? String(linkPlan.exactGameId)
+      : null;
+  const exactIdLower = exactId ? exactId.toLowerCase() : '';
+  if (exactIdLower && matched.length > 1) {
+    const exactIdx = matched.findIndex((entry) => entry.game.id.toLowerCase() === exactIdLower);
+    if (exactIdx > 0) {
+      const [exactEntry] = matched.splice(exactIdx, 1);
+      matched.unshift(exactEntry);
+    }
+  }
+
   const total = matched.length;
   const totalPages = total > 0 ? Math.ceil(total / opts.pageSize) : 0;
   const offset = (opts.page - 1) * opts.pageSize;
   const slice = matched.slice(offset, offset + opts.pageSize);
-  const items = slice.map((entry) =>
-    buildStaticListItem(entry.game, entry.price, { homePrice: entry.home })
-  );
+  const items = slice.map((entry) => {
+    const built = buildStaticListItem(entry.game, entry.price, { homePrice: entry.home });
+    if (exactIdLower && entry.game.id.toLowerCase() === exactIdLower) {
+      built.exact_link_match = true;
+    }
+    return built;
+  });
 
-  return {
+  const payload = {
     total,
     page: opts.page,
     page_size: opts.pageSize,
     total_pages: totalPages,
     items,
   };
+  if (linkPlan) {
+    payload.parsed_link = {
+      source: linkPlan.parsed.source,
+      source_label: linkPlan.parsed.sourceLabel,
+      mode: linkPlan.parsed.mode,
+      game_id: linkPlan.parsed.gameId,
+      steam_appid: linkPlan.parsed.steamAppId,
+      fallback_keywords: linkPlan.parsed.fallbackKeywords,
+      canonical_query: linkPlan.parsed.canonicalQuery,
+      raw_url: linkPlan.parsed.rawUrl,
+      matched_exact_id: exactId,
+      fallback_used: Boolean(linkPlan.fallbackUsed),
+    };
+  }
+  return payload;
 }
 
 async function staticGetGameDetail(gameId) {
@@ -7099,7 +7790,7 @@ function buildCurrentStaticQueryOptions({ includePagination = true, includeSort 
       state.mode === 'multi' && !isUsingDefaultSelection() && state.selectedCurrencies.size > 0
         ? Array.from(state.selectedCurrencies).sort()
         : null,
-    q: state.filters.q.trim(),
+    q: getEffectiveSearchQueryForBackend(),
     content_type: state.filters.contentType,
     nsfw_mode: state.filters.nsfwMode,
     price_trend: state.filters.priceTrend,
@@ -7433,10 +8124,48 @@ async function fetchGames({ scrollToTable = false } = {}) {
     if (controller.signal.aborted) return;
 
     state.lastResponse = data;
+    state.hiddenLinkRescue = null;
     state.page = data.page || 1;
     dom.statMatched.textContent = formatInt(data.total);
 
-    renderTableRows(Array.isArray(data.items) ? data.items : []);
+    const items = Array.isArray(data.items) ? data.items : [];
+    const effectiveQ = getEffectiveSearchQueryForBackend();
+    const activeLink = state.activeParsedLink || parsePastedGameLink(effectiveQ);
+    if (
+      items.length === 0 &&
+      activeLink &&
+      (activeLink.mode === 'steam_appid' || activeLink.mode === 'game_id') &&
+      hasOtherActiveFiltersBesidesQuery()
+    ) {
+      let hiddenCount = 0;
+      try {
+        if (isStatic) {
+          hiddenCount = await countStaticHiddenLinkMatches(effectiveQ);
+        } else {
+          const rescueParams = new URLSearchParams();
+          rescueParams.set('mode', 'multi');
+          rescueParams.set('q', effectiveQ);
+          rescueParams.set('page', '1');
+          rescueParams.set('page_size', '1');
+          const rescueResp = await fetch(`/api/games?${rescueParams.toString()}`, {
+            headers: { Accept: 'application/json' },
+            signal: controller.signal,
+          });
+          if (rescueResp.ok) {
+            const rescueJson = await rescueResp.json();
+            hiddenCount = Number(rescueJson?.total) || 0;
+          }
+        }
+      } catch (rescueErr) {
+        if (rescueErr?.name === 'AbortError') return;
+      }
+      if (controller.signal.aborted) return;
+      if (hiddenCount > 0) {
+        state.hiddenLinkRescue = { count: hiddenCount, parsed: activeLink };
+      }
+    }
+
+    renderTableRows(items);
     renderPagination(
       Number(data.total) || 0,
       Number(data.page) || 1,
@@ -7616,14 +8345,75 @@ function buildSavePriceStack(saveUsd) {
   return el('span', { className: `${cls} num`, text });
 }
 
+function renderHiddenLinkRescueState(rescue) {
+  const count = Number(rescue?.count) || 0;
+  const card = el(
+    'div',
+    { className: 'empty-rescue-card' },
+    el(
+      'div',
+      { className: 'empty-rescue-icon', 'aria-hidden': 'true' },
+      svgIcon('ig-icon-link', { width: 20, height: 20 })
+    ),
+    el('h3', {
+      className: 'empty-rescue-title',
+      text: t('link.hiddenTitle', { count: formatInt(count) }),
+    }),
+    el('p', {
+      className: 'empty-rescue-desc',
+      text: t('link.hiddenDesc'),
+    }),
+    el(
+      'div',
+      { className: 'empty-rescue-actions' },
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-primary btn-sm',
+          id: 'link-rescue-clear-btn',
+          onClick: () => clearOtherFiltersKeepLink(),
+        },
+        svgIcon('ig-icon-reset', { width: 14, height: 14 }),
+        el('span', { text: t('link.hiddenClearBtn') })
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-ghost btn-sm',
+          onClick: () => {
+            clearSearchQueryOnly();
+            state.page = 1;
+            fetchGames();
+          },
+        },
+        svgIcon('ig-icon-close', { width: 13, height: 13 }),
+        el('span', { text: t('controls.clearSearch') })
+      )
+    )
+  );
+  const row = el('tr', { className: 'state-row' }, el('td', { colspan: '9' }, card));
+  dom.priceTbody.replaceChildren(row);
+}
+
 function renderTableRows(items) {
   glassTooltip.hide();
   if (!items || items.length === 0) {
+    if (state.hiddenLinkRescue && state.hiddenLinkRescue.count > 0) {
+      renderHiddenLinkRescueState(state.hiddenLinkRescue);
+      return;
+    }
     if (state.filters.onlyWatchLater) {
       const wlTotal = getWatchLaterIds().length;
       renderEmptyTableState(
         wlTotal === 0 ? t('table.emptyWatchLaterNone') : t('table.emptyWatchLaterFiltered')
       );
+      return;
+    }
+    const activeLink = state.activeParsedLink || parsePastedGameLink(state.filters.q);
+    if (activeLink && (activeLink.mode === 'steam_appid' || activeLink.mode === 'game_id')) {
+      renderEmptyTableState(t('link.notFound', { target: formatParsedLinkChipLabel(activeLink) }));
       return;
     }
     renderEmptyTableState(t('table.emptyNoMatch'));
@@ -7747,6 +8537,17 @@ function renderTableRows(items) {
       'div',
       { className: 'game-title-line' },
       titleBtn,
+      item.exact_link_match
+        ? el(
+            'span',
+            {
+              className: 'badge-exact-link',
+              'data-tooltip': t('link.exactBadgeTip'),
+            },
+            svgIcon('ig-icon-link', { width: 11, height: 11 }),
+            el('span', { text: t('link.exactBadge') })
+          )
+        : null,
       isNsfwItem(item) ? buildNsfwBadgeNode() : null
     );
 
@@ -7952,7 +8753,7 @@ function renderTableRows(items) {
     fragment.append(
       el(
         'tr',
-        {},
+        item.exact_link_match ? { className: 'is-exact-link-row' } : {},
         gameCell,
         reviewCell,
         usdCell,
@@ -11514,9 +12315,166 @@ async function refreshHighRatedShowcase() {
    篩選互動、重設與 CSV 匯出
    ========================================================================== */
 
+function syncSearchLinkVisualState() {
+  const hasVal = Boolean(dom.filterQ && dom.filterQ.value !== '');
+  if (dom.clearQBtn) dom.clearQBtn.hidden = !hasVal;
+  if (dom.searchKbdHint) dom.searchKbdHint.hidden = hasVal;
+  const isLink = Boolean(state.activeParsedLink && hasVal);
+  dom.searchInputWrap?.classList.toggle('is-link-mode', isLink);
+  dom.searchLeadingIconUse?.setAttribute('href', isLink ? '#ig-icon-link' : '#ig-icon-search');
+}
+
+function clearSearchQueryOnly() {
+  state.filters.q = '';
+  state.activeParsedLink = null;
+  state.hiddenLinkRescue = null;
+  if (dom.filterQ) dom.filterQ.value = '';
+  syncSearchLinkVisualState();
+  syncActiveFiltersUi();
+}
+
+function hasOtherActiveFiltersBesidesQuery() {
+  if (state.filters.onlyWatchLater) return true;
+  if (state.filters.contentType !== 'all') return true;
+  if (state.filters.nsfwMode !== 'all') return true;
+  if (state.filters.priceTrend !== 'all') return true;
+  if (state.filters.minRatioPct > 0 || state.filters.maxRatioPct < RATIO_SLIDER_MAX) return true;
+  if (state.filters.minUsd > 0 || state.filters.maxUsd < USD_SLIDER_MAX) return true;
+  if (state.filters.minPositivePct > 0 || state.filters.maxPositivePct < POSITIVE_SLIDER_MAX) {
+    return true;
+  }
+  if (state.filters.minReviewsIdx > 0 || state.filters.maxReviewsIdx < REVIEW_SLIDER_MAX) {
+    return true;
+  }
+  if (state.filters.highRated) return true;
+  if (state.filters.tags.size > 0) return true;
+  if (state.filters.onSale) return true;
+  if (state.filters.steamOnly) return true;
+  if (state.filters.twOnly) return true;
+  if (state.filters.excludeLockedSku) return true;
+  if (state.filters.excludeThreeCurrency) return true;
+  if (state.mode === 'single') return true;
+  if (state.defaultSelectedSet.size > 0 && !isUsingDefaultSelection()) return true;
+  return false;
+}
+
+function clearOtherFiltersKeepLink() {
+  glassTooltip.hide();
+  const keptQ = state.filters.q;
+  const keptLink = state.activeParsedLink;
+  const keptInputVal = dom.filterQ ? dom.filterQ.value : keptQ;
+
+  state.filters.onlyWatchLater = false;
+  state.filters.contentType = 'all';
+  state.filters.nsfwMode = 'all';
+  state.filters.priceTrend = 'all';
+  state.filters.minRatioPct = 0;
+  state.filters.maxRatioPct = RATIO_SLIDER_MAX;
+  state.filters.minUsd = 0;
+  state.filters.maxUsd = USD_SLIDER_MAX;
+  state.filters.minPositivePct = 0;
+  state.filters.maxPositivePct = POSITIVE_SLIDER_MAX;
+  state.filters.minReviewsIdx = 0;
+  state.filters.maxReviewsIdx = REVIEW_SLIDER_MAX;
+  state.filters.highRated = false;
+  state.filters.tags.clear();
+  state.filters.onSale = false;
+  state.filters.steamOnly = false;
+  state.filters.twOnly = false;
+  state.filters.excludeLockedSku = false;
+  state.filters.excludeThreeCurrency = false;
+  state.hiddenLinkRescue = null;
+
+  if (state.mode !== 'multi') {
+    applyMode('multi', false);
+  }
+  if (state.defaultSelectedSet.size > 0 && !isUsingDefaultSelection()) {
+    state.selectedCurrencies = new Set(state.defaultSelectedSet);
+    persistSelectedCurrencies();
+    renderVpnCurrencyGrids();
+  }
+
+  state.filters.q = keptQ;
+  state.activeParsedLink = keptLink;
+  if (dom.filterQ) dom.filterQ.value = keptInputVal;
+
+  if (dom.filterOnSale) dom.filterOnSale.checked = false;
+  if (dom.filterSteamOnly) dom.filterSteamOnly.checked = false;
+  if (dom.filterTwOnly) dom.filterTwOnly.checked = false;
+  if (dom.filterExcludeLocked) dom.filterExcludeLocked.checked = false;
+  if (dom.filterExcludeThree) dom.filterExcludeThree.checked = false;
+
+  applyContentType('all', false);
+  applyNsfwMode('all', false);
+  applyPriceTrend('all', false);
+  syncRatioSliderUi();
+  syncUsdSliderUi();
+  syncPositiveSliderUi();
+  syncReviewsSliderUi();
+  syncHighRatedUi();
+  syncWatchLaterBadgeUi();
+  syncSearchLinkVisualState();
+  renderCategoryPills();
+  syncActiveFiltersUi();
+  updateModeHintUi();
+
+  state.page = 1;
+  fetchGames();
+  glassToast.show(t('link.hiddenClearedToast'), {
+    icon: 'ig-icon-link',
+    tone: 'emerald',
+    durationMs: 2200,
+  });
+}
+
+function applySearchInputValue(
+  rawText,
+  { canonicalize = false, showToast = false, scrollToTable = false, shouldFetch = true } = {}
+) {
+  const str = String(rawText ?? '');
+  const trimmed = str.trim();
+  const prevLink = state.activeParsedLink;
+  let parsed = null;
+  if (trimmed) {
+    if (prevLink && trimmed === prevLink.canonicalQuery) {
+      parsed = prevLink;
+    } else {
+      parsed = parsePastedGameLink(trimmed);
+    }
+  }
+
+  state.activeParsedLink = parsed;
+  state.hiddenLinkRescue = null;
+
+  const displayVal = parsed && canonicalize ? parsed.canonicalQuery : str;
+  state.filters.q = parsed && canonicalize ? parsed.canonicalQuery : trimmed;
+  if (dom.filterQ && dom.filterQ.value !== displayVal) {
+    dom.filterQ.value = displayVal;
+  }
+
+  syncSearchLinkVisualState();
+  syncActiveFiltersUi();
+
+  if (parsed && showToast) {
+    glassToast.show(formatParsedLinkToastText(parsed), {
+      icon: 'ig-icon-link',
+      tone: 'emerald',
+      durationMs: 2600,
+    });
+  }
+
+  if (shouldFetch) {
+    state.page = 1;
+    fetchGames({ scrollToTable });
+  }
+  return parsed;
+}
+
 function resetAllFilters() {
   glassTooltip.hide();
   state.filters.q = '';
+  state.activeParsedLink = null;
+  state.hiddenLinkRescue = null;
   state.filters.onlyWatchLater = false;
   state.filters.contentType = 'all';
   state.filters.nsfwMode = 'all';
@@ -11544,8 +12502,7 @@ function resetAllFilters() {
   }
 
   dom.filterQ.value = '';
-  dom.clearQBtn.hidden = true;
-  if (dom.searchKbdHint) dom.searchKbdHint.hidden = false;
+  syncSearchLinkVisualState();
   dom.filterOnSale.checked = false;
   dom.filterSteamOnly.checked = false;
   dom.filterTwOnly.checked = false;
@@ -11639,9 +12596,25 @@ function bindControls() {
   }
 
   dom.fxToggleBtn.addEventListener('click', () => {
+    if (state.perfMode) {
+      // 處於性能模式時點擊「視覺特效」：自動退出性能模式並恢復開啟特效，避免雙鈕打架
+      state.fxEnabled = true;
+      writeStorage(STORAGE_KEYS.fxEnabled, '1');
+      applyPerfMode(false, { persist: true, showToast: false });
+      glassToast.show(t('shortcuts.toastPerfExitForFx'), {
+        icon: 'ig-icon-sparkles',
+        tone: 'emerald',
+        durationMs: 2200,
+      });
+      return;
+    }
     state.fxEnabled = !state.fxEnabled;
     writeStorage(STORAGE_KEYS.fxEnabled, state.fxEnabled ? '1' : '0');
     fxEngine.applyState();
+  });
+
+  dom.perfModeBtn?.addEventListener('click', () => {
+    applyPerfMode(!state.perfMode, { persist: true, showToast: true });
   });
 
   // 幸運挑選入口（頂部與主工具列）
@@ -11771,25 +12744,44 @@ function bindControls() {
     });
   }
 
-  // 關鍵字搜尋（本機 API 模式 120ms 防抖 / 純前端靜態模式 40ms 防抖；按 Enter 立即 0ms 查詢）
+  // 關鍵字與連結查價（支援直接貼上 Steam/IndieGala/SteamDB 等連結；Enter 立即 0ms 查詢）
   const debouncedSearch = createDynamicDebounce(
     () => {
-      state.filters.q = dom.filterQ.value;
-      state.page = 1;
-      fetchGames();
+      applySearchInputValue(dom.filterQ.value, {
+        canonicalize: false,
+        showToast: false,
+        scrollToTable: false,
+        shouldFetch: true,
+      });
     },
     () => (DATA_ENGINE.mode === 'static' ? 40 : 120)
   );
 
-  const syncSearchKbdHint = () => {
-    const hasVal = dom.filterQ.value !== '';
-    dom.clearQBtn.hidden = !hasVal;
-    if (dom.searchKbdHint) dom.searchKbdHint.hidden = hasVal;
-  };
-  syncSearchKbdHint();
+  syncSearchLinkVisualState();
+
+  dom.filterQ.addEventListener('paste', (event) => {
+    const pasted = event.clipboardData?.getData('text/plain') || '';
+    const parsed = parsePastedGameLink(pasted);
+    if (!parsed) return;
+    event.preventDefault();
+    debouncedSearch.cancel();
+    applySearchInputValue(pasted, {
+      canonicalize: true,
+      showToast: true,
+      scrollToTable: false,
+      shouldFetch: true,
+    });
+  });
 
   dom.filterQ.addEventListener('input', () => {
-    syncSearchKbdHint();
+    const curVal = dom.filterQ.value.trim();
+    if (!curVal) {
+      state.activeParsedLink = null;
+      state.hiddenLinkRescue = null;
+    } else if (!state.activeParsedLink || curVal !== state.activeParsedLink.canonicalQuery) {
+      state.activeParsedLink = parsePastedGameLink(curVal);
+    }
+    syncSearchLinkVisualState();
     debouncedSearch();
   });
 
@@ -11797,18 +12789,20 @@ function bindControls() {
     if (event.key === 'Enter') {
       event.preventDefault();
       debouncedSearch.cancel();
-      syncSearchKbdHint();
-      state.filters.q = dom.filterQ.value;
-      state.page = 1;
-      fetchGames();
+      const raw = dom.filterQ.value;
+      const parsed = parsePastedGameLink(raw);
+      applySearchInputValue(raw, {
+        canonicalize: Boolean(parsed),
+        showToast: Boolean(parsed),
+        scrollToTable: false,
+        shouldFetch: true,
+      });
     }
   });
 
   dom.clearQBtn.addEventListener('click', () => {
     debouncedSearch.cancel();
-    dom.filterQ.value = '';
-    syncSearchKbdHint();
-    state.filters.q = '';
+    clearSearchQueryOnly();
     state.page = 1;
     fetchGames();
     dom.filterQ.focus();
@@ -12011,9 +13005,14 @@ function bindControls() {
   dom.retryFetchBtn.addEventListener('click', () => fetchGames());
   dom.exportCsvBtn.addEventListener('click', triggerCsvExport);
 
-  // 全域鍵盤快捷鍵系統（/、Ctrl+K、Esc、A、W、L、R、C、T、←/→ 或 [/]、?）
+  // 全域鍵盤快捷鍵系統（/、Ctrl+K、Esc、A、W、L、R、C、T、P、←/→ 或 [/]、?）
   document.addEventListener('keydown', (event) => {
     handleGlobalShortcutKeydown(event);
+  });
+
+  // 全域任意處 Ctrl+V / Cmd+V 直接貼上受支援遊戲連結查價（輸入框內不攔截）
+  document.addEventListener('paste', (event) => {
+    handleGlobalLinkPaste(event);
   });
 
   // 初始化 4 組雙頭拉桿、高評價與 Active Chips
@@ -12134,6 +13133,45 @@ function toggleDisplayCurrencyShortcut() {
   return shownCode;
 }
 
+function handleGlobalLinkPaste(event, hooks = null) {
+  if (!event) return null;
+  const h = hooks || {
+    getActiveElement: () => (typeof document !== 'undefined' ? document.activeElement : null),
+    closeOverlays: () => {
+      glassTooltip.hide();
+      closeAllGlassSelects({ restoreFocus: false });
+      for (const dlg of [dom.shortcutsDialog, dom.watchLaterDialog, dom.luckyDialog, dom.detailDialog]) {
+        if (dlg?.open) dlg.close();
+      }
+      syncDialogCursorGuard();
+    },
+    applyLink: (rawText) =>
+      applySearchInputValue(rawText, {
+        canonicalize: true,
+        showToast: true,
+        scrollToTable: true,
+        shouldFetch: true,
+      }),
+  };
+
+  const activeEl = h.getActiveElement ? h.getActiveElement() : null;
+  if (isEditableShortcutTarget(event.target) || isEditableShortcutTarget(activeEl)) {
+    return null;
+  }
+
+  const pasted =
+    typeof event.clipboardData?.getData === 'function'
+      ? event.clipboardData.getData('text/plain') || ''
+      : '';
+  const parsed = parsePastedGameLink(pasted);
+  if (!parsed) return null;
+
+  event.preventDefault?.();
+  h.closeOverlays?.();
+  h.applyLink?.(pasted, parsed);
+  return parsed;
+}
+
 function handleGlobalShortcutKeydown(event, hooks = null) {
   if (!event || event.isComposing) return null;
 
@@ -12183,6 +13221,7 @@ function handleGlobalShortcutKeydown(event, hooks = null) {
     },
     toggleCurrency: () => toggleDisplayCurrencyShortcut(),
     cycleTheme: () => cycleThemeChoice(),
+    togglePerfMode: () => applyPerfMode(!state.perfMode, { persist: true, showToast: true }),
     prevPage: () => stepPaginationByDelta(-1),
     nextPage: () => stepPaginationByDelta(1),
     toggleShortcuts: () => toggleShortcutsDialog(),
@@ -12286,6 +13325,12 @@ function handleGlobalShortcutKeydown(event, hooks = null) {
     return 'cycle-theme';
   }
 
+  if (lower === 'p' && !event.shiftKey) {
+    event.preventDefault?.();
+    h.togglePerfMode?.();
+    return 'toggle-perf-mode';
+  }
+
   if (key === 'ArrowLeft' || key === '[') {
     event.preventDefault?.();
     h.prevPage();
@@ -12311,6 +13356,7 @@ async function bootstrap() {
   applyTheme(state.theme);
   glassTooltip.bind();
   fxEngine.bind();
+  applyPerfMode(state.perfMode, { persist: false, showToast: false });
   bindSortableTable();
   bindDetailDialog();
   bindLuckyDialog();
@@ -12320,13 +13366,32 @@ async function bootstrap() {
   initAllGlassSelects();
   syncWatchLaterBadgeUi();
 
+  // 解析網址列分享參數（?q=... / ?link=... / ?app=...），支援開頁直達查價
+  const initialQuery = extractInitialQueryFromLocation(window.location?.search || '');
+  let initialParsedLink = null;
+  if (initialQuery) {
+    initialParsedLink = applySearchInputValue(initialQuery, {
+      canonicalize: Boolean(parsePastedGameLink(initialQuery)),
+      showToast: false,
+      scrollToTable: false,
+      shouldFetch: false,
+    });
+  }
+
   try {
     await fetchMeta();
     await Promise.all([
-      fetchGames(),
+      fetchGames({ scrollToTable: Boolean(initialParsedLink) }),
       refreshHighRatedShowcase(),
       refreshWatchLaterLivePrices(),
     ]);
+    if (initialParsedLink) {
+      glassToast.show(formatParsedLinkToastText(initialParsedLink), {
+        icon: 'ig-icon-link',
+        tone: 'emerald',
+        durationMs: 2600,
+      });
+    }
   } catch (err) {
     showErrorBanner(err.message || t('err.initFailed'));
     renderEmptyTableState(
@@ -12427,6 +13492,16 @@ if (typeof globalThis !== 'undefined' && globalThis.__IG_TEST_MODE__) {
     closeAllGlassSelects,
     isEditableShortcutTarget,
     handleGlobalShortcutKeydown,
+    handleGlobalLinkPaste,
+    parsePastedGameLink,
+    slugToKeywords,
+    extractInitialQueryFromLocation,
+    resolveStaticLinkQueryPlan,
+    countStaticHiddenLinkMatches,
+    hasOtherActiveFiltersBesidesQuery,
+    formatParsedLinkChipLabel,
+    applyPerfMode,
+    PERF_MODE_STORAGE_KEY,
   };
 } else {
   bootstrap();

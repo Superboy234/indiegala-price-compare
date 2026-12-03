@@ -9,7 +9,7 @@ import sqlite3
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote_plus
+from urllib.parse import parse_qs, quote_plus, unquote, urlsplit
 
 from currency_map import CURRENCY_MAP, DEFAULT_SELECTED_CURRENCIES
 
@@ -48,6 +48,520 @@ _ALLOWED_SORTS: frozenset[str] = ALLOWED_SORTS
 
 _FTS_TOKEN_RE = re.compile(r"[^\W_]+", flags=re.UNICODE)
 _ISO_COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
+
+_MAX_LINK_INPUT_LEN = 2048
+_CTRL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
+_DANGEROUS_SCHEME_RE = re.compile(
+    r"(?:javascript|data|vbscript|file|blob|about)\s*:",
+    re.IGNORECASE,
+)
+_SHORTCUT_STEAM_RE = re.compile(r"^steam:([1-9]\d{0,7})$", re.IGNORECASE)
+_SHORTCUT_IG_RE = re.compile(r"^ig:([A-Za-z0-9][A-Za-z0-9_-]{0,63})$", re.IGNORECASE)
+_SAFE_GAME_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+_CANDIDATE_STEAM_APPID_PREFIX_RE = re.compile(r"^([1-9]\d{2,7})(?:$|_)")
+_STEAM_PROTOCOL_RE = re.compile(
+    r"^steam://(?:store|run|rungameid|nav/games/details)/([1-9]\d{0,7})(?:[/?#]|$)",
+    re.IGNORECASE,
+)
+_INDIEGALA_PATH_RE = re.compile(
+    r"^/store/(?:game|product)/([^/?#]+)/([^/?#]+)(?:/|$)",
+    re.IGNORECASE,
+)
+_STEAM_STORE_PATH_RE = re.compile(
+    r"^/(?:agecheck/)?app/([1-9]\d{0,7})(?:/([^/?#]*))?(?:/|$)",
+    re.IGNORECASE,
+)
+_STEAM_COMMUNITY_PATH_RE = re.compile(
+    r"^/(?:app|games)/([1-9]\d{0,7})(?:/|$)",
+    re.IGNORECASE,
+)
+_APP_PATH_RE = re.compile(r"^/app/([1-9]\d{0,7})(?:/|$)", re.IGNORECASE)
+_STEAMGRIDDB_PATH_RE = re.compile(r"^/steam/([1-9]\d{0,7})(?:/|$)", re.IGNORECASE)
+_GGDEALS_PATH_RE = re.compile(
+    r"^/(?:[a-z]{2}/)?(?:game|dlc)/([^/?#]+)(?:/|$)",
+    re.IGNORECASE,
+)
+_ITAD_PATH_RE = re.compile(r"^/game/([^/?#]+)(?:/|$)", re.IGNORECASE)
+_POSITIVE_APPID_RE = re.compile(r"^[1-9]\d{0,7}$")
+
+_STEAM_RESERVED_SEGMENTS: frozenset[str] = frozenset(
+    {
+        "",
+        "discussions",
+        "reviews",
+        "announcements",
+        "news",
+        "events",
+        "images",
+        "videos",
+        "workshop",
+        "broadcasts",
+        "guides",
+        "sub",
+        "bundle",
+        "subs",
+        "charts",
+        "info",
+    }
+)
+
+_LINK_CANDIDATE_RE = re.compile(
+    r"(?:https?|steam)://[^\s<>\"'`\u3000\u3001\u3002\uff0c\uff01\uff1f\uff08\uff09\u3010\u3011\u300c\u300d\u300e\u300f]+"
+    r"|(?:www\.)?(?:indiegala\.com|store\.steampowered\.com|steamcommunity\.com|steamdb\.info"
+    r"|protondb\.com|steamcharts\.com|steamgriddb\.com|pcgamingwiki\.com|gg\.deals|isthereanydeal\.com)"
+    r"/[^\s<>\"'`\u3000\u3001\u3002\uff0c\uff01\uff1f\uff08\uff09\u3010\u3011\u300c\u300d\u300e\u300f]+",
+    re.IGNORECASE,
+)
+_BARE_HOST_DISALLOWED_LEFT_RE = re.compile(r"[A-Za-z0-9._@/\\-]")
+_TRAILING_PUNCT_CHARS = ".,;:!?)}\\]>'\"，。！？）】》」』、"
+
+
+def _slug_to_keywords(slug: str) -> str:
+    """將商店網址 slug 安全轉換為乾淨搜尋關鍵字（與前端 slugToKeywords 規則一致）。"""
+    if not slug:
+        return ""
+    try:
+        decoded = unquote(str(slug))
+    except Exception:  # noqa: BLE001
+        decoded = str(slug)
+    cleaned = re.sub(r"[-_+/]+", " ", decoded)
+    cleaned = re.sub(r"[^\w\s]", " ", cleaned, flags=re.UNICODE)
+    cleaned = re.sub(r"_+", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned[:120]
+
+
+def _extract_candidate_steam_appid(game_id: str) -> int | None:
+    """若 IndieGala 商品 ID 以 3–8 位正整數開頭（非前導 0），擷取候選 Steam AppID。"""
+    m = _CANDIDATE_STEAM_APPID_PREFIX_RE.match(game_id)
+    if not m:
+        return None
+    return int(m.group(1))
+
+
+def _parse_single_link_token(raw_token: str) -> dict[str, Any] | None:
+    """解析單一已抽出的候選連結字串，嚴格白名單驗證協定與網域。"""
+    token = raw_token.rstrip(_TRAILING_PUNCT_CHARS)
+    if not token:
+        return None
+
+    low_token = token.lower()
+    if low_token.startswith("steam://"):
+        m = _STEAM_PROTOCOL_RE.match(token)
+        if not m:
+            return None
+        appid = int(m.group(1))
+        return {
+            "source": "steam",
+            "source_label": "Steam",
+            "mode": "steam_appid",
+            "game_id": None,
+            "steam_appid": appid,
+            "fallback_keywords": "",
+            "canonical_query": f"steam:{appid}",
+            "raw_url": token,
+        }
+
+    if low_token.startswith(("http://", "https://")):
+        url_for_parse = token
+    elif "://" in token:
+        return None
+    else:
+        url_for_parse = f"https://{token}"
+
+    try:
+        parts = urlsplit(url_for_parse)
+    except ValueError:
+        return None
+
+    scheme = (parts.scheme or "").lower()
+    if scheme not in {"http", "https"}:
+        return None
+    if parts.username or parts.password:
+        return None
+
+    host = (parts.hostname or "").lower()
+    if not host:
+        return None
+    path = parts.path or ""
+
+    # 1. IndieGala
+    if host in {"indiegala.com", "www.indiegala.com"}:
+        m = _INDIEGALA_PATH_RE.match(path)
+        if not m:
+            return None
+        slug_raw = m.group(1)
+        try:
+            gid = unquote(m.group(2)).strip()
+        except Exception:  # noqa: BLE001
+            gid = m.group(2).strip()
+        if not _SAFE_GAME_ID_RE.fullmatch(gid):
+            return None
+        cand_appid = _extract_candidate_steam_appid(gid)
+        kw = _slug_to_keywords(slug_raw)
+        return {
+            "source": "indiegala",
+            "source_label": "IndieGala",
+            "mode": "game_id",
+            "game_id": gid,
+            "steam_appid": cand_appid,
+            "fallback_keywords": kw,
+            "canonical_query": f"ig:{gid}",
+            "raw_url": token,
+        }
+
+    # 2. Steam Store
+    if host == "store.steampowered.com":
+        m = _STEAM_STORE_PATH_RE.match(path)
+        if not m:
+            return None
+        appid = int(m.group(1))
+        slug_seg = m.group(2) or ""
+        kw = ""
+        if slug_seg and slug_seg.strip().lower() not in _STEAM_RESERVED_SEGMENTS:
+            kw = _slug_to_keywords(slug_seg)
+        return {
+            "source": "steam",
+            "source_label": "Steam",
+            "mode": "steam_appid",
+            "game_id": None,
+            "steam_appid": appid,
+            "fallback_keywords": kw,
+            "canonical_query": f"steam:{appid}",
+            "raw_url": token,
+        }
+
+    # 3. Steam Community
+    if host in {"steamcommunity.com", "www.steamcommunity.com"}:
+        m = _STEAM_COMMUNITY_PATH_RE.match(path)
+        if not m:
+            return None
+        appid = int(m.group(1))
+        return {
+            "source": "steam",
+            "source_label": "Steam",
+            "mode": "steam_appid",
+            "game_id": None,
+            "steam_appid": appid,
+            "fallback_keywords": "",
+            "canonical_query": f"steam:{appid}",
+            "raw_url": token,
+        }
+
+    # 4. SteamDB
+    if host in {"steamdb.info", "www.steamdb.info"}:
+        m = _APP_PATH_RE.match(path)
+        if not m:
+            return None
+        appid = int(m.group(1))
+        return {
+            "source": "steamdb",
+            "source_label": "SteamDB",
+            "mode": "steam_appid",
+            "game_id": None,
+            "steam_appid": appid,
+            "fallback_keywords": "",
+            "canonical_query": f"steam:{appid}",
+            "raw_url": token,
+        }
+
+    # 5. ProtonDB
+    if host in {"protondb.com", "www.protondb.com"}:
+        m = _APP_PATH_RE.match(path)
+        if not m:
+            return None
+        appid = int(m.group(1))
+        return {
+            "source": "protondb",
+            "source_label": "ProtonDB",
+            "mode": "steam_appid",
+            "game_id": None,
+            "steam_appid": appid,
+            "fallback_keywords": "",
+            "canonical_query": f"steam:{appid}",
+            "raw_url": token,
+        }
+
+    # 6. SteamCharts
+    if host in {"steamcharts.com", "www.steamcharts.com"}:
+        m = _APP_PATH_RE.match(path)
+        if not m:
+            return None
+        appid = int(m.group(1))
+        return {
+            "source": "steamcharts",
+            "source_label": "SteamCharts",
+            "mode": "steam_appid",
+            "game_id": None,
+            "steam_appid": appid,
+            "fallback_keywords": "",
+            "canonical_query": f"steam:{appid}",
+            "raw_url": token,
+        }
+
+    # 7. SteamGridDB
+    if host in {"steamgriddb.com", "www.steamgriddb.com"}:
+        m = _STEAMGRIDDB_PATH_RE.match(path)
+        if not m:
+            return None
+        appid = int(m.group(1))
+        return {
+            "source": "steamgriddb",
+            "source_label": "SteamGridDB",
+            "mode": "steam_appid",
+            "game_id": None,
+            "steam_appid": appid,
+            "fallback_keywords": "",
+            "canonical_query": f"steam:{appid}",
+            "raw_url": token,
+        }
+
+    # 8. PCGamingWiki
+    if host in {"pcgamingwiki.com", "www.pcgamingwiki.com"}:
+        if path.lower() != "/api/appid.php":
+            return None
+        qs = parse_qs(parts.query, keep_blank_values=False)
+        raw_appid = (qs.get("appid") or [""])[0].strip()
+        if not _POSITIVE_APPID_RE.fullmatch(raw_appid):
+            return None
+        appid = int(raw_appid)
+        return {
+            "source": "pcgamingwiki",
+            "source_label": "PCGamingWiki",
+            "mode": "steam_appid",
+            "game_id": None,
+            "steam_appid": appid,
+            "fallback_keywords": "",
+            "canonical_query": f"steam:{appid}",
+            "raw_url": token,
+        }
+
+    # 9. GG.deals
+    if host in {"gg.deals", "www.gg.deals"}:
+        m = _GGDEALS_PATH_RE.match(path)
+        if not m:
+            return None
+        kw = _slug_to_keywords(m.group(1))
+        if not kw:
+            return None
+        return {
+            "source": "ggdeals",
+            "source_label": "GG.deals",
+            "mode": "slug",
+            "game_id": None,
+            "steam_appid": None,
+            "fallback_keywords": kw,
+            "canonical_query": kw,
+            "raw_url": token,
+        }
+
+    # 10. IsThereAnyDeal
+    if host in {"isthereanydeal.com", "www.isthereanydeal.com"}:
+        m = _ITAD_PATH_RE.match(path)
+        if not m:
+            return None
+        kw = _slug_to_keywords(m.group(1))
+        if not kw:
+            return None
+        return {
+            "source": "itad",
+            "source_label": "IsThereAnyDeal",
+            "mode": "slug",
+            "game_id": None,
+            "steam_appid": None,
+            "fallback_keywords": kw,
+            "canonical_query": kw,
+            "raw_url": token,
+        }
+
+    return None
+
+
+def parse_game_link_query(raw_text: str | None) -> dict[str, Any] | None:
+    """解析使用者貼上的受支援遊戲／比價站連結或快捷前綴（與前端 parsePastedGameLink 100% 一致）。
+
+    支援 IndieGala、Steam、SteamDB、ProtonDB、SteamCharts、SteamGridDB、PCGamingWiki、
+    GG.deals、IsThereAnyDeal、裸網域、分享文字夾帶 URL，以及快捷前綴 steam:<appid> / ig:<game_id>。
+    拒絕 javascript:/data:/vbscript:/file: 等危險協定；非白名單網域或普通文字回傳 None。
+    """
+    if not isinstance(raw_text, str):
+        return None
+    text = raw_text.strip()
+    if not text:
+        return None
+    if len(text) > _MAX_LINK_INPUT_LEN:
+        text = text[:_MAX_LINK_INPUT_LEN]
+
+    # 嚴格封鎖危險協定（含控制字元繞過）
+    ctrl_stripped = _CTRL_CHARS_RE.sub("", text)
+    if _DANGEROUS_SCHEME_RE.search(ctrl_stripped):
+        return None
+
+    # 快捷前綴：steam:<appid> / ig:<game_id>
+    m_steam = _SHORTCUT_STEAM_RE.fullmatch(text)
+    if m_steam:
+        appid = int(m_steam.group(1))
+        return {
+            "source": "steam",
+            "source_label": "Steam",
+            "mode": "steam_appid",
+            "game_id": None,
+            "steam_appid": appid,
+            "fallback_keywords": "",
+            "canonical_query": f"steam:{appid}",
+            "raw_url": f"steam:{appid}",
+        }
+
+    m_ig = _SHORTCUT_IG_RE.fullmatch(text)
+    if m_ig:
+        gid = m_ig.group(1)
+        return {
+            "source": "indiegala",
+            "source_label": "IndieGala",
+            "mode": "game_id",
+            "game_id": gid,
+            "steam_appid": _extract_candidate_steam_appid(gid),
+            "fallback_keywords": "",
+            "canonical_query": f"ig:{gid}",
+            "raw_url": f"ig:{gid}",
+        }
+
+    # 掃描完整連結或裸網域（支援夾在分享句子中）
+    for match in _LINK_CANDIDATE_RE.finditer(text):
+        token = match.group(0)
+        start = match.start()
+        end = match.end()
+        # 裸網域不可緊貼英數／網域／路徑字元，防止 evil-indiegala.com 或 foo.indiegala.com 偽造
+        if "://" not in token and start > 0:
+            prev_ch = text[start - 1]
+            if _BARE_HOST_DISALLOWED_LEFT_RE.match(prev_ch):
+                continue
+        # 若緊貼右引號但左側無對稱開引號（常見於 SQLi payload 如 .../19000' OR 1=1--），拒絕視為有效連結
+        if end < len(text) and text[end] in {"'", '"', "`"}:
+            quote_ch = text[end]
+            has_matching_open = start > 0 and text[start - 1] == quote_ch
+            if not has_matching_open:
+                continue
+        parsed = _parse_single_link_token(token)
+        if parsed is not None:
+            return parsed
+
+    return None
+
+
+def _resolve_link_query_plan(
+    conn: sqlite3.Connection | None,
+    q: str,
+) -> dict[str, Any] | None:
+    """依資料庫實際收錄情況，將解析後的遊戲連結轉為精準查詢或自動退回計畫。"""
+    parsed = parse_game_link_query(q)
+    if parsed is None:
+        return None
+
+    mode = parsed["mode"]
+    fallback_kw = parsed["fallback_keywords"]
+
+    if mode == "slug":
+        return {
+            "parsed": parsed,
+            "match_type": "keywords",
+            "keywords": fallback_kw,
+            "exact_game_id": None,
+            "steam_appid": None,
+            "fallback_used": False,
+        }
+
+    if mode == "steam_appid":
+        aid = int(parsed["steam_appid"])
+        aid_str = str(aid)
+        if conn is not None:
+            hit = conn.execute(
+                "SELECT 1 FROM games WHERE steam_appid = ? OR id = ? OR id LIKE ? ESCAPE '\\' LIMIT 1",
+                (aid, aid_str, f"{aid_str}\\_%"),
+            ).fetchone()
+            if hit is None and fallback_kw:
+                return {
+                    "parsed": parsed,
+                    "match_type": "keywords",
+                    "keywords": fallback_kw,
+                    "exact_game_id": None,
+                    "steam_appid": None,
+                    "fallback_used": True,
+                }
+        return {
+            "parsed": parsed,
+            "match_type": "steam_appid",
+            "keywords": "",
+            "exact_game_id": None,
+            "steam_appid": aid,
+            "fallback_used": False,
+        }
+
+    # mode == "game_id"
+    gid = str(parsed["game_id"])
+    cand_aid = parsed["steam_appid"]
+    if conn is not None:
+        exact_row = conn.execute(
+            "SELECT id, steam_appid FROM games WHERE id = ? LIMIT 1",
+            (gid,),
+        ).fetchone()
+        if exact_row is None:
+            exact_row = conn.execute(
+                "SELECT id, steam_appid FROM games WHERE LOWER(id) = LOWER(?) LIMIT 1",
+                (gid,),
+            ).fetchone()
+        if exact_row is not None:
+            exact_id = str(exact_row["id"])
+            related_aid = (
+                int(exact_row["steam_appid"])
+                if exact_row["steam_appid"] is not None
+                else cand_aid
+            )
+            return {
+                "parsed": parsed,
+                "match_type": "exact_game_id",
+                "keywords": "",
+                "exact_game_id": exact_id,
+                "steam_appid": related_aid,
+                "fallback_used": False,
+            }
+
+        # 確切 ID 未收錄時，嘗試退回候選 steam_appid（同款他區版本）
+        if cand_aid is not None:
+            aid_str = str(cand_aid)
+            aid_hit = conn.execute(
+                "SELECT 1 FROM games WHERE steam_appid = ? OR id = ? OR id LIKE ? ESCAPE '\\' LIMIT 1",
+                (cand_aid, aid_str, f"{aid_str}\\_%"),
+            ).fetchone()
+            if aid_hit is not None:
+                return {
+                    "parsed": parsed,
+                    "match_type": "steam_appid",
+                    "keywords": "",
+                    "exact_game_id": None,
+                    "steam_appid": cand_aid,
+                    "fallback_used": True,
+                }
+
+        # 否則若有 slug 關鍵字，退回全文檢索
+        if fallback_kw:
+            return {
+                "parsed": parsed,
+                "match_type": "keywords",
+                "keywords": fallback_kw,
+                "exact_game_id": None,
+                "steam_appid": None,
+                "fallback_used": True,
+            }
+
+    return {
+        "parsed": parsed,
+        "match_type": "exact_game_id",
+        "keywords": "",
+        "exact_game_id": gid,
+        "steam_appid": cand_aid,
+        "fallback_used": False,
+    }
 
 
 def normalize_home_region(
@@ -907,6 +1421,7 @@ def _row_to_list_item(
     *,
     include_short_desc: bool = False,
     home_meta: dict[str, Any] | None = None,
+    exact_link_id: str | None = None,
 ) -> dict[str, Any]:
     steam_appid = (
         int(row["steam_appid"]) if row["steam_appid"] is not None else None
@@ -982,6 +1497,8 @@ def _row_to_list_item(
     }
     if include_short_desc:
         item["short_desc_zh"] = row["short_desc_zh"] or ""
+    if exact_link_id and str(row["id"]).lower() == str(exact_link_id).lower():
+        item["exact_link_match"] = True
     return item
 
 
@@ -1016,8 +1533,9 @@ def _build_games_query(
     sort: str = "ratio",
     order: str = "asc",
     include_short_desc: bool = False,
-) -> tuple[str, str, str, list[Any], str, dict[str, Any]]:
-    """組合 (base_sql, window_sql, count_sql, params, order_by_sql, home_meta)。"""
+    link_plan: dict[str, Any] | None = None,
+) -> tuple[str, str, str, list[Any], str, list[Any], dict[str, Any]]:
+    """組合 (base_sql, window_sql, count_sql, params, order_by_sql, order_params, home_meta)。"""
     norm_mode = (mode or "multi").strip().lower()
     if norm_mode not in _ALLOWED_MODES:
         raise ValueError(f"Unsupported mode: {mode!r}")
@@ -1091,13 +1609,45 @@ def _build_games_query(
             game_where_clauses.append(f"g.id IN ({id_placeholders})")
             game_params.extend(norm_game_ids)
 
-    # 關鍵字檢索（ASCII 走 FTS5 + 主鍵覆蓋索引極速路徑；含 CJK 等非 ASCII 同步支援中文字串任意子字串命中）
+    # 遊戲連結精準查價（支援 IndieGala/Steam/SteamDB/ProtonDB/SteamCharts/GG.deals/ITAD）與關鍵字全文檢索
     q_clean = (q or "").strip()
-    if q_clean:
-        has_non_ascii = any(ord(ch) > 127 for ch in q_clean)
+    eff_link_plan = link_plan if link_plan is not None else (_resolve_link_query_plan(None, q_clean) if q_clean else None)
+    exact_priority_id: str | None = None
+    keyword_q = q_clean
+
+    if eff_link_plan is not None:
+        mtype = eff_link_plan.get("match_type")
+        if mtype == "steam_appid":
+            aid = int(eff_link_plan["steam_appid"])
+            aid_str = str(aid)
+            game_where_clauses.append(
+                "(g.steam_appid = ? OR g.id = ? OR g.id LIKE ? ESCAPE '\\')"
+            )
+            game_params.extend([aid, aid_str, f"{aid_str}\\_%"])
+            keyword_q = ""
+        elif mtype == "exact_game_id":
+            exact_gid = str(eff_link_plan["exact_game_id"])
+            related_aid = eff_link_plan.get("steam_appid")
+            exact_priority_id = exact_gid
+            if related_aid is not None:
+                aid_int = int(related_aid)
+                aid_str = str(aid_int)
+                game_where_clauses.append(
+                    "(LOWER(g.id) = LOWER(?) OR g.steam_appid = ? OR g.id = ? OR g.id LIKE ? ESCAPE '\\')"
+                )
+                game_params.extend([exact_gid, aid_int, aid_str, f"{aid_str}\\_%"])
+            else:
+                game_where_clauses.append("LOWER(g.id) = LOWER(?)")
+                game_params.append(exact_gid)
+            keyword_q = ""
+        elif mtype == "keywords":
+            keyword_q = str(eff_link_plan.get("keywords") or "").strip()
+
+    if keyword_q:
+        has_non_ascii = any(ord(ch) > 127 for ch in keyword_q)
         if not has_non_ascii:
-            fts_query = _build_fts_match(q_clean)
-            like_pat = f"%{q_clean}%"
+            fts_query = _build_fts_match(keyword_q)
+            like_pat = f"%{keyword_q}%"
             if fts_query:
                 game_where_clauses.append(
                     "g.id IN ("
@@ -1106,7 +1656,7 @@ def _build_games_query(
                     "SELECT id FROM games_fts WHERE games_fts MATCH ?"
                     ")"
                 )
-                game_params.extend([q_clean, like_pat, fts_query])
+                game_params.extend([keyword_q, like_pat, fts_query])
             else:
                 game_where_clauses.append(
                     "(g.id LIKE ? OR g.title LIKE ? OR g.title_zh LIKE ? "
@@ -1114,7 +1664,7 @@ def _build_games_query(
                 )
                 game_params.extend([like_pat] * 6)
         else:
-            terms = [t for t in q_clean.split() if t][:6]
+            terms = [t for t in keyword_q.split() if t][:6]
             for term in terms:
                 like_t = f"%{term}%"
                 term_fts = _build_fts_match(term)
@@ -1473,12 +2023,20 @@ def _build_games_query(
             f"{col_ratio} ASC NULLS LAST, g.id ASC"
         ),
     }
-    order_by_sql = f"ORDER BY {sort_map[norm_sort]}"
+    order_params: list[Any] = []
+    if exact_priority_id:
+        order_by_sql = (
+            f"ORDER BY (CASE WHEN LOWER(g.id) = LOWER(?) THEN 0 ELSE 1 END) ASC, "
+            f"{sort_map[norm_sort]}"
+        )
+        order_params.append(exact_priority_id)
+    else:
+        order_by_sql = f"ORDER BY {sort_map[norm_sort]}"
 
     base_sql = f"{cte_sql}\nSELECT {select_cols}\n{from_sql}\n{where_sql}"
     window_sql = f"{cte_sql}\nSELECT COUNT(*) OVER() AS _total, {select_cols}\n{from_sql}\n{where_sql}"
     count_sql = f"{cte_sql}\nSELECT COUNT(*) AS cnt\n{from_sql}\n{where_sql}"
-    return base_sql, window_sql, count_sql, params, order_by_sql, home_meta
+    return base_sql, window_sql, count_sql, params, order_by_sql, order_params, home_meta
 
 
 def query_games(
@@ -1520,7 +2078,9 @@ def query_games(
     norm_page_size = max(1, min(MAX_GAME_IDS, int(page_size)))
     offset = (norm_page - 1) * norm_page_size
 
-    _, window_sql, count_sql, params, order_by_sql, home_meta = _build_games_query(
+    link_plan = _resolve_link_query_plan(conn, q) if (q or "").strip() else None
+
+    _, window_sql, count_sql, params, order_by_sql, order_params, home_meta = _build_games_query(
         mode=mode,
         currency=currency,
         currencies=currencies,
@@ -1549,10 +2109,11 @@ def query_games(
         game_ids=game_ids,
         sort=sort,
         order=order,
+        link_plan=link_plan,
     )
 
     data_sql = f"{window_sql}\n{order_by_sql}\nLIMIT ? OFFSET ?"
-    rows = conn.execute(data_sql, [*params, norm_page_size, offset]).fetchall()
+    rows = conn.execute(data_sql, [*params, *order_params, norm_page_size, offset]).fetchall()
     if rows:
         total = int(rows[0]["_total"])
     elif norm_page == 1:
@@ -1562,15 +2123,29 @@ def query_games(
         total = int(total_row["cnt"]) if total_row is not None else 0
 
     total_pages = math.ceil(total / norm_page_size) if total > 0 else 0
-    items = [_row_to_list_item(row, home_meta=home_meta) for row in rows]
+    exact_link_id = (
+        str(link_plan["exact_game_id"])
+        if link_plan and link_plan.get("match_type") == "exact_game_id" and link_plan.get("exact_game_id")
+        else None
+    )
+    items = [
+        _row_to_list_item(row, home_meta=home_meta, exact_link_id=exact_link_id)
+        for row in rows
+    ]
 
-    return {
+    result: dict[str, Any] = {
         "total": total,
         "page": norm_page,
         "page_size": norm_page_size,
         "total_pages": total_pages,
         "items": items,
     }
+    if link_plan is not None:
+        parsed_meta = dict(link_plan["parsed"])
+        parsed_meta["matched_exact_id"] = exact_link_id
+        parsed_meta["fallback_used"] = bool(link_plan.get("fallback_used"))
+        result["parsed_link"] = parsed_meta
+    return result
 
 
 def pick_lucky_game(
@@ -1582,11 +2157,14 @@ def pick_lucky_game(
     若篩選池為空回傳 None；否則回傳：
     {"pool_size": int, "picked": dict, "reel": list[dict]}。
     """
-    _, window_sql, _, params, _, home_meta = _build_games_query(
+    q_val = str(filters.get("q", "") or "")
+    link_plan = _resolve_link_query_plan(conn, q_val) if q_val.strip() else None
+
+    _, window_sql, _, params, _, _, home_meta = _build_games_query(
         mode=filters.get("mode", "multi"),
         currency=filters.get("currency", "UAH"),
         currencies=filters.get("currencies"),
-        q=filters.get("q", ""),
+        q=q_val,
         min_ratio=filters.get("min_ratio"),
         max_ratio=filters.get("max_ratio"),
         min_usd=filters.get("min_usd"),
@@ -1612,6 +2190,7 @@ def pick_lucky_game(
         sort="ratio",
         order="asc",
         include_short_desc=True,
+        link_plan=link_plan,
     )
 
     sql = f"{window_sql}\nORDER BY RANDOM()\nLIMIT 12"
@@ -1835,11 +2414,14 @@ def iter_export_rows(
     filters.pop("page", None)
     filters.pop("page_size", None)
 
-    base_sql, _, _, params, order_by_sql, home_meta = _build_games_query(
+    q_val = str(filters.get("q", "") or "")
+    link_plan = _resolve_link_query_plan(conn, q_val) if q_val.strip() else None
+
+    base_sql, _, _, params, order_by_sql, order_params, home_meta = _build_games_query(
         mode=filters.get("mode", "multi"),
         currency=filters.get("currency", "UAH"),
         currencies=filters.get("currencies"),
-        q=filters.get("q", ""),
+        q=q_val,
         min_ratio=filters.get("min_ratio"),
         max_ratio=filters.get("max_ratio"),
         min_usd=filters.get("min_usd"),
@@ -1864,16 +2446,24 @@ def iter_export_rows(
         game_ids=filters.get("game_ids"),
         sort=filters.get("sort", "ratio"),
         order=filters.get("order", "asc"),
+        link_plan=link_plan,
     )
 
     sql = f"{base_sql}\n{order_by_sql}\nLIMIT ?"
-    cursor = conn.execute(sql, [*params, limit])
+    exact_link_id = (
+        str(link_plan["exact_game_id"])
+        if link_plan and link_plan.get("match_type") == "exact_game_id" and link_plan.get("exact_game_id")
+        else None
+    )
+    cursor = conn.execute(sql, [*params, *order_params, limit])
     try:
         while True:
             batch = cursor.fetchmany(500)
             if not batch:
                 break
             for row in batch:
-                yield _row_to_list_item(row, home_meta=home_meta)
+                yield _row_to_list_item(
+                    row, home_meta=home_meta, exact_link_id=exact_link_id
+                )
     finally:
         cursor.close()

@@ -281,6 +281,14 @@ def parse_common_filters(params: dict[str, list[str]]) -> dict[str, Any]:
     currency = _first_param(params, "currency", "UAH").strip().upper() or "UAH"
     currencies = _parse_currencies(params)
     q = _first_param(params, "q", "").strip()
+    if not q:
+        link_q = _first_param(params, "link", "").strip()
+        if link_q:
+            q = link_q
+        else:
+            app_val = _parse_optional_int(params, "app", minimum=1, maximum=99_999_999)
+            if app_val is not None:
+                q = f"steam:{app_val}"
 
     min_ratio = _parse_optional_float(params, "min_ratio")
     max_ratio = _parse_optional_float(params, "max_ratio")

@@ -514,6 +514,15 @@
       <path d="M14 4h6v6M20 4l-9.5 9.5M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
     </symbol>
 
+    <symbol id="ig-icon-link" viewBox="0 0 24 24">
+      <path d="M10.2 13.8a4.2 4.2 0 0 0 5.9 0l2.8-2.8a4.2 4.2 0 0 0-5.9-5.9l-1.5 1.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M13.8 10.2a4.2 4.2 0 0 0-5.9 0l-2.8 2.8a4.2 4.2 0 0 0 5.9 5.9l1.5-1.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+
+    <symbol id="ig-icon-bolt" viewBox="0 0 24 24">
+      <path d="M13.2 2.5L4.8 13.2h6.1l-1.3 8.3 9.6-11.2h-6.2l.2-7.8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+    </symbol>
+
     <symbol id="ig-icon-search" viewBox="0 0 24 24">
       <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/>
       <path d="M15.4 15.4L20.5 20.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
@@ -885,6 +894,11 @@
           <span data-i18n="topbar.fxToggle">視覺特效</span>
         </button>
 
+        <button type="button" class="btn btn-perf-mode btn-sm" id="perf-mode-btn" aria-pressed="false" data-tip="關閉毛玻璃模糊、陰影與動態特效，降低 GPU 與電量消耗 (P)" data-i18n-tip="topbar.perfModeTip">
+          <svg width="15" height="15" aria-hidden="true" focusable="false"><use href="#ig-icon-bolt"/></svg>
+          <span data-i18n="topbar.perfMode">性能模式</span>
+        </button>
+
         <div class="segmented" id="display-currency-group" role="group" aria-label="基準顯示幣別" data-i18n-aria="topbar.displayCurrencyAria">
           <button type="button" class="seg-btn is-active" data-display-currency="USD" aria-pressed="true" data-tooltip="表格基準價以美元（USD）顯示" data-i18n-tip="topbar.displayCurrencyUsdTip">USD</button>
           <button type="button" class="seg-btn" id="display-currency-local-btn" data-display-currency="LOCAL" aria-pressed="false" data-tooltip="表格基準價即時換算為新台幣（TWD）顯示">TWD</button>
@@ -1002,10 +1016,10 @@
       <!-- 第一層 A：搜尋框 + 模式分段器 + 內容類型分段器 + SFW/NSFW 分級三態切換 -->
       <div class="hub-row hub-row-top">
         <div class="hub-search-wrap">
-          <label for="filter-q" class="sr-only" data-i18n="controls.searchLabel">搜尋遊戲名稱、繁中譯名、發行商、開發商、標籤或 ID</label>
-          <div class="input-with-clear input-with-leading">
-            <svg class="input-leading-icon" width="15" height="15" aria-hidden="true" focusable="false"><use href="#ig-icon-search"/></svg>
-            <input type="search" id="filter-q" class="input" placeholder="搜尋遊戲名、繁中譯名、發行商（如 Shiravune / SEGA）、標籤或 ID（Enter 立即查，按 / 聚焦）…" data-i18n-placeholder="controls.searchPlaceholder" autocomplete="off">
+          <label for="filter-q" class="sr-only" data-i18n="controls.searchLabel">搜尋遊戲名稱、繁中譯名、發行商、標籤、ID，或直接貼上 Steam / IndieGala / SteamDB 連結查價</label>
+          <div class="input-with-clear input-with-leading" id="search-input-wrap">
+            <svg class="input-leading-icon" width="15" height="15" aria-hidden="true" focusable="false"><use id="search-leading-icon-use" href="#ig-icon-search"/></svg>
+            <input type="search" id="filter-q" class="input" placeholder="搜尋遊戲名、發行商、ID，或直接貼上 Steam / IndieGala / SteamDB 連結查價（按 / 聚焦，任意處 Ctrl+V 貼連結）…" data-i18n-placeholder="controls.searchPlaceholder" data-tip="支援直接貼上 Steam、IndieGala、SteamDB、ProtonDB、SteamCharts、GG.deals、IsThereAnyDeal 連結，或輸入 steam:19000 / ig:19000_US；在頁面任意處按 Ctrl+V / Cmd+V 亦可立即查價" data-i18n-tip="controls.searchTip" autocomplete="off">
             <kbd class="search-kbd-hint" id="search-kbd-hint" aria-hidden="true">/</kbd>
             <button type="button" class="clear-input-btn" id="clear-q-btn" aria-label="清除搜尋關鍵字" data-i18n-aria="controls.clearSearch" data-tooltip="清除搜尋關鍵字" data-i18n-tip="controls.clearSearch" hidden>
               <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-close"/></svg>
@@ -2059,6 +2073,14 @@
                 </span>
               </li>
               <li class="shortcut-row">
+                <span class="shortcut-desc" data-i18n="shortcuts.pasteLinkDesc">頁面任意處貼上 Steam / IndieGala / SteamDB 連結查價</span>
+                <span class="shortcut-keys">
+                  <kbd class="kbd-cap">Ctrl</kbd><span class="shortcut-plus">+</span><kbd class="kbd-cap">V</kbd>
+                  <span class="shortcut-sep">/</span>
+                  <kbd class="kbd-cap">Cmd</kbd><span class="shortcut-plus">+</span><kbd class="kbd-cap">V</kbd>
+                </span>
+              </li>
+              <li class="shortcut-row">
                 <span class="shortcut-desc" data-i18n="shortcuts.escDesc">搜尋框失焦，或關閉開啟的彈窗／下拉選單</span>
                 <span class="shortcut-keys"><kbd class="kbd-cap">Esc</kbd></span>
               </li>
@@ -2103,6 +2125,10 @@
               <li class="shortcut-row">
                 <span class="shortcut-desc" data-i18n="shortcuts.themeDesc">循環切換顯示主題（系統 → 淺色 → 深色）</span>
                 <span class="shortcut-keys"><kbd class="kbd-cap">T</kbd></span>
+              </li>
+              <li class="shortcut-row">
+                <span class="shortcut-desc" data-i18n="shortcuts.perfModeDesc">切換極速「性能模式」（關閉毛玻璃與動態特效）</span>
+                <span class="shortcut-keys"><kbd class="kbd-cap">P</kbd></span>
               </li>
             </ul>
           </section>

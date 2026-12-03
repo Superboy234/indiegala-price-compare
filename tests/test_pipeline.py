@@ -4683,5 +4683,1321 @@ class TestSteamRegionFallbackEnrichment(unittest.TestCase):
             conn.close()
 
 
+class TestPasteLinkSearchAndPerfMode(unittest.TestCase):
+    """驗證直接貼鏈結查價（前後端雙模 100% 一致、安全防注入、隱藏救援）與性能模式（Performance Mode）。"""
+
+    LINK_PARITY_CASES: tuple[tuple[str, dict[str, Any] | None], ...] = (
+        (
+            "https://www.indiegala.com/store/game/clive-n-wrench/1094720",
+            {
+                "source": "indiegala",
+                "source_label": "IndieGala",
+                "mode": "game_id",
+                "game_id": "1094720",
+                "steam_appid": 1094720,
+                "fallback_keywords": "clive n wrench",
+                "canonical_query": "ig:1094720",
+            },
+        ),
+        (
+            "https://www.indiegala.com/store/game/silent-hill-homecoming/19000_US?ref=promo&utm=1#prices",
+            {
+                "source": "indiegala",
+                "source_label": "IndieGala",
+                "mode": "game_id",
+                "game_id": "19000_US",
+                "steam_appid": 19000,
+                "fallback_keywords": "silent hill homecoming",
+                "canonical_query": "ig:19000_US",
+            },
+        ),
+        (
+            "indiegala.com/store/product/puzzletime-lovely-girls/1062540_adult/",
+            {
+                "source": "indiegala",
+                "source_label": "IndieGala",
+                "mode": "game_id",
+                "game_id": "1062540_adult",
+                "steam_appid": 1062540,
+                "fallback_keywords": "puzzletime lovely girls",
+                "canonical_query": "ig:1062540_adult",
+            },
+        ),
+        (
+            "https://indiegala.com/store/game/persona-5-royal/1687950_m",
+            {
+                "source": "indiegala",
+                "source_label": "IndieGala",
+                "mode": "game_id",
+                "game_id": "1687950_m",
+                "steam_appid": 1687950,
+                "fallback_keywords": "persona 5 royal",
+                "canonical_query": "ig:1687950_m",
+            },
+        ),
+        (
+            "https://store.steampowered.com/app/19000/Silent_Hill_Homecoming/?l=tchinese#reviews",
+            {
+                "source": "steam",
+                "source_label": "Steam",
+                "mode": "steam_appid",
+                "game_id": None,
+                "steam_appid": 19000,
+                "fallback_keywords": "Silent Hill Homecoming",
+                "canonical_query": "steam:19000",
+            },
+        ),
+        (
+            "https://store.steampowered.com/agecheck/app/19000/Silent_Hill_Homecoming/",
+            {
+                "source": "steam",
+                "source_label": "Steam",
+                "mode": "steam_appid",
+                "game_id": None,
+                "steam_appid": 19000,
+                "fallback_keywords": "Silent Hill Homecoming",
+                "canonical_query": "steam:19000",
+            },
+        ),
+        (
+            "steamcommunity.com/app/1094720/discussions/",
+            {
+                "source": "steam",
+                "source_label": "Steam",
+                "mode": "steam_appid",
+                "game_id": None,
+                "steam_appid": 1094720,
+                "fallback_keywords": "",
+                "canonical_query": "steam:1094720",
+            },
+        ),
+        (
+            "https://steamcommunity.com/games/19000/announcements",
+            {
+                "source": "steam",
+                "source_label": "Steam",
+                "mode": "steam_appid",
+                "game_id": None,
+                "steam_appid": 19000,
+                "fallback_keywords": "",
+                "canonical_query": "steam:19000",
+            },
+        ),
+        (
+            "steam://store/19000",
+            {
+                "source": "steam",
+                "source_label": "Steam",
+                "mode": "steam_appid",
+                "game_id": None,
+                "steam_appid": 19000,
+                "fallback_keywords": "",
+                "canonical_query": "steam:19000",
+            },
+        ),
+        (
+            "steam://run/1094720",
+            {
+                "source": "steam",
+                "source_label": "Steam",
+                "mode": "steam_appid",
+                "game_id": None,
+                "steam_appid": 1094720,
+                "fallback_keywords": "",
+                "canonical_query": "steam:1094720",
+            },
+        ),
+        (
+            "steam://rungameid/19000",
+            {
+                "source": "steam",
+                "source_label": "Steam",
+                "mode": "steam_appid",
+                "game_id": None,
+                "steam_appid": 19000,
+                "fallback_keywords": "",
+                "canonical_query": "steam:19000",
+            },
+        ),
+        (
+            "steam://nav/games/details/19000",
+            {
+                "source": "steam",
+                "source_label": "Steam",
+                "mode": "steam_appid",
+                "game_id": None,
+                "steam_appid": 19000,
+                "fallback_keywords": "",
+                "canonical_query": "steam:19000",
+            },
+        ),
+        (
+            "https://steamdb.info/app/2124490/subs/",
+            {
+                "source": "steamdb",
+                "source_label": "SteamDB",
+                "mode": "steam_appid",
+                "game_id": None,
+                "steam_appid": 2124490,
+                "fallback_keywords": "",
+                "canonical_query": "steam:2124490",
+            },
+        ),
+        (
+            "steamdb.info/app/19000/charts/",
+            {
+                "source": "steamdb",
+                "source_label": "SteamDB",
+                "mode": "steam_appid",
+                "game_id": None,
+                "steam_appid": 19000,
+                "fallback_keywords": "",
+                "canonical_query": "steam:19000",
+            },
+        ),
+        (
+            "https://www.protondb.com/app/19000",
+            {
+                "source": "protondb",
+                "source_label": "ProtonDB",
+                "mode": "steam_appid",
+                "game_id": None,
+                "steam_appid": 19000,
+                "fallback_keywords": "",
+                "canonical_query": "steam:19000",
+            },
+        ),
+        (
+            "steamcharts.com/app/1094720",
+            {
+                "source": "steamcharts",
+                "source_label": "SteamCharts",
+                "mode": "steam_appid",
+                "game_id": None,
+                "steam_appid": 1094720,
+                "fallback_keywords": "",
+                "canonical_query": "steam:1094720",
+            },
+        ),
+        (
+            "https://www.steamgriddb.com/steam/19000",
+            {
+                "source": "steamgriddb",
+                "source_label": "SteamGridDB",
+                "mode": "steam_appid",
+                "game_id": None,
+                "steam_appid": 19000,
+                "fallback_keywords": "",
+                "canonical_query": "steam:19000",
+            },
+        ),
+        (
+            "https://www.pcgamingwiki.com/api/appid.php?appid=19000",
+            {
+                "source": "pcgamingwiki",
+                "source_label": "PCGamingWiki",
+                "mode": "steam_appid",
+                "game_id": None,
+                "steam_appid": 19000,
+                "fallback_keywords": "",
+                "canonical_query": "steam:19000",
+            },
+        ),
+        (
+            "https://gg.deals/game/silent-hill-homecoming/",
+            {
+                "source": "ggdeals",
+                "source_label": "GG.deals",
+                "mode": "slug",
+                "game_id": None,
+                "steam_appid": None,
+                "fallback_keywords": "silent hill homecoming",
+                "canonical_query": "silent hill homecoming",
+            },
+        ),
+        (
+            "gg.deals/dlc/overcooked-2-season-pass/",
+            {
+                "source": "ggdeals",
+                "source_label": "GG.deals",
+                "mode": "slug",
+                "game_id": None,
+                "steam_appid": None,
+                "fallback_keywords": "overcooked 2 season pass",
+                "canonical_query": "overcooked 2 season pass",
+            },
+        ),
+        (
+            "https://isthereanydeal.com/game/clive-n-wrench/info/",
+            {
+                "source": "itad",
+                "source_label": "IsThereAnyDeal",
+                "mode": "slug",
+                "game_id": None,
+                "steam_appid": None,
+                "fallback_keywords": "clive n wrench",
+                "canonical_query": "clive n wrench",
+            },
+        ),
+        (
+            "推薦這款 https://store.steampowered.com/app/19000/Silent_Hill_Homecoming/ 超便宜！",
+            {
+                "source": "steam",
+                "source_label": "Steam",
+                "mode": "steam_appid",
+                "game_id": None,
+                "steam_appid": 19000,
+                "fallback_keywords": "Silent Hill Homecoming",
+                "canonical_query": "steam:19000",
+            },
+        ),
+        (
+            "快看這個（steamdb.info/app/1094720/subs/）超划算",
+            {
+                "source": "steamdb",
+                "source_label": "SteamDB",
+                "mode": "steam_appid",
+                "game_id": None,
+                "steam_appid": 1094720,
+                "fallback_keywords": "",
+                "canonical_query": "steam:1094720",
+            },
+        ),
+        (
+            "steam:19000",
+            {
+                "source": "steam",
+                "source_label": "Steam",
+                "mode": "steam_appid",
+                "game_id": None,
+                "steam_appid": 19000,
+                "fallback_keywords": "",
+                "canonical_query": "steam:19000",
+            },
+        ),
+        (
+            "ig:1094720_US",
+            {
+                "source": "indiegala",
+                "source_label": "IndieGala",
+                "mode": "game_id",
+                "game_id": "1094720_US",
+                "steam_appid": 1094720,
+                "fallback_keywords": "",
+                "canonical_query": "ig:1094720_US",
+            },
+        ),
+        ("javascript:alert(1)", None),
+        ("javascript:fetch('https://store.steampowered.com/app/19000')", None),
+        ("java\tscript:alert('steamdb.info/app/19000')", None),
+        ("data:text/html,<script>alert(1)</script>", None),
+        ("vbscript:msgbox(1)", None),
+        ("file:///C:/Windows/win.ini", None),
+        ("https://evil-indiegala.com/store/game/foo/19000", None),
+        ("https://indiegala.com.evil.com/store/game/foo/19000", None),
+        ("https://indiegala.com@evil.com/store/game/foo/19000", None),
+        ("https://example.com/app/19000", None),
+        ("Silent Hill Homecoming", None),
+        ("ig:19000' OR 1=1--", None),
+        ("https://www.indiegala.com/store/game/foo/19000';DROP TABLE games;--", None),
+        ("", None),
+    )
+
+    def test_backend_parse_game_link_query_comprehensive_and_security(self) -> None:
+        """驗證 db.parse_game_link_query 涵蓋所有支援站點、快捷前綴、分享文與安全封鎖。"""
+        import db  # noqa: PLC0415
+
+        self.assertIsNone(db.parse_game_link_query(None))
+        for raw, expected in self.LINK_PARITY_CASES:
+            actual = db.parse_game_link_query(raw)
+            if expected is None:
+                self.assertIsNone(actual, f"不應識別為遊戲連結：{raw!r}，實際：{actual!r}")
+            else:
+                self.assertIsNotNone(actual, f"應識別為遊戲連結：{raw!r}")
+                for key, exp_val in expected.items():
+                    self.assertEqual(
+                        actual[key],
+                        exp_val,
+                        f"parse_game_link_query({raw!r})[{key!r}] 預期 {exp_val!r}，實際 {actual[key]!r}",
+                    )
+
+    @unittest.skipUnless(REAL_DB_PATH.exists(), "本機尚未建立 data/indiegala.db，略過實庫與 API 連結查價測試")
+    def test_real_db_and_server_api_link_queries_and_exact_pinning(self) -> None:
+        """驗證實庫與 server.py /api/games?q=... 精準查價、確切 SKU 置頂、退回搜尋與 SQL 注入防護。"""
+        import db  # noqa: PLC0415
+        import server  # noqa: PLC0415
+        import threading  # noqa: PLC0415
+
+        port = _find_free_port()
+        httpd = server.PriceCompareHTTPServer(("127.0.0.1", port), db_path=REAL_DB_PATH)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+
+        def api_get(path_and_query: str) -> tuple[int, dict[str, Any]]:
+            conn_http = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+            try:
+                conn_http.request("GET", path_and_query)
+                resp = conn_http.getresponse()
+                body = resp.read().decode("utf-8")
+                return resp.status, json.loads(body)
+            finally:
+                conn_http.close()
+
+        try:
+            # 1. Steam URL 查 Silent Hill Homecoming (19000 + 19000_US)
+            st, data = api_get(
+                "/api/games?"
+                + urlencode({"q": "https://store.steampowered.com/app/19000/Silent_Hill_Homecoming/?l=tchinese"})
+            )
+            self.assertEqual(st, 200)
+            ids = [i["id"] for i in data["items"]]
+            self.assertEqual(set(ids), {"19000", "19000_US"})
+            self.assertEqual(data["total"], 2)
+            self.assertEqual(data["parsed_link"]["source"], "steam")
+
+            # 2. IndieGala 精準 SKU 置頂與 exact_link_match 標記（正反兩側 SKU 皆測試！）
+            st_us, data_us = api_get(
+                "/api/games?"
+                + urlencode({"q": "https://www.indiegala.com/store/game/silent-hill-homecoming/19000_US"})
+            )
+            self.assertEqual(st_us, 200)
+            self.assertEqual(data_us["items"][0]["id"], "19000_US")
+            self.assertTrue(data_us["items"][0].get("exact_link_match"))
+            self.assertEqual({i["id"] for i in data_us["items"]}, {"19000", "19000_US"})
+
+            st_std, data_std = api_get(
+                "/api/games?"
+                + urlencode({"q": "https://www.indiegala.com/store/game/silent-hill-homecoming/19000"})
+            )
+            self.assertEqual(st_std, 200)
+            self.assertEqual(data_std["items"][0]["id"], "19000")
+            self.assertTrue(data_std["items"][0].get("exact_link_match"))
+            self.assertEqual({i["id"] for i in data_std["items"]}, {"19000", "19000_US"})
+
+            # 3. SteamDB / ProtonDB / steam:// / 分享文字夾帶 URL 命中 1094720 Clive 'N' Wrench
+            for query_str in (
+                "https://steamdb.info/app/1094720/subs/",
+                "protondb.com/app/1094720",
+                "steam://store/1094720",
+                "推薦好玩遊戲 https://store.steampowered.com/agecheck/app/1094720/Clive_N_Wrench/ 快買！",
+                "https://gg.deals/game/clive-n-wrench/",
+                "https://isthereanydeal.com/game/clive-n-wrench/info/",
+            ):
+                st_c, data_c = api_get("/api/games?" + urlencode({"q": query_str}))
+                self.assertEqual(st_c, 200, f"查詢失敗：{query_str}")
+                self.assertIn(
+                    "1094720",
+                    [i["id"] for i in data_c["items"]],
+                    f"{query_str} 應命中 1094720 Clive 'N' Wrench",
+                )
+
+            # 4. 快捷 ?app= 與 ?link= 參數直達
+            st_app, data_app = api_get("/api/games?app=19000")
+            self.assertEqual(st_app, 200)
+            self.assertEqual({i["id"] for i in data_app["items"]}, {"19000", "19000_US"})
+
+            st_lnk, data_lnk = api_get(
+                "/api/games?" + urlencode({"link": "https://steamdb.info/app/1094720/subs/"})
+            )
+            self.assertEqual(st_lnk, 200)
+            self.assertEqual([i["id"] for i in data_lnk["items"]], ["1094720"])
+
+            # 5. 不存在 AppID 附真實 slug 自動退回關鍵字搜尋
+            st_fb, data_fb = api_get(
+                "/api/games?"
+                + urlencode({"q": "https://store.steampowered.com/app/88888888/Clive_N_Wrench/"})
+            )
+            self.assertEqual(st_fb, 200)
+            self.assertIn("1094720", [i["id"] for i in data_fb["items"]])
+            self.assertTrue(data_fb["parsed_link"]["fallback_used"])
+
+            # 6. SQL 注入與危險協定安全防禦（不報 500、不洩漏全庫）
+            for evil_q in (
+                "ig:19000' OR 1=1--",
+                "https://www.indiegala.com/store/game/x/19000' UNION SELECT * FROM games--",
+                "javascript:alert(1)",
+                "data:text/html,<script>alert(1)</script>",
+            ):
+                st_e, data_e = api_get("/api/games?" + urlencode({"q": evil_q}))
+                self.assertEqual(st_e, 200)
+                self.assertEqual(data_e["total"], 0, f"惡意輸入不應命中商品：{evil_q}")
+
+            # 7. db.pick_lucky_game 與 db.iter_export_rows 同樣整合連結解析
+            conn = db.get_connection(REAL_DB_PATH)
+            try:
+                lucky = db.pick_lucky_game(conn, q="https://steamdb.info/app/1094720/subs/")
+                self.assertIsNotNone(lucky)
+                self.assertEqual(lucky["picked"]["id"], "1094720")
+
+                exported = list(db.iter_export_rows(conn, q="https://www.indiegala.com/store/game/silent-hill-homecoming/19000"))
+                self.assertEqual(len(exported), 2)
+                self.assertEqual(exported[0]["id"], "19000")
+                self.assertTrue(exported[0].get("exact_link_match"))
+            finally:
+                conn.close()
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            thread.join(timeout=5)
+
+    def test_html_css_perf_mode_and_paste_link_compliance(self) -> None:
+        """驗證貼連結查價與性能模式的 HTML 元件、純 SVG 圖示、CSS 降載規則與合規紅線。"""
+        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        html_clean = re.sub(r"<!--.*?-->", "", html, flags=re.DOTALL)
+        css = (STATIC_DIR / "style.css").read_text(encoding="utf-8")
+        css_clean = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+
+        # HTML 必要純 SVG 圖示與元件
+        for token in (
+            'id="ig-icon-link"',
+            'id="ig-icon-bolt"',
+            'id="perf-mode-btn"',
+            'id="search-input-wrap"',
+            'id="search-leading-icon-use"',
+            'data-i18n="topbar.perfMode"',
+            'data-i18n-tip="topbar.perfModeTip"',
+            'data-i18n="shortcuts.pasteLinkDesc"',
+            'data-i18n="shortcuts.perfModeDesc"',
+        ):
+            self.assertIn(token, html_clean, f"index.html 缺少必要標記：{token}")
+
+        perf_btn_m = re.search(r'<button\b[^>]*\bid=["\']perf-mode-btn["\'][^>]*>', html_clean)
+        self.assertIsNotNone(perf_btn_m)
+        self.assertIn('aria-pressed="false"', perf_btn_m.group(0))
+        self.assertIn("data-tip=", perf_btn_m.group(0))
+
+        # CSS 性能模式深度降載與貼連結視覺規則
+        for css_token in (
+            ':root[data-perf="low"]',
+            "backdrop-filter: none !important",
+            "-webkit-backdrop-filter: none !important",
+            "content-visibility: auto",
+            "contain-intrinsic-size: auto 66px",
+            ".btn-perf-mode",
+            ".btn-fx-toggle.is-perf-suppressed",
+            ".badge-exact-link",
+            ".active-chip-link",
+            ".empty-rescue-card",
+        ):
+            self.assertIn(css_token, css_clean, f"style.css 缺少必要規則：{css_token}")
+
+    def test_node_vm_paste_link_parity_rescue_global_paste_and_perf_mode(self) -> None:
+        """透過 Node VM 驗證前後端連結解析 100% 一致、靜態模式查價/置頂/隱藏救援、全域貼上防誤觸與性能模式。"""
+        import db  # noqa: PLC0415
+
+        cases_for_js = [raw for raw, _ in self.LINK_PARITY_CASES]
+        expected_from_py = []
+        for raw, _ in self.LINK_PARITY_CASES:
+            res = db.parse_game_link_query(raw)
+            if res is None:
+                expected_from_py.append(None)
+            else:
+                expected_from_py.append(
+                    {
+                        "source": res["source"],
+                        "sourceLabel": res["source_label"],
+                        "mode": res["mode"],
+                        "gameId": res["game_id"],
+                        "steamAppId": res["steam_appid"],
+                        "fallbackKeywords": res["fallback_keywords"],
+                        "canonicalQuery": res["canonical_query"],
+                    }
+                )
+
+        node_script = r"""
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const staticDir = process.argv[2];
+const testInputs = JSON.parse(process.argv[3]);
+
+const storage = new Map();
+globalThis.localStorage = {
+  getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+  setItem: (k, v) => storage.set(k, String(v)),
+  removeItem: (k) => storage.delete(k),
+};
+
+class MiniClassList {
+  constructor() { this.set = new Set(); }
+  add(...cs) { cs.forEach((c) => c && this.set.add(c)); }
+  remove(...cs) { cs.forEach((c) => this.set.delete(c)); }
+  toggle(c, force) {
+    if (force === undefined) {
+      if (this.set.has(c)) { this.set.delete(c); return false; }
+      this.set.add(c); return true;
+    }
+    if (force) this.set.add(c); else this.set.delete(c);
+    return Boolean(force);
+  }
+  contains(c) { return this.set.has(c); }
+}
+
+function makeFakeBtn(id) {
+  const attrs = new Map();
+  return {
+    id,
+    tagName: 'BUTTON',
+    classList: new MiniClassList(),
+    setAttribute(k, v) { attrs.set(k, String(v)); },
+    getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+    addEventListener() {},
+  };
+}
+
+const perfBtn = makeFakeBtn('perf-mode-btn');
+const fxBtn = makeFakeBtn('fx-toggle-btn');
+const docEl = { dataset: {}, lang: 'zh-Hant', classList: new MiniClassList() };
+const bodyEl = { classList: new MiniClassList(), append() {} };
+
+globalThis.window = {
+  innerWidth: 1280,
+  innerHeight: 800,
+  localStorage: globalThis.localStorage,
+  location: { hostname: 'superboy234.github.io', origin: 'https://superboy234.github.io', search: '' },
+  matchMedia: () => ({ matches: false, addEventListener() {} }),
+  addEventListener() {},
+  removeEventListener() {},
+};
+globalThis.requestAnimationFrame = (cb) => cb();
+globalThis.document = {
+  documentElement: docEl,
+  body: bodyEl,
+  activeElement: null,
+  getElementById: (id) => (id === 'perf-mode-btn' ? perfBtn : id === 'fx-toggle-btn' ? fxBtn : null),
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  createElement: () => ({ classList: new MiniClassList(), style: {}, setAttribute() {}, append() {}, addEventListener() {} }),
+  createElementNS: () => ({ classList: new MiniClassList(), style: {}, setAttribute() {}, append() {}, addEventListener() {} }),
+  createDocumentFragment: () => ({ append() {} }),
+  addEventListener() {},
+  removeEventListener() {},
+};
+
+globalThis.__IG_TEST_MODE__ = true;
+await import(pathToFileURL(path.join(staticDir, 'app.js')).href);
+const eng = globalThis.__IG_STATIC_ENGINE__;
+
+// 1. 驗證前後端 parsePastedGameLink 100% 規則一致
+const parsedFromJs = testInputs.map((raw) => {
+  const p = eng.parsePastedGameLink(raw);
+  if (!p) return null;
+  return {
+    source: p.source,
+    sourceLabel: p.sourceLabel,
+    mode: p.mode,
+    gameId: p.gameId,
+    steamAppId: p.steamAppId,
+    fallbackKeywords: p.fallbackKeywords,
+    canonicalQuery: p.canonicalQuery,
+  };
+});
+
+// 2. 建立模擬靜態資料包測試精準查價、置頂、退回與隱藏救援計數
+const catalogPayload = {
+  v: 1,
+  meta: { total_games: 4, on_sale_games: 2, multi_currency_games: 4, total_prices: 8, twd_rate: 32.0 },
+  currencies: [
+    { currency: 'USD', name_zh: '美元', usd_rate: 1.0, symbol: '$', decimals: 2, country_codes: ['US'], tier: 'major', default_selected: true, is_anomaly_fx: false },
+    { currency: 'UAH', name_zh: '烏克蘭', usd_rate: 40.0, symbol: '₴', decimals: 2, country_codes: ['UA'], tier: 'major', default_selected: true, is_anomaly_fx: false },
+  ],
+  categories: [],
+  tag_names: {},
+  cur_list: ['UAH', 'USD'],
+  games: [
+    // 19000_US 刻意排在 19000 前面（較低 ratio），驗證貼 ig:19000 時能把 19000 置頂！
+    ['19000_US', 'Silent Hill Homecoming', '', 'KONAMI', 'Double Helix', 'silent-hill-homecoming/19000_US', '19000_US.jpg', 'Steam key', ['Windows'], 0, 'rss', 0, '', 39.99, 39.99, 0, null, null, 0, 10, 'US_SKU', 19000, 3500, 62, 5, '褒貶不一', [], 0, 400, 400, 10.0, 0.25, 29.99, 10.0, 0, '2026-12-01', 0, 0, 'baseline', 0],
+    ['19000', 'Silent Hill Homecoming', '', 'KONAMI', 'Double Helix', 'silent-hill-homecoming/19000', '19000.jpg', 'Steam key', ['Windows'], 0, 'rss', 0, '', 39.99, 39.99, 0, 1190, 37.18, 1, 20, 'WORLDWIDE', 19000, 3500, 62, 5, '褒貶不一', [], 0, 600, 600, 15.0, 0.375, 24.99, 15.0, 0, '2026-12-01', 0, 0, 'baseline', 0],
+    ['1094720', "Clive 'N' Wrench", "Clive 'N' Wrench", 'Numskull', 'Dinosaur Bytes', 'clive-n-wrench/1094720', '1094720.jpg', 'Steam key', ['Windows'], 0, 'rss', 1, '2026-12-31', 29.99, 6.09, 79.7, 91, 2.84, 1, 30, 'WORLDWIDE', 1094720, 320, 88, 8, '極度好評', [], 0, 379, 76.97, 1.92, 0.315, 4.17, 1.92, 0, '2026-12-01', 0, 0, 'baseline', 0],
+    ['1062540_adult', 'PUZZLETIME: Lovely Girls', '', 'Adult Pub', 'Adult Dev', 'puzzletime-lovely-girls/1062540_adult', '1062540_adult.jpg', 'Steam key', ['Windows'], 0, 'rss', 1, '2026-12-31', 9.99, 4.99, 50, 150, 4.68, 1, 12, 'WORLDWIDE', 1062540, 120, 90, 8, '極度好評', [], 0, 120, 60, 1.5, 0.3, 3.49, 1.5, 0, '2026-12-01', 0, 0, 'baseline', 1],
+  ],
+};
+const pricesMajorPayload = { cur_list: ['UAH', 'USD'], prices: {} };
+eng.initStaticEngineFromPayloads(catalogPayload, pricesMajorPayload);
+
+const qSteam19000 = await eng.staticQueryGames({ q: 'https://store.steampowered.com/app/19000/Silent_Hill_Homecoming/' });
+const qIg19000 = await eng.staticQueryGames({ q: 'https://www.indiegala.com/store/game/silent-hill-homecoming/19000' });
+const qIg19000Us = await eng.staticQueryGames({ q: 'ig:19000_US' });
+const qAdultHidden = await eng.staticQueryGames({ q: 'https://steamdb.info/app/1062540/subs/', nsfw_mode: 'sfw' });
+const rescueAdultCount = await eng.countStaticHiddenLinkMatches('https://steamdb.info/app/1062540/subs/');
+const q19000Hidden = await eng.staticQueryGames({ q: 'steam:19000', on_sale: true });
+const rescue19000Count = await eng.countStaticHiddenLinkMatches('steam:19000');
+const qFallbackSlug = await eng.staticQueryGames({ q: 'https://store.steampowered.com/app/88888888/Clive_N_Wrench/' });
+
+// 3. 驗證全域 Ctrl+V 貼上（在輸入框內絕不誤觸；在頁面空白處攔截並帶入連結）
+let appliedLinks = [];
+let preventedCount = 0;
+let overlaysClosed = 0;
+const makePasteEvent = (text, target) => ({
+  target,
+  clipboardData: { getData: (t) => (t === 'text/plain' ? text : '') },
+  preventDefault() { preventedCount += 1; },
+});
+const pasteHooks = {
+  getActiveElement: () => ({ tagName: 'BODY' }),
+  closeOverlays: () => { overlaysClosed += 1; },
+  applyLink: (raw, parsed) => appliedLinks.push({ raw, canonical: parsed.canonicalQuery }),
+};
+const pasteInInput = eng.handleGlobalLinkPaste(
+  makePasteEvent('https://steamdb.info/app/19000/subs/', { tagName: 'INPUT' }),
+  pasteHooks
+);
+const pasteInTextarea = eng.handleGlobalLinkPaste(
+  makePasteEvent('https://steamdb.info/app/19000/subs/', { tagName: 'TEXTAREA' }),
+  pasteHooks
+);
+const pastePlainText = eng.handleGlobalLinkPaste(
+  makePasteEvent('just normal text', { tagName: 'BODY' }),
+  pasteHooks
+);
+const pasteEvilJs = eng.handleGlobalLinkPaste(
+  makePasteEvent('javascript:alert(1)', { tagName: 'BODY' }),
+  pasteHooks
+);
+const pasteValidOnBody = eng.handleGlobalLinkPaste(
+  makePasteEvent('https://steamdb.info/app/19000/subs/', { tagName: 'BODY' }),
+  pasteHooks
+);
+
+// 4. 驗證網址列分享直達參數解析
+const locChecks = {
+  app: eng.extractInitialQueryFromLocation('?app=19000'),
+  link: eng.extractInitialQueryFromLocation('?link=https%3A%2F%2Fsteamdb.info%2Fapp%2F1094720%2Fsubs%2F'),
+  q: eng.extractInitialQueryFromLocation('?q=Silent+Hill'),
+  badApp: eng.extractInitialQueryFromLocation('?app=abc'),
+  negApp: eng.extractInitialQueryFromLocation('?app=-9'),
+};
+
+// 5. 驗證性能模式切換（不覆寫原本 fxEnabled、P 鍵切換、持久化 ig_perf_mode_v1）
+eng.state.fxEnabled = true;
+eng.applyPerfMode(true, { persist: true, showToast: false });
+const perfOnSnap = {
+  perfAttr: docEl.dataset.perf || null,
+  fxAttr: docEl.dataset.fx || null,
+  fxEnabledKept: eng.state.fxEnabled,
+  storedPerf: globalThis.localStorage.getItem(eng.PERF_MODE_STORAGE_KEY),
+  perfAria: perfBtn.getAttribute('aria-pressed'),
+  fxSuppressedClass: fxBtn.classList.contains('is-perf-suppressed'),
+};
+
+eng.applyPerfMode(false, { persist: true, showToast: false });
+const perfOffSnap = {
+  perfAttr: docEl.dataset.perf || null,
+  fxAttr: docEl.dataset.fx || null,
+  fxEnabledKept: eng.state.fxEnabled,
+  storedPerf: globalThis.localStorage.getItem(eng.PERF_MODE_STORAGE_KEY),
+  perfAria: perfBtn.getAttribute('aria-pressed'),
+  fxSuppressedClass: fxBtn.classList.contains('is-perf-suppressed'),
+};
+
+// 原本 fxEnabled=false 時開關性能模式，關閉後應維持 false
+eng.state.fxEnabled = false;
+eng.applyPerfMode(true, { persist: false, showToast: false });
+eng.applyPerfMode(false, { persist: false, showToast: false });
+const perfRestoreFalseFx = {
+  fxEnabledKept: eng.state.fxEnabled,
+  fxAttr: docEl.dataset.fx || null,
+};
+
+// P 鍵快捷鍵派發與輸入框防誤觸
+let pToggleCount = 0;
+const pHooks = {
+  hasOpenDialog: () => false,
+  isWatchLaterOpen: () => false,
+  isShortcutsOpen: () => false,
+  hasOpenGlassSelect: () => false,
+  getActiveElement: () => ({ tagName: 'BODY' }),
+  togglePerfMode: () => { pToggleCount += 1; },
+};
+const pKeyAction = eng.handleGlobalShortcutKeydown({ key: 'p', target: { tagName: 'BODY' }, preventDefault() {} }, pHooks);
+const pKeyBlockedInInput = eng.handleGlobalShortcutKeydown({ key: 'p', target: { tagName: 'INPUT' }, preventDefault() {} }, pHooks);
+
+// 6. 驗證 4 語系全部新增 key 非空且對稱
+const requiredNewKeys = [
+  'topbar.perfMode', 'topbar.perfModeTip', 'topbar.fxSuppressedTip',
+  'controls.searchTip', 'shortcuts.pasteLinkDesc', 'shortcuts.perfModeDesc',
+  'shortcuts.toastPerfOn', 'shortcuts.toastPerfOff', 'shortcuts.toastPerfExitForFx',
+  'link.chipApp', 'link.chipIg', 'link.chipSlug',
+  'link.toastApp', 'link.toastIg', 'link.toastSlug',
+  'link.exactBadge', 'link.exactBadgeTip',
+  'link.hiddenTitle', 'link.hiddenDesc', 'link.hiddenClearBtn', 'link.hiddenClearedToast', 'link.notFound',
+];
+const missingI18n = {};
+for (const lang of eng.i18n.SUPPORTED_LANGS) {
+  const dict = eng.i18n.MESSAGES[lang];
+  missingI18n[lang] = requiredNewKeys.filter((k) => !dict[k] || !String(dict[k]).trim());
+}
+
+process.stdout.write(JSON.stringify({
+  parsedFromJs,
+  qSteam19000Ids: qSteam19000.items.map((x) => x.id),
+  qIg19000First: qIg19000.items[0] ? { id: qIg19000.items[0].id, exact: Boolean(qIg19000.items[0].exact_link_match) } : null,
+  qIg19000All: qIg19000.items.map((x) => x.id),
+  qIg19000UsFirst: qIg19000Us.items[0] ? { id: qIg19000Us.items[0].id, exact: Boolean(qIg19000Us.items[0].exact_link_match) } : null,
+  qAdultHiddenTotal: qAdultHidden.total,
+  rescueAdultCount,
+  q19000HiddenTotal: q19000Hidden.total,
+  rescue19000Count,
+  qFallbackSlugIds: qFallbackSlug.items.map((x) => x.id),
+  qFallbackUsed: Boolean(qFallbackSlug.parsed_link?.fallback_used),
+  pasteInInput,
+  pasteInTextarea,
+  pastePlainText,
+  pasteEvilJs,
+  pasteValidOnBody: pasteValidOnBody ? { source: pasteValidOnBody.source, steamAppId: pasteValidOnBody.steamAppId } : null,
+  appliedLinks,
+  preventedCount,
+  overlaysClosed,
+  locChecks,
+  perfOnSnap,
+  perfOffSnap,
+  perfRestoreFalseFx,
+  pKeyAction,
+  pKeyBlockedInInput,
+  pToggleCount,
+  missingI18n,
+}));
+"""
+        with tempfile.TemporaryDirectory(prefix="ig_paste_perf_") as tmp:
+            runner = Path(tmp) / "verify_paste_perf.mjs"
+            runner.write_text(node_script, encoding="utf-8")
+            proc = subprocess.run(
+                ["node", str(runner), str(STATIC_DIR), json.dumps(cases_for_js)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=15,
+            )
+            self.assertEqual(proc.returncode, 0, f"Node VM 貼連結/性能模式驗證失敗：\n{proc.stderr}")
+            out = json.loads(proc.stdout)
+
+            # 1. 前後端 39 組案例逐欄位 100% 一致
+            self.assertEqual(len(out["parsedFromJs"]), len(expected_from_py))
+            for idx, (raw, js_res, py_res) in enumerate(
+                zip(cases_for_js, out["parsedFromJs"], expected_from_py, strict=True)
+            ):
+                self.assertEqual(
+                    js_res,
+                    py_res,
+                    f"第 {idx} 筆前後端解析不一致：{raw!r}\nJS={js_res!r}\nPY={py_res!r}",
+                )
+
+            # 2. 靜態查詢精準匹配、確切 SKU 置頂、隱藏救援計數與 slug 退回
+            self.assertEqual(set(out["qSteam19000Ids"]), {"19000", "19000_US"})
+            self.assertEqual(out["qIg19000First"], {"id": "19000", "exact": True})
+            self.assertEqual(set(out["qIg19000All"]), {"19000", "19000_US"})
+            self.assertEqual(out["qIg19000UsFirst"], {"id": "19000_US", "exact": True})
+            self.assertEqual(out["qAdultHiddenTotal"], 0)
+            self.assertEqual(out["rescueAdultCount"], 1)
+            self.assertEqual(out["q19000HiddenTotal"], 0)
+            self.assertEqual(out["rescue19000Count"], 2)
+            self.assertEqual(out["qFallbackSlugIds"], ["1094720"])
+            self.assertTrue(out["qFallbackUsed"])
+
+            # 3. 全域貼上防誤觸與正確攔截
+            self.assertIsNone(out["pasteInInput"])
+            self.assertIsNone(out["pasteInTextarea"])
+            self.assertIsNone(out["pastePlainText"])
+            self.assertIsNone(out["pasteEvilJs"])
+            self.assertEqual(out["pasteValidOnBody"], {"source": "steamdb", "steamAppId": 19000})
+            self.assertEqual(out["preventedCount"], 1)
+            self.assertEqual(out["overlaysClosed"], 1)
+            self.assertEqual(len(out["appliedLinks"]), 1)
+
+            # 4. 網址列參數直達
+            self.assertEqual(out["locChecks"]["app"], "steam:19000")
+            self.assertEqual(out["locChecks"]["link"], "https://steamdb.info/app/1094720/subs/")
+            self.assertEqual(out["locChecks"]["q"], "Silent Hill")
+            self.assertEqual(out["locChecks"]["badApp"], "")
+            self.assertEqual(out["locChecks"]["negApp"], "")
+
+            # 5. 性能模式與原 fxEnabled 無損還原 + P 鍵快捷鍵
+            self.assertEqual(
+                out["perfOnSnap"],
+                {
+                    "perfAttr": "low",
+                    "fxAttr": "off",
+                    "fxEnabledKept": True,
+                    "storedPerf": "1",
+                    "perfAria": "true",
+                    "fxSuppressedClass": True,
+                },
+            )
+            self.assertEqual(
+                out["perfOffSnap"],
+                {
+                    "perfAttr": None,
+                    "fxAttr": "on",
+                    "fxEnabledKept": True,
+                    "storedPerf": "0",
+                    "perfAria": "false",
+                    "fxSuppressedClass": False,
+                },
+            )
+            self.assertEqual(out["perfRestoreFalseFx"], {"fxEnabledKept": False, "fxAttr": "off"})
+            self.assertEqual(out["pKeyAction"], "toggle-perf-mode")
+            self.assertIsNone(out["pKeyBlockedInInput"])
+            self.assertEqual(out["pToggleCount"], 1)
+
+            # 6. 4 語系全部新增 key 無缺失
+            for lang, missing in out["missingI18n"].items():
+                self.assertEqual(missing, [], f"{lang} 缺少新增 i18n keys：{missing}")
+
+
+class TestContribDbPipeline(unittest.TestCase):
+    """驗證 contrib_db.py 雙格式導出、防投毒校驗、唯讀 inspect/dry-run、原子 merge 重算與 fetch_data 整合。"""
+
+    def _build_synthetic_db(self, tmp_dir: Path) -> Path:
+        return _build_temp_db_via_fetch_data(
+            tmp_dir,
+            SYNTHETIC_RSS_XML,
+            SAMPLE_FX_DATA,
+            steam_meta=SAMPLE_STEAM_META,
+            steam_tags=SAMPLE_STEAM_TAGS,
+            catalog_snapshots=SAMPLE_CATALOG_SNAPSHOTS,
+        )
+
+    @staticmethod
+    def _make_custom_pack_payload(
+        games: dict[str, dict[str, Any]],
+        *,
+        exported_at: str = "2026-12-02T12:00:00Z",
+        note: str = "unit-test",
+    ) -> dict[str, Any]:
+        import contrib_db  # noqa: PLC0415
+
+        return contrib_db._build_pack_payload(
+            games,
+            source="catalog_ajax",
+            contributor_note=note,
+            exported_at=exported_at,
+        )
+
+    def test_dual_format_export_hash_parity_region_json_and_scan_mock(self) -> None:
+        """1. 驗證 .igpack.json.gz / .igpack.json / .db 三格式同 SHA-256、脫敏相對路徑、region_json 與 scan mock。"""
+        from unittest import mock  # noqa: PLC0415
+        import contrib_db  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory(prefix="ig_contrib_exp_") as tmp:
+            tmp_dir = Path(tmp)
+            src_db = self._build_synthetic_db(tmp_dir)
+
+            out_gz = tmp_dir / "pack.igpack.json.gz"
+            out_json = tmp_dir / "pack.igpack.json"
+            out_db = tmp_dir / "pack.db"
+
+            r_gz = contrib_db.export_contribution(out_gz, from_db=src_db, currencies=["TWD"], catalog_only=True)
+            r_json = contrib_db.export_contribution(out_json, from_db=src_db, currencies=["TWD"], catalog_only=True)
+            r_db = contrib_db.export_contribution(out_db, from_db=src_db, currencies=["TWD"], catalog_only=True)
+
+            # 三格式 SHA-256 必須完全一致且皆通過 validate
+            self.assertEqual(r_gz["sha256"], r_json["sha256"])
+            self.assertEqual(r_gz["sha256"], r_db["sha256"])
+            self.assertEqual(r_gz["game_count"], 1)  # 1113000_m
+            for fpath in (out_gz, out_json, out_db):
+                vres = contrib_db.validate_contrib_file(fpath)
+                self.assertTrue(vres.ok, f"導出檔未通過校驗 ({fpath}): {vres.errors}")
+                self.assertIsNotNone(vres.payload)
+                g_entry = vres.payload["games"]["1113000_m"]
+                self.assertTrue(
+                    str(g_entry["link"]).startswith("/store/game/"),
+                    f"link 應脫敏為相對路徑，實際：{g_entry['link']!r}",
+                )
+
+            # from_region_json 與 mock scan_current_region
+            snap_file = tmp_dir / "TW_TWD.json"
+            snap_file.write_text(json.dumps(SAMPLE_CATALOG_SNAPSHOTS[0], ensure_ascii=False), encoding="utf-8")
+            out_reg = tmp_dir / "from_region.igpack.json.gz"
+            r_reg = contrib_db.export_contribution(
+                out_reg,
+                from_region_json=snap_file,
+                catalog_only=True,
+                reference_db=src_db,
+            )
+            self.assertEqual(r_reg["game_count"], 1)
+            self.assertTrue(contrib_db.validate_contrib_file(out_reg).ok)
+
+            import catalog_sync  # noqa: PLC0415
+
+            def fake_sync(*, out_dir: Path, workers: int = 6, max_pages: int | None = None) -> Path:
+                p = Path(out_dir) / "TW_TWD.json"
+                p.write_text(json.dumps(SAMPLE_CATALOG_SNAPSHOTS[0], ensure_ascii=False), encoding="utf-8")
+                return p
+
+            out_scan = tmp_dir / "from_scan.db"
+            with mock.patch.object(catalog_sync, "sync_catalog_region", side_effect=fake_sync):
+                r_scan = contrib_db.export_contribution(
+                    out_scan,
+                    scan_current_region=True,
+                    catalog_only=True,
+                    reference_db=src_db,
+                )
+            self.assertEqual(r_scan["game_count"], 1)
+            self.assertTrue(contrib_db.validate_contrib_file(out_scan).ok)
+
+    def test_validate_security_poisoning_matrix_and_cli_allow_empty(self) -> None:
+        """2. 驗證防投毒／防竄改／防 SQLite TRIGGER／防 PII 矩陣與 validate contrib --allow-empty。"""
+        import copy  # noqa: PLC0415
+        import sqlite3  # noqa: PLC0415
+        import contrib_db  # noqa: PLC0415
+
+        # 專案 repo 內 contrib/ 應安全通過 validate --allow-empty
+        proc = subprocess.run(
+            [sys.executable, str(PROJECT_ROOT / "contrib_db.py"), "validate", str(PROJECT_ROOT / "contrib"), "--allow-empty"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=15,
+        )
+        self.assertEqual(proc.returncode, 0, f"validate contrib --allow-empty 應回傳 0：\n{proc.stderr}\n{proc.stdout}")
+
+        base_games = {
+            "1113000_m": {
+                "id": "1113000_m",
+                "title": "Persona 4 Golden",
+                "slug": "persona-4-golden",
+                "link": "/store/game/persona-4-golden/1113000_m",
+                "image_url": "https://www.indiegalacdn.com/store-img_game/games/medium/1113000_m.jpg",
+                "drm": "Steam key",
+                "platforms": "W",
+                "is_dlc": False,
+                "is_nsfw": False,
+                "data_source": "catalog",
+                "prices": {
+                    "UAH": {
+                        "base": 500.0,
+                        "final": 300.0,
+                        "discount_pct": 40.0,
+                        "on_sale": True,
+                        "stock_available": True,
+                        "region_blocked": False,
+                    }
+                },
+            }
+        }
+        good_payload = self._make_custom_pack_payload(base_games)
+
+        with tempfile.TemporaryDirectory(prefix="ig_contrib_sec_") as tmp:
+            tmp_dir = Path(tmp)
+            good_json = tmp_dir / "good.igpack.json"
+            contrib_db.write_contrib_pack(good_payload, good_json, compress=False)
+            self.assertTrue(contrib_db.validate_contrib_file(good_json).ok)
+
+            def check_bad_json(name: str, mutate_fn) -> None:
+                bad = copy.deepcopy(good_payload)
+                mutate_fn(bad)
+                p = tmp_dir / f"{name}.igpack.json"
+                p.write_text(json.dumps(bad, ensure_ascii=False), encoding="utf-8")
+                vres = contrib_db.validate_contrib_file(p)
+                self.assertFalse(vres.ok, f"惡意樣本 {name} 應被 validate 拒絕")
+
+            # 竄改 sha256
+            check_bad_json("bad_sha", lambda d: d.__setitem__("sha256", "0" * 64))
+            # 負價
+            def mut_neg(d):
+                d["games"]["1113000_m"]["prices"]["UAH"]["final"] = -5.0
+                d["sha256"] = contrib_db.compute_games_sha256(d["games"])
+            check_bad_json("neg_price", mut_neg)
+            # 倒掛價 final > base
+            def mut_inv(d):
+                d["games"]["1113000_m"]["prices"]["UAH"]["final"] = 600.0
+                d["sha256"] = contrib_db.compute_games_sha256(d["games"])
+            check_bad_json("final_gt_base", mut_inv)
+            # 非白名單幣別
+            def mut_cur(d):
+                pr = d["games"]["1113000_m"]["prices"].pop("UAH")
+                d["games"]["1113000_m"]["prices"]["FAKE"] = pr
+                d["sha256"] = contrib_db.compute_games_sha256(d["games"])
+            check_bad_json("bad_currency", mut_cur)
+            # javascript: URL
+            def mut_js(d):
+                d["games"]["1113000_m"]["link"] = "javascript:alert(1)"
+                d["sha256"] = contrib_db.compute_games_sha256(d["games"])
+            check_bad_json("js_link", mut_js)
+            # 惡意外連圖床
+            def mut_img(d):
+                d["games"]["1113000_m"]["image_url"] = "https://evil.example.com/x.jpg"
+                d["sha256"] = contrib_db.compute_games_sha256(d["games"])
+            check_bad_json("evil_img", mut_img)
+            # 含 Windows 本機路徑與信箱 PII
+            check_bad_json("win_path_pii", lambda d: d.__setitem__("contributor_note", r"from C:\Users\alice\Desktop"))
+            check_bad_json("email_pii", lambda d: d.__setitem__("contributor_note", "contact bob@gmail.com"))
+
+            # SQLite 竄改標題未重算 SHA-256 與惡意 TRIGGER
+            bad_db_tamper = tmp_dir / "tamper.db"
+            contrib_db.write_contrib_sqlite(good_payload, bad_db_tamper)
+            self.assertTrue(contrib_db.validate_contrib_file(bad_db_tamper).ok)
+            c1 = sqlite3.connect(bad_db_tamper)
+            c1.execute("UPDATE games SET title = 'Hacked Title' WHERE id = '1113000_m'")
+            c1.commit()
+            c1.close()
+            self.assertFalse(contrib_db.validate_contrib_file(bad_db_tamper).ok)
+
+            bad_db_trigger = tmp_dir / "trigger.db"
+            contrib_db.write_contrib_sqlite(good_payload, bad_db_trigger)
+            c2 = sqlite3.connect(bad_db_trigger)
+            c2.execute(
+                "CREATE TRIGGER evil_trig AFTER INSERT ON games BEGIN SELECT 1; END;"
+            )
+            c2.commit()
+            c2.close()
+            self.assertFalse(contrib_db.validate_contrib_file(bad_db_trigger).ok)
+
+    def test_inspect_dry_run_merge_recompute_conflicts_idempotency_and_fetch_integration(self) -> None:
+        """3-5. 驗證 inspect、dry-run 0 byte 變更、smart/keep-existing/prefer-contrib、重算、冪等、原子批拒與 fetch_data 整合。"""
+        import hashlib  # noqa: PLC0415
+        import contrib_db  # noqa: PLC0415
+        import db  # noqa: PLC0415
+        import fetch_data  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory(prefix="ig_contrib_merge_") as tmp:
+            tmp_dir = Path(tmp)
+            target_db = self._build_synthetic_db(tmp_dir)
+
+            # 構造測試貢獻包（同時存成 .db 與 .igpack.json.gz）：
+            # - 1113000_m (catalog): 補 UAH 225 (≈$5.00，比原本 TWD 354 ≈ $10.74 更低!) + 干擾項 RUB 10 / IRR 100 / 無庫存 ARS 5
+            # - 1094720 (rss): 企圖把既有 USD 覆蓋為 0.01 (smart 應保護!) + 補齊原缺 TRY 150
+            # - 9999888_contrib (新一般遊戲) + 9999777_adult (新成人 DLC)
+            pack_games = {
+                "1113000_m": {
+                    "id": "1113000_m",
+                    "title": "Persona 4 Golden",
+                    "slug": "persona-4-golden",
+                    "link": "/store/game/persona-4-golden/1113000_m",
+                    "image_url": "https://www.indiegalacdn.com/store-img_game/games/medium/1113000_m.jpg",
+                    "drm": "Steam key",
+                    "platforms": "W",
+                    "is_dlc": False,
+                    "is_nsfw": False,
+                    "data_source": "catalog",
+                    "prices": {
+                        "UAH": {"base": 450.0, "final": 225.0, "discount_pct": 50.0, "on_sale": True, "stock_available": True, "region_blocked": False},
+                        "RUB": {"base": 100.0, "final": 10.0, "discount_pct": 90.0, "on_sale": True, "stock_available": True, "region_blocked": False},
+                        "IRR": {"base": 1000.0, "final": 100.0, "discount_pct": 90.0, "on_sale": True, "stock_available": True, "region_blocked": False},
+                        "ARS": {"base": 50.0, "final": 5.0, "discount_pct": 90.0, "on_sale": True, "stock_available": False, "region_blocked": True},
+                    },
+                },
+                "1094720": {
+                    "id": "1094720",
+                    "title": "Clive 'N' Wrench",
+                    "slug": "clive-n-wrench",
+                    "link": "/store/game/clive-n-wrench/1094720",
+                    "image_url": "https://www.indiegalacdn.com/store-img_game/games/medium/1094720.jpg",
+                    "drm": "Steam key",
+                    "platforms": "W",
+                    "is_dlc": False,
+                    "is_nsfw": False,
+                    "data_source": "catalog",
+                    "prices": {
+                        "USD": {"base": 29.99, "final": 0.01, "discount_pct": 99.97, "on_sale": True, "stock_available": True, "region_blocked": False},
+                        "TRY": {"base": 300.0, "final": 150.0, "discount_pct": 50.0, "on_sale": True, "stock_available": True, "region_blocked": False},
+                    },
+                },
+                "9999888_contrib": {
+                    "id": "9999888_contrib",
+                    "title": "Community Horizon Quest",
+                    "slug": "community-horizon-quest",
+                    "link": "/store/game/community-horizon-quest/9999888_contrib",
+                    "image_url": "https://www.indiegalacdn.com/store-img_game/games/medium/9999888_contrib.jpg",
+                    "drm": "Steam key",
+                    "platforms": "W",
+                    "is_dlc": False,
+                    "is_nsfw": False,
+                    "data_source": "contrib",
+                    "prices": {
+                        "USD": {"base": 20.0, "final": 10.0, "discount_pct": 50.0, "on_sale": True, "stock_available": True, "region_blocked": False},
+                        "UAH": {"base": 400.0, "final": 180.0, "discount_pct": 55.0, "on_sale": True, "stock_available": True, "region_blocked": False},
+                    },
+                },
+                "9999777_adult": {
+                    "id": "9999777_adult",
+                    "title": "Midnight Visual Pack",
+                    "slug": "midnight-visual-pack",
+                    "link": "/store/game/midnight-visual-pack/9999777_adult",
+                    "image_url": "https://www.indiegalacdn.com/store-img_game/games/medium/9999777_adult.jpg",
+                    "drm": "Steam key",
+                    "platforms": "W",
+                    "is_dlc": True,
+                    "is_nsfw": True,
+                    "data_source": "contrib",
+                    "prices": {
+                        "USD": {"base": 15.0, "final": 7.5, "discount_pct": 50.0, "on_sale": True, "stock_available": True, "region_blocked": False},
+                    },
+                },
+            }
+            payload_t1 = self._make_custom_pack_payload(pack_games, exported_at="2026-12-02T10:00:00Z")
+            pack_db = tmp_dir / "contrib_t1.db"
+            pack_gz = tmp_dir / "contrib_t1.igpack.json.gz"
+            contrib_db.write_contrib_sqlite(payload_t1, pack_db)
+            contrib_db.write_contrib_pack(payload_t1, pack_gz, compress=True)
+
+            # inspect 唯讀預覽
+            insp = contrib_db.inspect_contribution(pack_db, db_path=target_db)
+            self.assertTrue(insp["validated"])
+            self.assertEqual(insp["game_count"], 4)
+            self.assertEqual(insp["db_preview"]["new_games"], 2)
+
+            # dry-run 前後 DB 檔案 SHA-256 必須 0 byte 變動
+            before_sha = hashlib.sha256(target_db.read_bytes()).hexdigest()
+            dry_res = contrib_db.merge_contributions([pack_db], db_path=target_db, conflict="smart", dry_run=True)
+            after_dry_sha = hashlib.sha256(target_db.read_bytes()).hexdigest()
+            self.assertEqual(before_sha, after_dry_sha, "--dry-run 不可改動主庫任何位元組")
+            self.assertTrue(dry_res["dry_run"])
+            self.assertEqual(dry_res["games_added"], 2)
+
+            # 混合含非法檔案之目錄必須前置整批拒絕，目標庫 0 byte 變動
+            mixed_dir = tmp_dir / "mixed_bad"
+            mixed_dir.mkdir()
+            (mixed_dir / "bad.igpack.json").write_text('{"invalid": true}', encoding="utf-8")
+            contrib_db.write_contrib_pack(payload_t1, mixed_dir / "ok.igpack.json.gz", compress=True)
+            with self.assertRaises(ValueError):
+                contrib_db.merge_contributions([mixed_dir], db_path=target_db, conflict="smart")
+            self.assertEqual(before_sha, hashlib.sha256(target_db.read_bytes()).hexdigest())
+
+            # 正式 smart 拼入 .db
+            m1 = contrib_db.merge_contributions([pack_db], db_path=target_db, conflict="smart")
+            self.assertEqual(m1["games_added"], 2)
+            self.assertGreaterEqual(m1["prices_skipped_rss"], 1)
+
+            conn = db.get_connection(target_db)
+            try:
+                p4g = db.get_game_detail(conn, "1113000_m")
+                self.assertEqual(p4g["best_major_currency"], "UAH")
+                self.assertAlmostEqual(float(p4g["best_major_local"]), 225.0, places=2)
+                self.assertGreaterEqual(int(p4g["currency_count"]), 4)
+
+                # RSS 遊戲 1094720 原有 USD=6.09 應受保護，且缺漏 TRY=150 已補齊
+                clive = db.get_game_detail(conn, "1094720")
+                self.assertAlmostEqual(float(clive["usd_final"]), 6.09, places=2)
+                clive_prices = {p["currency"]: p for p in clive["prices"]}
+                self.assertIn("TRY", clive_prices)
+                self.assertAlmostEqual(float(clive_prices["TRY"]["final_price"]), 150.0, places=2)
+
+                # 新遊戲進 games_fts 秒搜命中；成人 DLC 自動標記 is_nsfw=True & is_dlc=True
+                fts_hit = db.query_games(conn, q="Community Horizon Quest")
+                self.assertEqual([i["id"] for i in fts_hit["items"]], ["9999888_contrib"])
+                adult_item = db.get_game_detail(conn, "9999777_adult")
+                self.assertTrue(adult_item["is_nsfw"])
+                self.assertTrue(adult_item["is_dlc"])
+
+                # meta 統計與實表計數一致
+                meta_raw = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM meta")}
+                actual_games = int(conn.execute("SELECT COUNT(*) FROM games").fetchone()[0])
+                self.assertEqual(int(meta_raw["total_games"]), actual_games)
+                self.assertEqual(int(meta_raw["contrib_packs_merged"]), 1)
+            finally:
+                conn.close()
+
+            # 冪等重跑同資料 .igpack.json.gz：0 寫入、contrib_packs_merged 維持 1
+            m_idem = contrib_db.merge_contributions([pack_gz], db_path=target_db, conflict="smart")
+            self.assertEqual(m_idem["games_added"], 0)
+            self.assertEqual(m_idem["prices_added"], 0)
+            self.assertEqual(m_idem["prices_updated"], 0)
+
+            # 較舊時間戳略過；較新時間戳更新 1113000_m UAH 價
+            older_games = {
+                "1113000_m": {
+                    **pack_games["1113000_m"],
+                    "prices": {
+                        "UAH": {"base": 450.0, "final": 350.0, "discount_pct": 22.2, "on_sale": True, "stock_available": True, "region_blocked": False},
+                    },
+                }
+            }
+            older_pack = tmp_dir / "older.igpack.json.gz"
+            contrib_db.write_contrib_pack(
+                self._make_custom_pack_payload(older_games, exported_at="2026-12-01T00:00:00Z"),
+                older_pack,
+                compress=True,
+            )
+            m_old = contrib_db.merge_contributions([older_pack], db_path=target_db, conflict="smart")
+            self.assertEqual(m_old["prices_updated"], 0)
+            self.assertGreaterEqual(m_old["prices_skipped_older"], 1)
+
+            newer_games = {
+                "1113000_m": {
+                    **pack_games["1113000_m"],
+                    "prices": {
+                        "UAH": {"base": 450.0, "final": 180.0, "discount_pct": 60.0, "on_sale": True, "stock_available": True, "region_blocked": False},
+                    },
+                }
+            }
+            newer_pack = tmp_dir / "newer.igpack.json.gz"
+            contrib_db.write_contrib_pack(
+                self._make_custom_pack_payload(newer_games, exported_at="2026-12-03T00:00:00Z"),
+                newer_pack,
+                compress=True,
+            )
+            # keep-existing 永不覆蓋既有價格
+            m_keep = contrib_db.merge_contributions([newer_pack], db_path=target_db, conflict="keep-existing")
+            self.assertEqual(m_keep["prices_updated"], 0)
+            # smart（時間較新）成功更新
+            m_new = contrib_db.merge_contributions([newer_pack], db_path=target_db, conflict="smart")
+            self.assertEqual(m_new["prices_updated"], 1)
+
+            # prefer-contrib 允許覆蓋 RSS 既有價格
+            rss_override = {
+                "1094720": {
+                    **pack_games["1094720"],
+                    "prices": {
+                        "TRY": {"base": 300.0, "final": 120.0, "discount_pct": 60.0, "on_sale": True, "stock_available": True, "region_blocked": False},
+                    },
+                }
+            }
+            override_pack = tmp_dir / "override.igpack.json.gz"
+            contrib_db.write_contrib_pack(
+                self._make_custom_pack_payload(rss_override, exported_at="2026-12-03T01:00:00Z"),
+                override_pack,
+                compress=True,
+            )
+            m_pref = contrib_db.merge_contributions([override_pack], db_path=target_db, conflict="prefer-contrib")
+            self.assertEqual(m_pref["prices_updated"], 1)
+
+            # fetch_data.build_database(..., contrib_dir=...) 整合：空目錄零干擾、有包自動併入
+            raw_rss_dir = tmp_dir / "rss_int"
+            raw_rss_dir.mkdir()
+            xml_file = raw_rss_dir / "page_01.xml"
+            xml_file.write_text(SYNTHETIC_RSS_XML, encoding="utf-8")
+
+            empty_contrib = tmp_dir / "empty_contrib"
+            empty_contrib.mkdir()
+            (empty_contrib / "README.md").write_text("# empty\n", encoding="utf-8")
+            db_empty_c = tmp_dir / "db_empty_contrib.db"
+            fetch_data.build_database(
+                [xml_file],
+                SAMPLE_FX_DATA,
+                db_path=db_empty_c,
+                steam_meta=SAMPLE_STEAM_META,
+                steam_tags=SAMPLE_STEAM_TAGS,
+                catalog_snapshots=SAMPLE_CATALOG_SNAPSHOTS,
+                contrib_dir=empty_contrib,
+            )
+            c_empty = db.get_connection(db_empty_c)
+            try:
+                self.assertEqual(int(c_empty.execute("SELECT COUNT(*) FROM games").fetchone()[0]), 8)
+            finally:
+                c_empty.close()
+
+            full_contrib = tmp_dir / "full_contrib"
+            full_contrib.mkdir()
+            contrib_db.write_contrib_pack(payload_t1, full_contrib / "t1.igpack.json.gz", compress=True)
+            db_with_c = tmp_dir / "db_with_contrib.db"
+            fetch_data.build_database(
+                [xml_file],
+                SAMPLE_FX_DATA,
+                db_path=db_with_c,
+                steam_meta=SAMPLE_STEAM_META,
+                steam_tags=SAMPLE_STEAM_TAGS,
+                catalog_snapshots=SAMPLE_CATALOG_SNAPSHOTS,
+                contrib_dir=full_contrib,
+            )
+            c_with = db.get_connection(db_with_c)
+            try:
+                self.assertEqual(int(c_with.execute("SELECT COUNT(*) FROM games").fetchone()[0]), 10)
+                p4g_auto = db.get_game_detail(c_with, "1113000_m")
+                self.assertEqual(p4g_auto["best_major_currency"], "UAH")
+            finally:
+                c_with.close()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

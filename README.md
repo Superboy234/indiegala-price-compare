@@ -39,6 +39,9 @@
 
 ## 核心功能亮點
 
+- **直接貼上連結即時查價（全域 `Ctrl+V`）**：支援直接貼上 Steam（`store.steampowered.com/app/...`、`steamcommunity.com/app/...`、`steam://...`）、IndieGala（`indiegala.com/store/game/...`）、SteamDB、ProtonDB、SteamCharts、SteamGridDB、PCGamingWiki、GG.deals 與 IsThereAnyDeal 網址（含分享訊息內嵌 URL 與 `steam:<appid>` / `ig:<game_id>` 快捷前綴）；在頁面非輸入框區域直接按 `Ctrl+V` 即可一鍵解析查價，精準列出同款所有版本並高亮置頂確切 SKU，本機 API 與 GitHub Pages 靜態版雙模 100% 一致（嚴格協定／網域白名單防 XSS）。
+- **一鍵零毛玻璃極速性能模式（快捷鍵 `P`）**：於頂欄提供純 SVG 閃電切換鈕與快捷鍵 `P`，一鍵進入 `data-perf="low"` 深度省電降載模式——全面停用昂貴毛玻璃高斯模糊（`backdrop-filter: none` 改配清晰高對比實色與 1px 細邊框）、簡化多層陰影、停用背景幾何動畫、小雪白貓 rAF、水晶鼠標軌跡與點擊煙火粒子，並對表格列啟用 `content-visibility: auto`；設定獨立持久化於 `localStorage`（`ig_perf_mode_v1`），關閉時無損還原使用者原有特效偏好，讓筆電省電、核顯、老機器與遠端桌面（RDP）滿幀絲滑。
+- **社群區域價格貢獻與額外 DB 導出／拼入（`contrib_db.py`）**：針對官方 RSS 漏掉的 ~4,091 款批發目錄商品（如 Persona / SEGA / Capcom / Bandai 等），任何地區玩家皆可透過 [`contrib_db.py`](contrib_db.py) 導出全自動脫敏、附 SHA-256 完整性校驗的**輕量貢獻包（`.igpack.json.gz` / `.igpack.json`，適合 GitHub PR）**或**獨立精簡 SQLite 額外 DB（`.db` / `.sqlite`）**；支援 `export` / `validate` / `inspect` / `merge` 四大命令、`smart` 衝突策略（保護官方 RSS 價格並依 `exported_at` 優先較新資料）、交易原子重算衍生欄位與 FTS5，並與 `fetch_data.py`（`--contrib-dir` / `--no-contrib`）及 GitHub Actions CI 守門無縫整合（詳見 [`contrib/README.md`](contrib/README.md)）。
 - **4 語系零依賴多語言前端（i18n）**：內建零依賴 ES Module [`static/i18n.js`](static/i18n.js)，完整支援 **繁體中文（`zh-Hant`）／简体中文（`zh-Hans`）／English（`en`）／日本語（`ja`）** 四大語系；首次進入自動依瀏覽器 `navigator.languages` 判定語系，可於頂欄純 SVG 地球圖示下拉選單即時熱切換免重新整理並持久化至 `localStorage`（`ig_lang_v1`）。全面覆蓋全站介面、37 主力區國家／幣別名、50+ 熱門 Steam 分類標籤、Steam 評價等級、SVG 走勢圖讀數、Toast 與 CSV 標頭；切換至 English / 日本語時自動以遊戲英文原名為主標題。
 - **使用者本地地區（User Region）零隱私風險自動偵測與動態實價**：採 3 層純瀏覽器 0ms 偵測機制——(1) `localStorage`（`ig_user_region_v1`）手動選擇 → (2) 瀏覽器真實時區 `Intl.DateTimeFormat().resolvedOptions().timeZone`（內建 100+ IANA 時區對照，**絕不發送外部 IP 地理定位 API**）→ (3) 瀏覽器語系 locale 退回（保底 `US/USD`）。頂欄可隨時切換「自動偵測」或全部 37 主力區，右上角基準顯示幣別自動升級為 **`USD ↔ {使用者本地幣別}`**（支援全部 108 組即時匯率換算）；主表「當地實價」欄、「當地可售」快捷開關、Active Chips 與詳情彈窗 KPI／禁售警示同步隨地區動態聯動（靜態模式 O(1) 直查 `prices_major.json.gz` 與禁售名單；本機模式透過 `home_currency`/`home_country`/`home_only` 精準查詢且 100% 向後相容 `tw_only`）。
 - **全球 109 幣別精準跨區比價與匯率換算**：整合 `open.er-api.com` 即時美元匯率並交叉比對 `regionStockAvailable` 與 `notAvailableRegions`，自動過濾無庫存、禁售區與過期假折扣；內建 37 種主力 VPN 幣別分類，於 109 種幣別中預設排除 `RUB` 與 10 種異常／廢止匯率幣別，亦可自由勾選自訂 VPN 地區清單或切換 `USD ↔ 本地幣別` 基準顯示。
@@ -62,6 +65,7 @@ flowchart LR
     FX["open.er-api.com<br/>USD 即時匯率"] --> Fetch["fetch_data.py<br/>清洗、驗證與建庫"]
     RSS["IndieGala RSS<br/>109 幣別 / 庫存與禁售國"] --> Fetch
     Cat["catalog_sync.py<br/>全站商店目錄 (/games/ajax/all)"] --> Fetch
+    Contrib["contrib_db.py<br/>社群貢獻包 / 額外 DB (contrib/)"] --> Fetch
     Steam["steam_enrich.py<br/>Valve 免 Key API (繁中/評價/標籤)"] --> Fetch
     Fetch --> DB[("SQLite WAL + FTS5<br/>data/indiegala.db")]
     DB --> Local["server.py<br/>本機 HTTP 伺服器與 REST API"]
@@ -87,6 +91,9 @@ indiegala-price-compare/
 ├── price_history.py     # 事件驅動壓縮歷史價格與史低追蹤引擎（冪等更新、雲端延續與 .json.gz 匯出）
 ├── db.py                # SQLite 資料庫結構（WAL、複合索引、FTS5、歷史走勢、SFW/NSFW 判定）與查詢介面
 ├── catalog_sync.py      # 全站商店目錄（/games/ajax/all）地區快照掃描與 VPN 多區疊加工具
+├── contrib_db.py        # 社群額外 SQLite DB 與輕量貢獻包（.igpack.json.gz/.db）脫敏導出、校驗、預覽與拼入工具
+├── contrib/
+│   └── README.md        # 中英雙語社群區域價格貢獻與 PR 提交流程指南（PR 放置 .igpack.json.gz 之目錄）
 ├── steam_enrich.py      # Valve 官方免 Key API 批次增量抓取與快取 Steam 繁中元資料、內容分級與標籤清單
 ├── fetch_data.py        # 匯率 API + IndieGala RSS + 商店全目錄 + Steam 元資料 + 歷史價格整合建庫腳本
 ├── build_static_site.py # GitHub Pages 靜態站點打包器（輸出緊湊 Gzip 資料包、canonical、robots.txt 與 sitemap.xml 至 dist/）
@@ -162,6 +169,8 @@ python fetch_data.py
 | `--history-path PATH` | 指定歷史價格 JSON 路徑（預設與 `--db` 同目錄之 `price_history.json`） |
 | `--seed-history-url URL` | 若本機尚無 `price_history.json`，先從指定 URL（例如 GitHub Pages `price_history.json.gz`）下載解壓延續；404 或失敗時安全建立 Day 1 基準 |
 | `--snapshot-date YYYY-MM-DD` | 指定本次寫入歷史價格之 UTC 快照日期（預設取當下 UTC 日期） |
+| `--contrib-dir PATH` | 指定社群貢獻包／額外 DB 目錄（預設 `contrib/`；若含合法 `.igpack.json.gz`/`.igpack.json`/`.db` 將於建庫後自動以 `smart` 策略併入） |
+| `--no-contrib` | 關閉建庫完成後自動併入 `--contrib-dir` 中的社群貢獻包／額外 DB |
 
 亦支援單獨執行 `python steam_enrich.py` 增量更新 Steam 標籤與商品元資料快取，或執行 `python catalog_sync.py` 獨立保存目前出口地區的商店目錄快照。
 
@@ -184,7 +193,26 @@ IndieGala 官方多幣別 RSS 並未收錄 SEGA / ATLUS（如《女神異聞錄 
    - 已存在於官方 RSS 的商品保留完整 109 幣別與精確禁售國／庫存清單（`data_source="rss"`）。
    - 透過全目錄補錄的新增商品標記為 `data_source="catalog"`，前端會於標題旁顯示「**商店補錄**」徽章，並在詳情視窗說明目前僅包含已透過 `--catalog-region` 掃描之地區價格。
 
-### 4. 啟動本機伺服器
+### 4. 社群區域價格貢獻與額外 DB 導出／拼入（`contrib_db.py`）
+
+透過 [`contrib_db.py`](contrib_db.py) 可將 VPN 掃描或本機批發目錄資料自動脫敏導出為 **`.igpack.json.gz` 輕量貢獻包**（推薦用於 GitHub PR）或 **獨立精簡 SQLite 額外 DB（`.db`）**，並進行完整性校驗、預覽與冪等拼入主庫：
+
+```powershell
+# 掛 VPN 一步掃描目前地區並導出脫敏貢獻包（僅含批發目錄商品，體積極小）
+python contrib_db.py export --scan-current-region --catalog-only --out contrib/UA_UAH.igpack.json.gz
+
+# 從本機快照或主庫導出獨立脫敏 SQLite 額外 DB
+python contrib_db.py export --from-region-json data/catalog_regions/TW_TWD.json --catalog-only --format sqlite --out TW_TWD_extra.db
+
+# 校驗、對照主庫預覽與交易原子拼入（支援混傳 .igpack.json.gz / .igpack.json / .db / 目錄）
+python contrib_db.py validate contrib --allow-empty
+python contrib_db.py inspect contrib/UA_UAH.igpack.json.gz --db data/indiegala.db
+python contrib_db.py merge contrib TW_TWD_extra.db --db data/indiegala.db --conflict smart
+```
+
+完整脫敏規格、衝突策略與 PR 收錄流程請見 [**`contrib/README.md`**](contrib/README.md)。
+
+### 5. 啟動本機伺服器
 
 **方式 A：雙擊 `start.bat`（Windows 推薦）**
 - 自動切換至專案目錄；若尚未建立 `data\indiegala.db`，會提示並詢問是否立刻執行 `python fetch_data.py`。
@@ -225,7 +253,7 @@ python fetch_data.py
 
 - 正式網址：[**https://superboy234.github.io/indiegala-price-compare/**](https://superboy234.github.io/indiegala-price-compare/)
 - **每日自動更新與永久歷史延續**：`.github/workflows/deploy-pages.yml` 每日於 **UTC 04:00（台北時間中午 12:00）** 自動執行，建庫前會先透過 `price_history.py --seed-url` 安全下載既有 GitHub Pages 上的 `data/price_history.json.gz` 解壓還原為 `data/price_history.json`（首次尚無此檔時自動建立 Day 1 基準不中斷），並透過 `actions/cache@v4` 跨次快取 `data/steam_meta.json` 與 `data/steam_tags.json` 僅對新 AppID 增量補抓；亦支援於 GitHub Actions 介面以 `workflow_dispatch` 手動觸發（可勾選 `refresh_steam` 強制全量刷新 Steam 元資料）。
-- **雲端限流防禦**：自動建置時優先抓取最新匯率、全站 109 幣別 RSS 與商店全目錄；若雲端 IP 掃描商店目錄遇限流失敗，將自動以 `--skip-catalog --use-cache` 沿用剛下載之最新 RSS 建庫，確保每日 109 幣別價格更新不中斷。
+- **雲端限流防禦與社群貢獻 CI 守門**：建庫前先執行 `python contrib_db.py validate contrib --allow-empty` 嚴格攔截任何異常或含個資的 PR 貢獻包；隨後自動抓取最新匯率、全站 109 幣別 RSS 與商店全目錄並併入 `contrib/` 內通過校驗的區域貢獻包；若雲端 IP 掃描商店目錄遇限流失敗，將自動以 `--skip-catalog --use-cache` 沿用剛下載之最新 RSS 建庫，確保每日 109 幣別價格更新不中斷。
 
 ### 本機打包靜態站點
 

@@ -39,6 +39,9 @@ Compare prices across **109 currencies** with live USD/TWD currency conversion, 
 
 ## Key Features
 
+- **Instant Paste-Link Price Lookup (Global `Ctrl+V`)**: Paste any Steam (`store.steampowered.com/app/...`, `steamcommunity.com/app/...`, `steam://...`), IndieGala (`indiegala.com/store/game/...`), SteamDB, ProtonDB, SteamCharts, SteamGridDB, PCGamingWiki, GG.deals, or IsThereAnyDeal link (including URLs embedded in shared messages, plus `steam:<appid>` and `ig:<game_id>` shortcuts) directly into the search bar or anywhere outside inputs with `Ctrl+V`. Matches all regional/edition SKUs of the title and pins/highlights the exact pasted SKU with 100% parity across local API and GitHub Pages static mode (strict protocol/domain allowlist against XSS).
+- **One-Click Zero-Blur Performance Mode (Shortcut `P`)**: Toggle `data-perf="low"` from the pure-SVG lightning button in the top bar or press `P` for ultra-smooth, low-power rendering on laptops, integrated GPUs, older machines, and RDP sessions — disables expensive `backdrop-filter` blur (swapping to crisp high-contrast solid surfaces and 1px hairlines), trims multi-layer shadows, pauses the geometric background, cat companion rAF loop, custom crystal cursor/trail, and click particles, and enables `content-visibility: auto` on table rows. Persisted independently in `localStorage` (`ig_perf_mode_v1`) so turning it off restores your original visual effects preference losslessly.
+- **Community Regional Price Contributions & Extra DB Export/Merge (`contrib_db.py`)**: For the ~4,091 wholesale catalog listings omitted from IndieGala's official RSS (such as SEGA / ATLUS *Persona*, Capcom, Bandai, and adult titles), [`contrib_db.py`](contrib_db.py) exports auto-sanitized, SHA-256-verified **lightweight contribution packs (`.igpack.json.gz` / `.igpack.json`, recommended for GitHub PRs)** or **standalone sanitized SQLite extra DBs (`.db` / `.sqlite`)**. Includes `export`, `validate`, `inspect`, and atomic idempotent `merge` (`smart` / `keep-existing` / `prefer-contrib`) with full derived-field & FTS5 recomputation, seamless `fetch_data.py` (`--contrib-dir` / `--no-contrib`) integration, and GitHub Actions CI gating (see [`contrib/README.md`](contrib/README.md)).
 - **Zero-Dependency 4-Language UI (i18n)**: Powered by a standalone ES Module [`static/i18n.js`](static/i18n.js) supporting **Traditional Chinese (`zh-Hant`), Simplified Chinese (`zh-Hans`), English (`en`), and Japanese (`ja`)**. Auto-detects the browser language via `navigator.languages`, persists choices in `localStorage` (`ig_lang_v1`), and hot-switches instantly from the top-bar pure-SVG globe selector without page reload. Covers 100% of UI strings, all 37 major region/currency names, 50+ popular Steam genre tags, Steam review tiers, SVG chart readouts, toasts, and CSV headers — automatically prioritizing original English game titles in `en`/`ja` modes.
 - **Privacy-First Local User Region Auto-Detection & Dynamic Local Pricing**: Detects the user's region in 0 ms with **zero external IP geolocation APIs** via a 3-tier pipeline: (1) `localStorage` override (`ig_user_region_v1`) → (2) browser IANA timezone (`Intl.DateTimeFormat().resolvedOptions().timeZone`, 100+ timezone mappings) → (3) browser locale fallback (defaulting safely to `US/USD`). Switch between Auto-Detect and all 37 major regions in the top bar: the base display currency dynamically updates to **`USD ↔ {Local Currency}`** (converting across all 108 live FX rates), while the table's local price column, "Available in {Region}" toggle, Active Chips, and detail modal KPI/ban alerts update in sync across both static GitHub Pages mode and local API mode (`home_currency`, `home_country`, `home_only`, `sort=home_final`, 100% backward compatible with `tw_only` and `twd_*`).
 - **109-Currency Regional Price Comparison & Live FX Conversion**: Fetches live USD exchange rates from `open.er-api.com` and cross-checks `regionStockAvailable` against `notAvailableRegions` to eliminate out-of-stock listings, region-banned false lows, and expired discounts. Organizes 37 major VPN currencies (`RUB` and 10 anomalous/deprecated currencies among the 109 supported currencies are disabled by default but manually toggleable) with instant `USD ↔ Local Currency` display switching.
@@ -60,6 +63,7 @@ flowchart LR
     FX["open.er-api.com<br/>Live USD FX Rates"] --> Fetch["fetch_data.py<br/>Clean, Normalize & Build"]
     RSS["IndieGala RSS<br/>109 Currencies / Stock & Bans"] --> Fetch
     Cat["catalog_sync.py<br/>Full Catalog (/games/ajax/all)"] --> Fetch
+    Contrib["contrib_db.py<br/>Community Packs / Extra DBs (contrib/)"] --> Fetch
     Steam["steam_enrich.py<br/>Valve Keyless API (Reviews & Tags)"] --> Fetch
     Fetch --> DB[("SQLite WAL + FTS5<br/>data/indiegala.db")]
     DB --> Local["server.py<br/>Local HTTP Server & REST API"]
@@ -84,6 +88,9 @@ indiegala-price-compare/
 ├── currency_map.py      # 109 currencies metadata, country codes, major/anomaly/default flags (RUB off by default)
 ├── db.py                # SQLite schema (WAL, composite indexes, FTS5 full-text search, tag relations) & query layer
 ├── catalog_sync.py      # Full store catalog (/games/ajax/all) regional snapshot scanner & VPN multi-region stacker
+├── contrib_db.py        # Community extra SQLite DB & lightweight pack (.igpack.json.gz/.db) export, validation, inspection & merge CLI
+├── contrib/
+│   └── README.md        # Bilingual guide for community regional price contributions & GitHub PR workflow
 ├── steam_enrich.py      # Valve keyless API incremental fetcher & cache for Steam metadata and tag dictionary
 ├── fetch_data.py        # End-to-end FX + IndieGala RSS + catalog + Steam metadata database builder
 ├── build_static_site.py # GitHub Pages static bundler (Gzip JSON bundles, canonical link, robots.txt & sitemap.xml)
@@ -155,6 +162,8 @@ CLI options for `fetch_data.py`:
 | `--workers N` | Concurrency for RSS downloads (default: `2`) |
 | `--steam-workers N` | Concurrency for Steam API batches (default: `4`) |
 | `--db PATH` | Output SQLite database path (default: `data/indiegala.db`) |
+| `--contrib-dir PATH` | Directory containing validated community packs / extra DBs to auto-merge with `smart` policy after build (default: `contrib/`) |
+| `--no-contrib` | Disable automatic merging of community packs / extra DBs from `--contrib-dir` |
 
 You can also run `python steam_enrich.py` standalone to update Steam caches, or `python catalog_sync.py` standalone to capture a catalog snapshot for your current IP region.
 
@@ -177,7 +186,26 @@ Because IndieGala's official RSS omits publishers such as SEGA / ATLUS (*Persona
    - Games already present in official RSS retain full 109-currency pricing and exact stock/ban country lists (`data_source="rss"`).
    - Newly backfilled games are tagged `data_source="catalog"` and clearly badged in the UI.
 
-### 4. Start the Local Server
+### 4. Community Regional Price Contributions & Extra DB Export/Merge (`contrib_db.py`)
+
+Use [`contrib_db.py`](contrib_db.py) to export auto-sanitized, integrity-checked **`.igpack.json.gz` lightweight packs** (recommended for GitHub PRs) or **standalone sanitized SQLite extra DBs (`.db`)**, validate them, preview diffs, and atomically merge them into your local database:
+
+```bash
+# Scan your current VPN region and export a sanitized catalog-only pack (PR-ready)
+python contrib_db.py export --scan-current-region --catalog-only --out contrib/UA_UAH.igpack.json.gz
+
+# Export a standalone sanitized SQLite extra DB from a local snapshot or DB
+python contrib_db.py export --from-region-json data/catalog_regions/TW_TWD.json --catalog-only --format sqlite --out TW_TWD_extra.db
+
+# Validate, inspect diff against local DB, and atomically merge (supports mixed .igpack.* / .db / dirs)
+python contrib_db.py validate contrib --allow-empty
+python contrib_db.py inspect contrib/UA_UAH.igpack.json.gz --db data/indiegala.db
+python contrib_db.py merge contrib TW_TWD_extra.db --db data/indiegala.db --conflict smart
+```
+
+See [**`contrib/README.md`**](contrib/README.md) for the full schema, sanitization guarantees, conflict policies, and PR checklist.
+
+### 5. Start the Local Server
 
 **Option A: Double-click `start.bat` (Windows)**
 - Automatically changes to the project folder; if `data\indiegala.db` is missing, prompts to run `python fetch_data.py`.
@@ -218,7 +246,7 @@ Existing Steam metadata is reused incrementally so only newly discovered AppIDs 
 
 - **URL**: [**https://superboy234.github.io/indiegala-price-compare/**](https://superboy234.github.io/indiegala-price-compare/)
 - **Daily Automation**: `.github/workflows/deploy-pages.yml` runs daily at **UTC 04:00**, caching `data/steam_meta.json` and `data/steam_tags.json` across runs via `actions/cache@v4`. Manual triggers via `workflow_dispatch` also support a `refresh_steam` boolean input to force a full Steam metadata refresh.
-- **Rate-Limit Resilience**: If cloud runner IPs encounter rate limiting while scanning the full catalog, the workflow automatically falls back to `python fetch_data.py --skip-catalog --use-cache` using the freshly downloaded 109-currency RSS data so daily updates never fail silently.
+- **Rate-Limit Resilience & Community Contribution Gate**: Before building, the workflow runs `python contrib_db.py validate contrib --allow-empty` to reject malformed or unsafe PR packs; `fetch_data.py` then automatically merges validated packs under `contrib/` using the `smart` conflict policy. If cloud runner IPs encounter rate limiting while scanning the full catalog, the workflow automatically falls back to `python fetch_data.py --skip-catalog --use-cache` using the freshly downloaded 109-currency RSS data so daily updates never fail silently.
 
 ### Building the Static Bundle Locally
 

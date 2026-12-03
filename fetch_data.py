@@ -24,6 +24,11 @@ from catalog_sync import (
     load_catalog_snapshots,
     sync_catalog_region,
 )
+from contrib_db import (
+    DEFAULT_CONTRIB_DIR,
+    discover_contrib_files,
+    merge_contributions,
+)
 from currency_map import CURRENCY_MAP, get_currency_info, is_currency_available
 from db import DEFAULT_DB_PATH, compute_is_nsfw, get_connection, init_schema
 from price_history import (
@@ -1325,6 +1330,7 @@ def build_database(
     catalog_regions: list[str] | None = None,
     history_path: Path | None = None,
     snapshot_date: str | None = None,
+    contrib_dir: Path | None = None,
 ) -> dict[str, Any]:
     """解析全部 XML 頁面並以原子替換方式建立 SQLite 資料庫與同步歷史價格檔。"""
     t0 = time.perf_counter()
@@ -1433,6 +1439,28 @@ def build_database(
     if "history" in hist_holder:
         save_history(hist_holder["history"], eff_history_path)
 
+    if contrib_dir is not None:
+        cdir = Path(contrib_dir)
+        if cdir.exists():
+            contrib_files = discover_contrib_files([cdir])
+            if contrib_files:
+                merge_res = merge_contributions(
+                    contrib_files,
+                    db_path=db_path,
+                    conflict="smart",
+                    fx_cache_path=FX_CACHE_PATH,
+                )
+                merged_meta = merge_res.get("meta") or {}
+                if merged_meta:
+                    stats.update(merged_meta)
+                stats["contrib_merge_summary"] = merge_res
+                curs_txt = ", ".join(merge_res.get("currencies_merged") or []) or "(無新幣別)"
+                print(
+                    f"社群貢獻包自動併入完成（{cdir}）：{merge_res['files_processed']} 份檔案、"
+                    f"新增遊戲 {merge_res['games_added']}、新增價格 {merge_res['prices_added']}、"
+                    f"更新價格 {merge_res['prices_updated']}、幣別 {curs_txt}"
+                )
+
     print(
         f"SQLite 建庫完成：{db_path}（{stats['total_games']} 款遊戲"
         f"（含 {stats['catalog_only_games']} 款商店補錄、SFW {stats['sfw_games_count']} / NSFW {stats['nsfw_games_count']}）、"
@@ -1533,6 +1561,17 @@ def main(argv: list[str] | None = None) -> int:
         type=str,
         default=None,
         help="指定歷史快照 UTC 日期 YYYY-MM-DD（預設取今日 UTC 日期）",
+    )
+    parser.add_argument(
+        "--contrib-dir",
+        type=Path,
+        default=DEFAULT_CONTRIB_DIR,
+        help=f"社群貢獻包／額外 DB 目錄（預設：{DEFAULT_CONTRIB_DIR}；有合法檔案時建庫後自動以 smart 策略併入）",
+    )
+    parser.add_argument(
+        "--no-contrib",
+        action="store_true",
+        help="關閉建庫後自動併入 --contrib-dir 中的社群貢獻包／額外 DB",
     )
     args = parser.parse_args(argv)
 
@@ -1636,6 +1675,7 @@ def main(argv: list[str] | None = None) -> int:
         catalog_regions=catalog_regions,
         history_path=eff_history_path,
         snapshot_date=args.snapshot_date,
+        contrib_dir=None if args.no_contrib else args.contrib_dir,
     )
     print(f"全部完成，總耗時 {time.perf_counter() - t_start:.1f}s。")
     if args.pages is None and header["total_games"]:
