@@ -5999,5 +5999,349 @@ class TestContribDbPipeline(unittest.TestCase):
                 c_with.close()
 
 
+class TestMobileResponsiveLayout(unittest.TestCase):
+    """驗證原生 App 級手機與平板排版適配（安全區、44px 觸控、頂欄折疊、卡片堆疊、Bottom Sheet、磁吸軌道與 4 語動態欄標）。"""
+
+    def setUp(self) -> None:
+        self.html_path = STATIC_DIR / "index.html"
+        self.css_path = STATIC_DIR / "style.css"
+        self.js_path = STATIC_DIR / "app.js"
+        self.i18n_path = STATIC_DIR / "i18n.js"
+        self.html = self.html_path.read_text(encoding="utf-8")
+        self.html_no_comments = re.sub(r"<!--.*?-->", "", self.html, flags=re.DOTALL)
+        self.css = self.css_path.read_text(encoding="utf-8")
+        self.css_no_comments = re.sub(r"/\*.*?\*/", "", self.css, flags=re.DOTALL)
+        self.js = self.js_path.read_text(encoding="utf-8")
+        self.i18n_js = self.i18n_path.read_text(encoding="utf-8")
+
+    def test_html_mobile_viewport_topbar_more_and_table_region(self) -> None:
+        """驗證 viewport-fit=cover、#mobile-topbar-more-btn、#topbar-actions、.table-scroll 無障礙屬性與合規紅線。"""
+        # 1. viewport-fit=cover 支援劉海屏／動態島安全區
+        vp_match = re.search(r'<meta\b[^>]*name=["\']viewport["\'][^>]*>', self.html_no_comments)
+        self.assertIsNotNone(vp_match, "缺少 viewport meta 標籤")
+        self.assertIn("viewport-fit=cover", vp_match.group(0))
+
+        # 2. 手機頂欄折疊鈕與純 SVG 圖示（零原生 title，採 data-tip + aria-controls + aria-expanded）
+        self.assertIn('id="ig-icon-more-tools"', self.html_no_comments)
+        self.assertIn('href="#ig-icon-more-tools"', self.html_no_comments)
+        self.assertIn('id="site-topbar"', self.html_no_comments)
+        self.assertIn('id="topbar-actions"', self.html_no_comments)
+        self.assertIn('id="mobile-meta-timestamps"', self.html_no_comments)
+
+        more_btn = re.search(r'<button\b[^>]*id=["\']mobile-topbar-more-btn["\'][^>]*>', self.html_no_comments)
+        self.assertIsNotNone(more_btn, "缺少 #mobile-topbar-more-btn")
+        btn_tag = more_btn.group(0)
+        self.assertIn('aria-expanded="false"', btn_tag)
+        self.assertIn('aria-controls="topbar-actions"', btn_tag)
+        self.assertIn('data-i18n-aria="topbar.moreToolsAria"', btn_tag)
+        self.assertIn('data-i18n-tip="topbar.moreToolsTip"', btn_tag)
+        self.assertIn('data-tip=', btn_tag)
+        self.assertNotRegex(btn_tag, r'\btitle\s*=', "#mobile-topbar-more-btn 不可使用原生 title")
+
+        # 3. .table-scroll 具備 role="region" 與 tabindex="0"
+        ts_match = re.search(r'<div\b[^>]*class=["\'][^"\']*\btable-scroll\b[^"\']*["\'][^>]*>', self.html_no_comments)
+        self.assertIsNotNone(ts_match, "缺少 .table-scroll 容器")
+        self.assertIn('role="region"', ts_match.group(0))
+        self.assertIn('tabindex="0"', ts_match.group(0))
+
+        # 4. 零外部 CDN、零 SVG <filter>、零原生 title（靜態 HTML 元素上）、零 emoji
+        self.assertNotRegex(self.html_no_comments, r'<(?:script|link)\b[^>]*(?:src|href)=["\']https?://')
+        self.assertNotRegex(self.html_no_comments, r"<(?:filter|feGaussianBlur)\b")
+        self.assertNotRegex(self.html_no_comments, r'\s+title\s*=\s*["\']')
+        emoji_re = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF]")
+        self.assertEqual(emoji_re.findall(self.html_no_comments), [])
+
+    def test_css_mobile_safe_area_touch_cards_bottom_sheet_and_snap(self) -> None:
+        """驗證安全區、44px 觸控目標、16px 防縮放、卡片堆疊（@container + @media）、92dvh Bottom Sheet 與磁吸軌道。"""
+        required_tokens = (
+            "env(safe-area-inset-top)",
+            "env(safe-area-inset-bottom)",
+            "env(safe-area-inset-left)",
+            "env(safe-area-inset-right)",
+            "scroll-padding-top:",
+            "text-wrap: balance",
+            "text-wrap: pretty",
+            "overflow-wrap: anywhere",
+            "@media (hover: none), (pointer: coarse)",
+            "@media (pointer: coarse)",
+            "min-block-size: 44px",
+            "min-inline-size: 44px",
+            "font-size: max(16px, 1rem)",
+            "container-type: inline-size",
+            "@container price-table-wrap (inline-size < 740px)",
+            "@media (max-width: 760px)",
+            "attr(data-col-label)",
+            "scroll-snap-type: x mandatory",
+            "scroll-snap-align: start",
+            "min(82vw, 310px)",
+            "@media (max-width: 680px)",
+            "max-height: 92dvh",
+            "margin: auto 0 0 0",
+            "border-radius: 20px 20px 0 0",
+            "max-width: calc(100vw - 16px)",
+            "max-height: min(68dvh, 420px)",
+            ".pager-mobile-indicator",
+            ".mobile-topbar-more-btn",
+        )
+        for token in required_tokens:
+            self.assertIn(token, self.css_no_comments, f"style.css 缺少行動響應式必要規則：{token}")
+
+        # 效能紅線與跨瀏覽器規範：任何含 backdrop-filter 的選擇器絕不可針對 tr；WebKit/Firefox slider 絕不合併
+        for block in self.css_no_comments.split("}"):
+            if "{" not in block:
+                continue
+            sel, body = block.split("{", 1)
+            if "backdrop-filter" in body:
+                self.assertNotRegex(sel, r"\btr\b", f"禁止對 tr 套用 backdrop-filter：{sel.strip()}")
+            self.assertFalse(
+                "webkit-slider" in sel and "moz-range" in sel,
+                f"WebKit 與 Firefox slider 偽元素不可合併：{sel.strip()}",
+            )
+
+    def test_js_i18n_dynamic_col_labels_mobile_topbar_and_touch_chart_vm(self) -> None:
+        """透過 Node VM 實測 4 語 100% 鍵對稱、動態 data-col-label 同步、頂欄展開收合、走勢圖觸控監聽與合規檢核。"""
+        for token in (
+            "data-col-label",
+            "getTableColumnLabels",
+            "syncTableCellColLabels",
+            "mobile-topbar-more-btn",
+            "setMobileTopbarOpen",
+            "isTouchOnlyDevice",
+            "touchstart",
+            "touchmove",
+            "pointermove",
+            "pager-mobile-indicator",
+        ):
+            self.assertIn(token, self.js, f"app.js 缺少行動端關鍵實作：{token}")
+
+        # 嚴格合規檢查 + node --check
+        self.assertNotRegex(self.js, r"\b(?:window\.)?(?:confirm|alert|prompt)\s*\(")
+        self.assertNotRegex(self.js, r"(?:\.title\s*=|setAttribute\(\s*['\"]title['\"])")
+        for script_path in (self.i18n_path, self.js_path):
+            chk = subprocess.run(["node", "--check", str(script_path)], capture_output=True, text=True, timeout=10)
+            self.assertEqual(chk.returncode, 0, f"node --check {script_path.name} 失敗：\n{chk.stderr}")
+
+        node_script = r"""
+import { pathToFileURL } from 'node:url';
+
+function makeFakeElement(tag, className = '') {
+  const attrs = new Map();
+  const classes = new Set(className ? className.split(/\s+/).filter(Boolean) : []);
+  return {
+    tagName: tag.toUpperCase(),
+    className,
+    attrs,
+    dataset: {},
+    style: {},
+    classList: {
+      add: (...cs) => cs.forEach((c) => classes.add(c)),
+      remove: (...cs) => cs.forEach((c) => classes.delete(c)),
+      toggle: (c, force) => {
+        const has = classes.has(c);
+        const next = force === undefined ? !has : Boolean(force);
+        if (next) classes.add(c);
+        else classes.delete(c);
+        return next;
+      },
+      contains: (c) => classes.has(c),
+    },
+    setAttribute: (k, v) => attrs.set(k, String(v)),
+    getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+    removeAttribute: (k) => attrs.delete(k),
+  };
+}
+
+let coarseMatches = true;
+let noHoverMatches = true;
+globalThis.__IG_TEST_MODE__ = true;
+globalThis.window = {
+  location: { origin: 'https://example.com', hostname: 'example.com' },
+  localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+  matchMedia: (q) => ({
+    matches: q.includes('pointer: coarse') ? coarseMatches : q.includes('hover: none') ? noHoverMatches : false,
+    addEventListener: () => {},
+  }),
+};
+globalThis.document = {
+  getElementById: () => null,
+  querySelectorAll: () => [],
+  documentElement: { dataset: {}, lang: 'zh-Hant', classList: { toggle: () => {} } },
+  body: { classList: { toggle: () => {} } },
+};
+
+const appUrl = pathToFileURL(process.argv[2]).href;
+await import(appUrl);
+const eng = globalThis.__IG_STATIC_ENGINE__;
+
+// 1. 驗證 4 語系 100% 鍵對稱且無任何空值
+const langs = eng.i18n.SUPPORTED_LANGS;
+const baseKeys = Object.keys(eng.i18n.MESSAGES['zh-Hant']).sort();
+const symmetryIssues = [];
+const emptyIssues = [];
+for (const lang of langs) {
+  const dict = eng.i18n.MESSAGES[lang];
+  const keys = Object.keys(dict).sort();
+  if (JSON.stringify(keys) !== JSON.stringify(baseKeys)) {
+    symmetryIssues.push({
+      lang,
+      missing: baseKeys.filter((k) => !(k in dict)),
+      extra: keys.filter((k) => !(k in eng.i18n.MESSAGES['zh-Hant'])),
+    });
+  }
+  for (const [k, v] of Object.entries(dict)) {
+    if (typeof v !== 'string' || v.trim() === '') {
+      emptyIssues.push(`${lang}:${k}`);
+    }
+  }
+}
+
+// 2. 驗證新增頂欄「更多工具」4 語文案皆存在
+const moreToolsI18n = {};
+for (const lang of langs) {
+  moreToolsI18n[lang] = {
+    label: eng.i18n.t('topbar.moreTools', null, lang),
+    aria: eng.i18n.t('topbar.moreToolsAria', null, lang),
+    tip: eng.i18n.t('topbar.moreToolsTip', null, lang),
+  };
+}
+
+// 3. 驗證動態 data-col-label 隨 4 語、本地地區（TW/JP/US）、幣別（USD/LOCAL）與模式（multi/single）即時同步
+const fakeCells = {
+  '.col-game': [makeFakeElement('td', 'col-game')],
+  '.col-review': [makeFakeElement('td', 'col-review')],
+  '.col-usd': [makeFakeElement('td', 'col-usd')],
+  '.col-target': [makeFakeElement('td', 'col-target')],
+  '.col-base': [makeFakeElement('td', 'col-base')],
+  '.col-ratio': [makeFakeElement('td', 'col-ratio')],
+  '.col-save': [makeFakeElement('td', 'col-save')],
+  '.col-twd': [makeFakeElement('td', 'col-twd')],
+  '.col-actions': [makeFakeElement('td', 'col-actions')],
+};
+const fakeTbody = {
+  querySelectorAll: (sel) => {
+    for (const [cls, list] of Object.entries(fakeCells)) {
+      if (sel.endsWith(cls)) return list;
+    }
+    return [];
+  },
+};
+
+const snapshots = {};
+eng.state.currencyMap.set('TWD', { currency: 'TWD', usd_rate: 32.5, symbol: 'NT$', decimals: 0 });
+eng.state.currencyMap.set('JPY', { currency: 'JPY', usd_rate: 150.0, symbol: '¥', decimals: 0 });
+eng.i18n.setLang('zh-Hant', { persist: false });
+eng.state.lang = 'zh-Hant';
+eng.state.userRegion = { country: 'TW', currency: 'TWD', source: 'manual', manual: true };
+eng.state.displayCurrency = 'USD';
+eng.state.mode = 'multi';
+eng.syncTableCellColLabels(fakeTbody);
+snapshots.zhHantTwUsd = {
+  home: fakeCells['.col-twd'][0].getAttribute('data-col-label'),
+  homeDataLabel: fakeCells['.col-twd'][0].getAttribute('data-label'),
+  base: fakeCells['.col-base'][0].getAttribute('data-col-label'),
+  target: fakeCells['.col-target'][0].getAttribute('data-col-label'),
+};
+
+eng.i18n.setLang('ja', { persist: false });
+eng.state.lang = 'ja';
+eng.state.userRegion = { country: 'JP', currency: 'JPY', source: 'manual', manual: true };
+eng.state.displayCurrency = 'LOCAL';
+eng.state.mode = 'single';
+eng.state.singleCurrency = 'UAH';
+eng.syncTableCellColLabels(fakeTbody);
+snapshots.jaJpLocalSingle = {
+  home: fakeCells['.col-twd'][0].getAttribute('data-col-label'),
+  base: fakeCells['.col-base'][0].getAttribute('data-col-label'),
+  target: fakeCells['.col-target'][0].getAttribute('data-col-label'),
+  review: fakeCells['.col-review'][0].getAttribute('data-col-label'),
+};
+
+eng.i18n.setLang('en', { persist: false });
+eng.state.lang = 'en';
+eng.state.userRegion = { country: 'US', currency: 'USD', source: 'manual', manual: true };
+eng.state.displayCurrency = 'USD';
+eng.state.mode = 'multi';
+eng.syncTableCellColLabels(fakeTbody);
+snapshots.enUsUsdMulti = {
+  home: fakeCells['.col-twd'][0].getAttribute('data-col-label'),
+  base: fakeCells['.col-base'][0].getAttribute('data-col-label'),
+  usd: fakeCells['.col-usd'][0].getAttribute('data-col-label'),
+};
+
+// 4. 驗證 #mobile-topbar-more-btn 展開／收合狀態同步
+const topbarEl = makeFakeElement('header', 'topbar');
+const actionsEl = makeFakeElement('div', 'topbar-actions');
+const btnEl = makeFakeElement('button', 'mobile-topbar-more-btn');
+btnEl.setAttribute('aria-expanded', 'false');
+
+eng.setMobileTopbarOpen(true, { topbarEl, actionsEl, btnEl });
+const openState = {
+  stateOpen: eng.state.mobileTopbarOpen,
+  aria: btnEl.getAttribute('aria-expanded'),
+  topbarHasClass: topbarEl.classList.contains('is-mobile-menu-open'),
+  actionsHasClass: actionsEl.classList.contains('is-mobile-open'),
+};
+eng.setMobileTopbarOpen(false, { topbarEl, actionsEl, btnEl });
+const closedState = {
+  stateOpen: eng.state.mobileTopbarOpen,
+  aria: btnEl.getAttribute('aria-expanded'),
+  topbarHasClass: topbarEl.classList.contains('is-mobile-menu-open'),
+  actionsHasClass: actionsEl.classList.contains('is-mobile-open'),
+};
+
+console.log(JSON.stringify({
+  symmetryIssues,
+  emptyIssues,
+  moreToolsI18n,
+  snapshots,
+  openState,
+  closedState,
+  touchDetected: eng.isTouchOnlyDevice(),
+}));
+"""
+        with tempfile.TemporaryDirectory(prefix="ig_mobile_vm_") as td:
+            mjs_path = Path(td) / "verify_mobile.mjs"
+            mjs_path.write_text(node_script, encoding="utf-8")
+            proc = subprocess.run(
+                ["node", str(mjs_path), str(self.js_path)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=15,
+            )
+        self.assertEqual(proc.returncode, 0, f"Node VM 行動端測試失敗：\n{proc.stderr}\n{proc.stdout}")
+        out = json.loads(proc.stdout.strip())
+
+        self.assertEqual(out["symmetryIssues"], [], f"4 語系鍵不對稱：{out['symmetryIssues']}")
+        self.assertEqual(out["emptyIssues"], [], f"4 語系出現空值：{out['emptyIssues']}")
+        for lang in ("zh-Hant", "zh-Hans", "en", "ja"):
+            self.assertTrue(out["moreToolsI18n"][lang]["label"])
+            self.assertTrue(out["moreToolsI18n"][lang]["aria"])
+            self.assertTrue(out["moreToolsI18n"][lang]["tip"])
+
+        self.assertEqual(out["snapshots"]["zhHantTwUsd"]["home"], "台區實價")
+        self.assertEqual(out["snapshots"]["zhHantTwUsd"]["homeDataLabel"], "台區實價")
+        self.assertEqual(out["snapshots"]["zhHantTwUsd"]["base"], "折合 USD")
+        self.assertEqual(out["snapshots"]["zhHantTwUsd"]["target"], "最低價區（當地價）")
+
+        self.assertIn("JPY", out["snapshots"]["jaJpLocalSingle"]["base"])
+        self.assertIn("UAH", out["snapshots"]["jaJpLocalSingle"]["target"])
+        self.assertIn("Steam", out["snapshots"]["jaJpLocalSingle"]["review"])
+        self.assertNotEqual(out["snapshots"]["jaJpLocalSingle"]["home"], out["snapshots"]["zhHantTwUsd"]["home"])
+
+        self.assertEqual(out["snapshots"]["enUsUsdMulti"]["usd"], "US Price")
+        self.assertEqual(out["snapshots"]["enUsUsdMulti"]["base"], "In USD")
+
+        self.assertEqual(
+            out["openState"],
+            {"stateOpen": True, "aria": "true", "topbarHasClass": True, "actionsHasClass": True},
+        )
+        self.assertEqual(
+            out["closedState"],
+            {"stateOpen": False, "aria": "false", "topbarHasClass": False, "actionsHasClass": False},
+        )
+        self.assertTrue(out["touchDetected"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

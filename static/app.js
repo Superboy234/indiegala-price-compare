@@ -275,6 +275,20 @@ const coarsePointerQuery =
     ? window.matchMedia('(pointer: coarse)')
     : null;
 
+const noHoverQuery =
+  typeof window !== 'undefined' && window.matchMedia
+    ? window.matchMedia('(hover: none)')
+    : null;
+
+const mobileTopbarQuery =
+  typeof window !== 'undefined' && window.matchMedia
+    ? window.matchMedia('(max-width: 860px)')
+    : null;
+
+function isTouchOnlyDevice() {
+  return Boolean(coarsePointerQuery?.matches || noHoverQuery?.matches);
+}
+
 const intFormatter = new Intl.NumberFormat('zh-TW');
 const usdFormatter = new Intl.NumberFormat('en-US', {
   minimumFractionDigits: 2,
@@ -1309,7 +1323,7 @@ function resolveInitialFxEnabled() {
   if (saved === '1') return true;
   if (saved === '0') return false;
   const prefersReduced = Boolean(reducedMotionQuery?.matches);
-  const isCoarse = Boolean(coarsePointerQuery?.matches);
+  const isCoarse = isTouchOnlyDevice();
   return !prefersReduced && !isCoarse;
 }
 
@@ -1346,6 +1360,7 @@ const state = {
   singleCurrency: (readStorage(STORAGE_KEYS.singleCurrency, 'UAH') || 'UAH').toUpperCase(),
   fxEnabled: resolveInitialFxEnabled(),
   perfMode: resolveInitialPerfMode(),
+  mobileTopbarOpen: false,
   advancedOpen: readStorage(STORAGE_KEYS.advancedOpen, '0') === '1',
   showcaseOpen: readStorage(STORAGE_KEYS.showcaseOpen, '1') !== '0',
   advTab: 'categories',
@@ -1429,7 +1444,11 @@ const dom = {
   glassToastText: document.getElementById('glass-toast-text'),
 
   // 頂部列
+  siteTopbar: document.getElementById('site-topbar'),
+  mobileTopbarMoreBtn: document.getElementById('mobile-topbar-more-btn'),
+  topbarActions: document.getElementById('topbar-actions'),
   metaTimestamps: document.getElementById('meta-timestamps'),
+  mobileMetaTimestamps: document.getElementById('mobile-meta-timestamps'),
   fxRateBadge: document.getElementById('fx-rate-badge'),
   fxRateValue: document.getElementById('fx-rate-value'),
   langSelect: document.getElementById('lang-select'),
@@ -1880,7 +1899,7 @@ const glassTooltip = (() => {
 
   function bind() {
     document.addEventListener('pointerover', (event) => {
-      if (event.pointerType === 'touch') return;
+      if (event.pointerType === 'touch' || isTouchOnlyDevice()) return;
       if (hasAnyOpenGlassSelect()) return;
       const target = event.target instanceof Element ? event.target.closest(TOOLTIP_SELECTOR) : null;
       if (!target) return;
@@ -1905,6 +1924,7 @@ const glassTooltip = (() => {
     });
 
     document.addEventListener('focusin', (event) => {
+      if (isTouchOnlyDevice()) return;
       if (hasAnyOpenGlassSelect()) return;
       const target = event.target instanceof Element ? event.target.closest(TOOLTIP_SELECTOR) : null;
       if (!target) return;
@@ -1913,6 +1933,7 @@ const glassTooltip = (() => {
 
     document.addEventListener('focusout', () => hide());
     document.addEventListener('pointerdown', () => hide(), { passive: true });
+    document.addEventListener('touchstart', () => hide(), { passive: true });
     window.addEventListener('scroll', () => hide(), { capture: true, passive: true });
     window.addEventListener('resize', () => hide(), { passive: true });
     window.addEventListener('blur', () => hide());
@@ -2776,7 +2797,8 @@ function mountGlassSelect(selectEl, options = {}) {
     const rect = triggerBtn.getBoundingClientRect();
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const EDGE = 12;
+    const isNarrowMobile = vw <= 640;
+    const EDGE = isNarrowMobile ? 8 : 12;
     const GAP = 6;
 
     // 若觸發鈕已完全滾出可視區域，優雅收起避免浮層懸空飄浮
@@ -2790,7 +2812,7 @@ function mountGlassSelect(selectEl, options = {}) {
     }
 
     const desiredWidth = Math.min(vw - EDGE * 2, Math.max(rect.width, minWidth));
-    const cappedWidth = Math.min(desiredWidth, Math.max(rect.width, maxWidth));
+    const cappedWidth = Math.min(vw - EDGE * 2, Math.min(desiredWidth, Math.max(rect.width, maxWidth)));
     popoverEl.style.width = `${Math.round(cappedWidth)}px`;
 
     const spaceBelow = Math.max(0, vh - rect.bottom - EDGE - GAP);
@@ -2801,15 +2823,16 @@ function mountGlassSelect(selectEl, options = {}) {
     const chromeH = headerH + searchH + 4;
 
     // 決定上下放置（flip-block：下方空間不足且上方較充裕時向上翻轉）
-    const preferredListH = Math.min(320, Math.max(120, listEl.scrollHeight || 220));
+    const maxPanelCap = isNarrowMobile ? Math.min(420, Math.floor(vh * 0.68)) : 380;
+    const preferredListH = Math.min(maxPanelCap - chromeH, Math.max(120, listEl.scrollHeight || 220));
     const needTotalH = chromeH + preferredListH;
     let placement = 'bottom';
     if (spaceBelow < Math.min(needTotalH, 240) && spaceAbove > spaceBelow) {
       placement = 'top';
     }
 
-    const availBlock = Math.max(120, placement === 'bottom' ? spaceBelow : spaceAbove);
-    const listMaxH = Math.max(88, Math.min(340, availBlock - chromeH));
+    const availBlock = Math.max(120, Math.min(maxPanelCap, placement === 'bottom' ? spaceBelow : spaceAbove));
+    const listMaxH = Math.max(88, Math.min(isNarrowMobile ? 300 : 340, availBlock - chromeH));
     listEl.style.maxHeight = `${Math.round(listMaxH)}px`;
 
     const actualPanelW = popoverEl.offsetWidth || cappedWidth;
@@ -2874,7 +2897,7 @@ function mountGlassSelect(selectEl, options = {}) {
       if (activeIndex >= 0 && optionButtons[activeIndex]?.scrollIntoView) {
         optionButtons[activeIndex].scrollIntoView({ block: 'nearest' });
       }
-      if (isSearchEnabled) {
+      if (isSearchEnabled && !isTouchOnlyDevice()) {
         searchInputEl.focus({ preventScroll: true });
       } else {
         listEl.focus({ preventScroll: true });
@@ -3531,7 +3554,7 @@ const fxEngine = (() => {
       state.fxEnabled &&
       !state.perfMode &&
       !Boolean(reducedMotionQuery?.matches) &&
-      !Boolean(coarsePointerQuery?.matches)
+      !isTouchOnlyDevice()
     );
   }
 
@@ -4739,6 +4762,9 @@ const fxEngine = (() => {
     if (coarsePointerQuery?.addEventListener) {
       coarsePointerQuery.addEventListener('change', applyState);
     }
+    if (noHoverQuery?.addEventListener) {
+      noHoverQuery.addEventListener('change', applyState);
+    }
 
     applyState();
   }
@@ -4902,6 +4928,64 @@ function syncPageSizeOptionsUi() {
   refreshGlassSelect(dom.pageSizeSelect);
 }
 
+function getTableColumnLabels() {
+  const homeCountry = getHomeCountryCode();
+  const homeCurrency = getHomeCurrencyCode();
+  const regionShort = getRegionShortName(homeCountry);
+  const showLocal = isLocalDisplayActive();
+  return {
+    game: t('table.colGame'),
+    review: t('table.colReview'),
+    usd: t('table.colUsd'),
+    target:
+      state.mode === 'single'
+        ? t('table.colTargetSingle', { currency: state.singleCurrency })
+        : t('table.colTargetMulti'),
+    base: showLocal ? t('table.colBaseLocal', { currency: homeCurrency }) : t('table.colBaseUsd'),
+    ratio: t('table.colRatio'),
+    save: t('table.colSave'),
+    home: t('table.colHomePrice', { regionShort }),
+    actions: t('table.colActions'),
+  };
+}
+
+function syncTableCellColLabels(tbodyRoot = dom.priceTbody) {
+  if (!tbodyRoot || typeof tbodyRoot.querySelectorAll !== 'function') return null;
+  const labels = getTableColumnLabels();
+  const colSelectorMap = [
+    ['.col-game', labels.game],
+    ['.col-review', labels.review],
+    ['.col-usd', labels.usd],
+    ['.col-target', labels.target],
+    ['.col-base', labels.base],
+    ['.col-ratio', labels.ratio],
+    ['.col-save', labels.save],
+    ['.col-twd', labels.home],
+    ['.col-actions', labels.actions],
+  ];
+  for (const [selector, text] of colSelectorMap) {
+    const cells = tbodyRoot.querySelectorAll(`tr:not(.state-row) > td${selector}`);
+    for (const cell of cells) {
+      cell.setAttribute('data-col-label', text);
+      cell.setAttribute('data-label', text);
+    }
+  }
+  return labels;
+}
+
+function setMobileTopbarOpen(isOpen, { topbarEl = dom.siteTopbar, actionsEl = dom.topbarActions, btnEl = dom.mobileTopbarMoreBtn } = {}) {
+  const next = Boolean(isOpen);
+  state.mobileTopbarOpen = next;
+  topbarEl?.classList?.toggle('is-mobile-menu-open', next);
+  actionsEl?.classList?.toggle('is-mobile-open', next);
+  if (btnEl) {
+    btnEl.setAttribute('aria-expanded', String(next));
+    btnEl.classList?.toggle('is-open', next);
+  }
+  glassTooltip.hide();
+  return next;
+}
+
 function syncUserRegionUi() {
   const homeCountry = getHomeCountryCode();
   const homeCurrency = getHomeCurrencyCode();
@@ -4971,6 +5055,9 @@ function syncUserRegionUi() {
   if (dom.detailHomeKpiLabel) {
     dom.detailHomeKpiLabel.textContent = t('detail.kpiHomeTitle', { region: regionName });
   }
+
+  // 6. 同步行動端比價卡片所有單元格的動態本地地區 data-col-label
+  syncTableCellColLabels();
 }
 
 function applyUserRegion(countryOrAuto, { persist = true, shouldFetch = true } = {}) {
@@ -5123,6 +5210,8 @@ function applyDisplayCurrency(currency, { persist = true } = {}) {
 
   if (state.lastResponse) {
     renderTableRows(state.lastResponse.items || []);
+  } else {
+    syncTableCellColLabels();
   }
   if (state.currentDetail && dom.detailDialog?.open) {
     renderDetailPriceHistory(state.currentDetail);
@@ -5968,6 +6057,7 @@ function updateModeHintUi() {
     dom.targetColLabel.textContent = t('table.colTargetSingle', { currency: state.singleCurrency });
     dom.statModeHint.textContent = `${t('stats.modeHintSingle', { label })}${extraSuffix}`;
   }
+  syncTableCellColLabels();
 }
 
 function applyMode(mode, shouldFetch = true) {
@@ -7834,6 +7924,7 @@ function buildCurrentStaticQueryOptions({ includePagination = true, includeSort 
 
 function setInitialLoadingStatus(message) {
   if (dom.metaTimestamps) dom.metaTimestamps.textContent = message;
+  if (dom.mobileMetaTimestamps) dom.mobileMetaTimestamps.textContent = message;
   if (dom.resultRangeText) dom.resultRangeText.textContent = message;
   if (dom.priceTbody) {
     dom.priceTbody.replaceChildren(
@@ -8052,7 +8143,11 @@ function renderMetaSummary() {
     parts.push(t('brand.catalogRegions', { regions: catalogRegions.join(', ') }));
   }
   if (DATA_ENGINE.mode === 'static') parts.push(t('brand.staticEdition'));
-  dom.metaTimestamps.textContent = parts.length ? parts.join(' ｜ ') : t('brand.localDbConnected');
+  const metaSummaryLine = parts.length ? parts.join(' ｜ ') : t('brand.localDbConnected');
+  dom.metaTimestamps.textContent = metaSummaryLine;
+  if (dom.mobileMetaTimestamps) {
+    dom.mobileMetaTimestamps.textContent = metaSummaryLine;
+  }
 
   if (DATA_ENGINE.mode === 'static' && DATA_ENGINE.manifest?.version) {
     const snapTime = formatTimestamp(DATA_ENGINE.manifest.version);
@@ -8421,6 +8516,7 @@ function renderTableRows(items) {
   }
 
   const fragment = document.createDocumentFragment();
+  const colLabels = getTableColumnLabels();
 
   for (const item of items) {
     const onSale = Boolean(item.on_sale);
@@ -8553,7 +8649,7 @@ function renderTableRows(items) {
 
     const gameCell = el(
       'td',
-      { className: 'col-game' },
+      { className: 'col-game', 'data-col-label': colLabels.game, 'data-label': colLabels.game },
       el(
         'div',
         { className: 'game-cell' },
@@ -8570,7 +8666,11 @@ function renderTableRows(items) {
     );
 
     // 2. Steam 評價欄
-    const reviewCell = el('td', { className: 'col-num col-review' }, buildSteamReviewBadgeNode(item));
+    const reviewCell = el(
+      'td',
+      { className: 'col-num col-review', 'data-col-label': colLabels.review, 'data-label': colLabels.review },
+      buildSteamReviewBadgeNode(item)
+    );
 
     // 3. 美區實價（優雅整合原價刪除線與 -XX% 折扣膠囊，省下獨立折扣欄徹底消滅橫向捲軸）
     const usdChildren = [el('span', { className: 'price-main', text: formatUsd(usdFinal) })];
@@ -8592,7 +8692,7 @@ function renderTableRows(items) {
     }
     const usdCell = el(
       'td',
-      { className: 'col-num col-usd' },
+      { className: 'col-num col-usd', 'data-col-label': colLabels.usd, 'data-label': colLabels.usd },
       el('div', { className: 'price-stack num' }, ...usdChildren)
     );
 
@@ -8618,7 +8718,7 @@ function renderTableRows(items) {
 
     const targetCell = el(
       'td',
-      { className: 'col-target' },
+      { className: 'col-target', 'data-col-label': colLabels.target, 'data-label': colLabels.target },
       el(
         'div',
         { className: 'target-cell' },
@@ -8628,12 +8728,16 @@ function renderTableRows(items) {
     );
 
     // 5. 折合基準價
-    const baseCell = el('td', { className: 'col-num col-base' }, buildBasePriceStack(item.target_usd));
+    const baseCell = el(
+      'td',
+      { className: 'col-num col-base', 'data-col-label': colLabels.base, 'data-label': colLabels.base },
+      buildBasePriceStack(item.target_usd)
+    );
 
     // 6. 佔美區 %
     const ratioCell = el(
       'td',
-      { className: 'col-num col-ratio' },
+      { className: 'col-num col-ratio', 'data-col-label': colLabels.ratio, 'data-label': colLabels.ratio },
       el('span', {
         className: getRatioBadgeClass(item.ratio),
         text: formatRatioPercent(item.ratio),
@@ -8641,7 +8745,11 @@ function renderTableRows(items) {
     );
 
     // 7. 省下金額
-    const saveCell = el('td', { className: 'col-num col-save' }, buildSavePriceStack(item.save_usd));
+    const saveCell = el(
+      'td',
+      { className: 'col-num col-save', 'data-col-label': colLabels.save, 'data-label': colLabels.save },
+      buildSavePriceStack(item.save_usd)
+    );
 
     // 9. 使用者本地地區實價（支援全 37 主力區動態切換與禁售標示）
     const hasHomeFields = item.home_available !== undefined;
@@ -8699,7 +8807,11 @@ function renderTableRows(items) {
     } else {
       homeContent = el('span', { className: 'price-sub', text: '—' });
     }
-    const homeCell = el('td', { className: 'col-num col-twd' }, homeContent);
+    const homeCell = el(
+      'td',
+      { className: 'col-num col-twd', 'data-col-label': colLabels.home, 'data-label': colLabels.home },
+      homeContent
+    );
 
     // 9. 操作區（稍後觀看書籤 + 詳情 + SteamDB Packages 鎖區鑰匙按鈕 + IndieGala 商店外連圖示鈕）
     const actionNodes = [
@@ -8746,7 +8858,7 @@ function renderTableRows(items) {
 
     const actionCell = el(
       'td',
-      { className: 'col-actions' },
+      { className: 'col-actions', 'data-col-label': colLabels.actions, 'data-label': colLabels.actions },
       el('div', { className: 'row-actions' }, ...actionNodes)
     );
 
@@ -8806,11 +8918,13 @@ function buildPageNumbers(currentPage, totalPages) {
 function buildPagerNav(page, totalPages, scrollOnClick) {
   const nodes = [];
   const disabledAll = totalPages <= 1;
+  const safeTotalPages = Math.max(1, Number(totalPages) || 1);
+  const safePage = Math.max(1, Math.min(safeTotalPages, Number(page) || 1));
 
   nodes.push(
     el('button', {
       type: 'button',
-      className: 'pager-btn',
+      className: 'pager-btn pager-btn-nav',
       text: t('table.prevPage'),
       disabled: disabledAll || page <= 1,
       onClick: () => {
@@ -8819,6 +8933,13 @@ function buildPagerNav(page, totalPages, scrollOnClick) {
           fetchGames({ scrollToTable: scrollOnClick });
         }
       },
+    })
+  );
+
+  nodes.push(
+    el('span', {
+      className: 'pager-mobile-indicator num',
+      text: `${formatInt(safePage)} / ${formatInt(safeTotalPages)}`,
     })
   );
 
@@ -8831,7 +8952,7 @@ function buildPagerNav(page, totalPages, scrollOnClick) {
         nodes.push(
           el('button', {
             type: 'button',
-            className: `pager-btn${isCurrent ? ' is-current' : ''}`,
+            className: `pager-btn pager-btn-num${isCurrent ? ' is-current' : ''}`,
             text: String(token),
             'aria-current': isCurrent ? 'page' : undefined,
             onClick: () => {
@@ -8849,7 +8970,7 @@ function buildPagerNav(page, totalPages, scrollOnClick) {
   nodes.push(
     el('button', {
       type: 'button',
-      className: 'pager-btn',
+      className: 'pager-btn pager-btn-nav',
       text: t('table.nextPage'),
       disabled: disabledAll || page >= totalPages,
       onClick: () => {
@@ -10137,10 +10258,11 @@ function renderDetailPriceHistory(detail) {
     }
   };
 
-  const handlePointer = (event) => {
+  const updateAtClientX = (clientX) => {
+    if (!Number.isFinite(clientX)) return;
     const rect = svg.getBoundingClientRect();
     if (!rect.width) return;
-    const svgX = ((event.clientX - rect.left) / rect.width) * width;
+    const svgX = ((clientX - rect.left) / rect.width) * width;
     let bestSample = spec.samples[0];
     let bestDist = Infinity;
     for (let i = 0; i < spec.samples.length; i += 1) {
@@ -10153,9 +10275,44 @@ function renderDetailPriceHistory(detail) {
     updateReadoutForSample(bestSample);
   };
 
+  const handlePointer = (event) => {
+    updateAtClientX(event.clientX);
+  };
+
+  let touchStartX = null;
+  let touchStartY = null;
+
+  const handleTouchStart = (event) => {
+    const touch = event.touches?.[0] || event.changedTouches?.[0];
+    if (!touch) return;
+    touchStartX = touch.clientX;
+    touchStartY = touch.clientY;
+    updateAtClientX(touch.clientX);
+  };
+
+  const handleTouchMove = (event) => {
+    const touch = event.touches?.[0] || event.changedTouches?.[0];
+    if (!touch) return;
+    if (touchStartX !== null && touchStartY !== null) {
+      const dx = Math.abs(touch.clientX - touchStartX);
+      const dy = Math.abs(touch.clientY - touchStartY);
+      // 水平拖動檢視走勢圖時鎖定橫向手勢，垂直捲動仍交給 Bottom Sheet 自然捲動
+      if (dx > dy && dx > 4 && event.cancelable) {
+        event.preventDefault();
+      }
+    }
+    updateAtClientX(touch.clientX);
+  };
+
   hitRect.addEventListener('pointermove', handlePointer);
   hitRect.addEventListener('pointerdown', handlePointer);
-  hitRect.addEventListener('pointerleave', hideReadout);
+  hitRect.addEventListener('pointerleave', (event) => {
+    if (event.pointerType !== 'touch') {
+      hideReadout();
+    }
+  });
+  hitRect.addEventListener('touchstart', handleTouchStart, { passive: true });
+  hitRect.addEventListener('touchmove', handleTouchMove, { passive: false });
   svg.append(hitRect);
 
   dom.detailHistoryChart.replaceChildren(svg);
@@ -10252,6 +10409,18 @@ function renderDetailMatrix() {
   const homeCurrency = getHomeCurrencyCode();
   const useLocal = isLocalDisplayActive();
 
+  const matrixBaseLabel = useLocal
+    ? t('detail.matrixColBaseLocal', { currency: homeCurrency })
+    : t('detail.matrixColBaseUsd');
+  const matrixLabels = {
+    currency: t('detail.matrixColCurrency'),
+    local: t('detail.matrixColLocal'),
+    base: matrixBaseLabel,
+    ratio: t('detail.matrixColRatio'),
+    save: t('detail.matrixColSave'),
+    stock: t('detail.matrixColStock'),
+  };
+
   for (const p of filtered) {
     const inStock = Boolean(p.stock_available);
     const isAnomaly = Boolean(p.is_anomaly_fx);
@@ -10320,21 +10489,37 @@ function renderDetailMatrix() {
     const row = el(
       'tr',
       { className: rowClasses.join(' ') },
-      el('td', {}, el('div', { className: 'matrix-currency-cell' }, ...curTags)),
-      el('td', { className: 'col-num' }, el('div', { className: 'price-stack' }, ...localNodes)),
-      el('td', { className: 'col-num' }, baseNode),
       el(
         'td',
-        { className: 'col-num' },
+        { 'data-col-label': matrixLabels.currency, 'data-label': matrixLabels.currency },
+        el('div', { className: 'matrix-currency-cell' }, ...curTags)
+      ),
+      el(
+        'td',
+        { className: 'col-num', 'data-col-label': matrixLabels.local, 'data-label': matrixLabels.local },
+        el('div', { className: 'price-stack' }, ...localNodes)
+      ),
+      el(
+        'td',
+        { className: 'col-num', 'data-col-label': matrixLabels.base, 'data-label': matrixLabels.base },
+        baseNode
+      ),
+      el(
+        'td',
+        { className: 'col-num', 'data-col-label': matrixLabels.ratio, 'data-label': matrixLabels.ratio },
         el('span', {
           className: getRatioBadgeClass(p.ratio_to_usd),
           text: formatRatioPercent(p.ratio_to_usd),
         })
       ),
-      el('td', { className: 'col-num' }, buildSavePriceStack(p.save_usd)),
       el(
         'td',
-        {},
+        { className: 'col-num', 'data-col-label': matrixLabels.save, 'data-label': matrixLabels.save },
+        buildSavePriceStack(p.save_usd)
+      ),
+      el(
+        'td',
+        { 'data-col-label': matrixLabels.stock, 'data-label': matrixLabels.stock },
         inStock
           ? el('span', { className: 'stock-ok', text: t('detail.matrixStockOk') })
           : el('span', { className: 'stock-out', text: t('detail.matrixStockOut') })
@@ -12617,6 +12802,28 @@ function bindControls() {
     applyPerfMode(!state.perfMode, { persist: true, showToast: true });
   });
 
+  // 手機頂欄「更多工具」折疊面板（≤ 860px）
+  dom.mobileTopbarMoreBtn?.addEventListener('click', () => {
+    setMobileTopbarOpen(!state.mobileTopbarOpen);
+  });
+
+  document.addEventListener('pointerdown', (event) => {
+    if (!state.mobileTopbarOpen) return;
+    const target = event.target instanceof Node ? event.target : null;
+    if (!target) return;
+    if (dom.siteTopbar?.contains(target)) return;
+    if (target instanceof Element && target.closest('.glass-select-popover')) return;
+    setMobileTopbarOpen(false);
+  });
+
+  if (mobileTopbarQuery?.addEventListener) {
+    mobileTopbarQuery.addEventListener('change', (ev) => {
+      if (!ev.matches && state.mobileTopbarOpen) {
+        setMobileTopbarOpen(false);
+      }
+    });
+  }
+
   // 幸運挑選入口（頂部與主工具列）
   dom.topbarLuckyBtn.addEventListener('click', () => triggerLuckyPick());
   dom.filterLuckyBtn.addEventListener('click', () => triggerLuckyPick());
@@ -13255,6 +13462,10 @@ function handleGlobalShortcutKeydown(event, hooks = null) {
       h.closeOpenDialogs();
       return 'close-dialog';
     }
+    if (state.mobileTopbarOpen) {
+      setMobileTopbarOpen(false);
+      return 'close-mobile-topbar';
+    }
     return null;
   }
 
@@ -13502,6 +13713,10 @@ if (typeof globalThis !== 'undefined' && globalThis.__IG_TEST_MODE__) {
     formatParsedLinkChipLabel,
     applyPerfMode,
     PERF_MODE_STORAGE_KEY,
+    getTableColumnLabels,
+    syncTableCellColLabels,
+    setMobileTopbarOpen,
+    isTouchOnlyDevice,
   };
 } else {
   bootstrap();

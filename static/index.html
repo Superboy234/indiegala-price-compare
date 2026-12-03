@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f5f7fb" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#090d16" media="(prefers-color-scheme: dark)">
@@ -538,6 +538,14 @@
       <circle cx="15" cy="17" r="2.5" fill="var(--bg-surface, #fff)" stroke="currentColor" stroke-width="2"/>
     </symbol>
 
+    <!-- 行動端頂欄「更多工具」純 SVG 格狀面板圖示 -->
+    <symbol id="ig-icon-more-tools" viewBox="0 0 24 24">
+      <rect x="4" y="4" width="6.5" height="6.5" rx="2" fill="none" stroke="currentColor" stroke-width="2"/>
+      <rect x="13.5" y="4" width="6.5" height="6.5" rx="2" fill="none" stroke="currentColor" stroke-width="2"/>
+      <rect x="4" y="13.5" width="6.5" height="6.5" rx="2" fill="none" stroke="currentColor" stroke-width="2"/>
+      <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="2" fill="none" stroke="currentColor" stroke-width="2"/>
+    </symbol>
+
     <symbol id="ig-icon-globe" viewBox="0 0 24 24">
       <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.9"/>
       <ellipse cx="12" cy="12" rx="4.2" ry="9" fill="none" stroke="currentColor" stroke-width="1.6"/>
@@ -853,7 +861,7 @@
 
   <a class="skip-link" href="#main-content" data-i18n="page.skipLink">跳至主要比價表格</a>
 
-  <header class="topbar">
+  <header class="topbar" id="site-topbar">
     <div class="container topbar-inner">
       <div class="brand">
         <div class="brand-mark" aria-hidden="true">
@@ -870,64 +878,9 @@
         </div>
       </div>
 
-      <div class="topbar-actions">
-        <button type="button" class="btn btn-watch-later btn-sm" id="btn-watch-later" data-tip="檢視與管理「稍後觀看」待購清單（自動記憶收藏基準價並追蹤降價）" data-i18n-tip="topbar.watchLaterTipDefault">
-          <svg width="15" height="15" class="wl-btn-icon" aria-hidden="true" focusable="false"><use id="watch-later-btn-icon-use" href="#ig-icon-bookmark-outline"/></svg>
-          <span data-i18n="topbar.watchLater">稍後觀看</span>
-          <span class="watch-later-badge num" id="watch-later-badge">0</span>
-          <span class="watch-later-drop-dot" id="watch-later-drop-dot" hidden aria-hidden="true"></span>
-        </button>
-
-        <button type="button" class="btn btn-lucky btn-sm" id="topbar-lucky-btn" data-tooltip="從目前篩選池中隨機抽選一款跨區神價遊戲" data-i18n-tip="topbar.luckyPickTip">
-          <svg width="15" height="15" aria-hidden="true" focusable="false"><use href="#ig-icon-clover"/></svg>
-          <span data-i18n="topbar.luckyPick">幸運挑選</span>
-        </button>
-
-        <div class="fx-pill" id="fx-rate-badge" data-tooltip="即時美元兌新台幣參考匯率（實際扣款依發卡行或 GalaCredit 為準）">
-          <svg width="14" height="14" class="fx-pill-icon" aria-hidden="true" focusable="false"><use href="#ig-icon-fx"/></svg>
-          <span class="fx-pill-label" data-i18n="topbar.fxLabel">匯率</span>
-          <span class="fx-pill-value num" id="fx-rate-value">1 USD ≈ — TWD</span>
-        </div>
-
-        <button type="button" class="btn btn-fx-toggle btn-sm" id="fx-toggle-btn" aria-pressed="true" data-tooltip="切換純 SVG 動態幾何背景、小貓跟隨夥伴、水晶指針游標與點擊粒子特效" data-i18n-tip="topbar.fxToggleTip">
-          <svg width="15" height="15" aria-hidden="true" focusable="false"><use href="#ig-icon-sparkles"/></svg>
-          <span data-i18n="topbar.fxToggle">視覺特效</span>
-        </button>
-
-        <button type="button" class="btn btn-perf-mode btn-sm" id="perf-mode-btn" aria-pressed="false" data-tip="關閉毛玻璃模糊、陰影與動態特效，降低 GPU 與電量消耗 (P)" data-i18n-tip="topbar.perfModeTip">
-          <svg width="15" height="15" aria-hidden="true" focusable="false"><use href="#ig-icon-bolt"/></svg>
-          <span data-i18n="topbar.perfMode">性能模式</span>
-        </button>
-
-        <div class="segmented" id="display-currency-group" role="group" aria-label="基準顯示幣別" data-i18n-aria="topbar.displayCurrencyAria">
-          <button type="button" class="seg-btn is-active" data-display-currency="USD" aria-pressed="true" data-tooltip="表格基準價以美元（USD）顯示" data-i18n-tip="topbar.displayCurrencyUsdTip">USD</button>
-          <button type="button" class="seg-btn" id="display-currency-local-btn" data-display-currency="LOCAL" aria-pressed="false" data-tooltip="表格基準價即時換算為新台幣（TWD）顯示">TWD</button>
-        </div>
-
-        <div class="segmented" role="group" aria-label="顯示主題" data-i18n-aria="topbar.themeAria">
-          <button type="button" class="seg-btn is-active" data-theme-choice="auto" aria-pressed="true" aria-label="跟隨系統主題" data-i18n-aria="topbar.themeAutoAria" data-tooltip="自動跟隨作業系統淺色／深色外觀" data-i18n-tip="topbar.themeAutoTip">
-            <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-theme-auto"/></svg>
-            <span data-i18n="topbar.themeAuto">系統</span>
-          </button>
-          <button type="button" class="seg-btn" data-theme-choice="light" aria-pressed="false" aria-label="切換為淺色主題" data-i18n-aria="topbar.themeLightAria" data-tooltip="切換為淺色 Liquid Glass 主題" data-i18n-tip="topbar.themeLightTip">
-            <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-theme-light"/></svg>
-            <span data-i18n="topbar.themeLight">淺色</span>
-          </button>
-          <button type="button" class="seg-btn" data-theme-choice="dark" aria-pressed="false" aria-label="切換為深色主題" data-i18n-aria="topbar.themeDarkAria" data-tooltip="切換為深色 Liquid Glass 主題" data-i18n-tip="topbar.themeDarkTip">
-            <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-theme-dark"/></svg>
-            <span data-i18n="topbar.themeDark">深色</span>
-          </button>
-        </div>
-
-        <div class="topbar-locale-group">
-          <div class="glass-select-host glass-select-host--region" data-glass-select="region" data-glass-icon="ig-icon-pin">
-            <label for="user-region-select" class="sr-only" data-i18n="topbar.regionAria">選擇本地地區</label>
-            <svg width="14" height="14" class="glass-select-fallback-icon" aria-hidden="true" focusable="false"><use href="#ig-icon-pin"/></svg>
-            <select id="user-region-select" class="topbar-select glass-select-native" aria-label="選擇本地地區" data-i18n-aria="topbar.regionAria" data-tip="切換您的本地地區與幣別（自動偵測依瀏覽器時區，零外連 API）" data-i18n-tip="topbar.regionTip">
-              <option value="auto">自動（台灣 · TWD）</option>
-            </select>
-          </div>
-
+      <div class="topbar-right-dock">
+        <!-- 核心高頻操作（桌機無縫融入原順序；手機固定於單行主列右側：語言 + 稍後觀看 + 更多工具折疊鈕） -->
+        <div class="topbar-primary-actions" id="topbar-primary-actions">
           <div class="glass-select-host glass-select-host--lang" data-glass-select="lang" data-glass-icon="ig-icon-translate">
             <label for="lang-select" class="sr-only" data-i18n="topbar.langAria">Language · 切換介面語言</label>
             <svg width="15" height="15" class="glass-select-fallback-icon" aria-hidden="true" focusable="false"><use href="#ig-icon-translate"/></svg>
@@ -937,6 +890,74 @@
               <option value="en">English</option>
               <option value="ja">日本語</option>
             </select>
+          </div>
+
+          <button type="button" class="btn btn-watch-later btn-sm" id="btn-watch-later" aria-label="稍後觀看" data-i18n-aria="topbar.watchLater" data-tip="檢視與管理「稍後觀看」待購清單（自動記憶收藏基準價並追蹤降價）" data-i18n-tip="topbar.watchLaterTipDefault">
+            <svg width="15" height="15" class="wl-btn-icon" aria-hidden="true" focusable="false"><use id="watch-later-btn-icon-use" href="#ig-icon-bookmark-outline"/></svg>
+            <span class="watch-later-label" data-i18n="topbar.watchLater">稍後觀看</span>
+            <span class="watch-later-badge num" id="watch-later-badge">0</span>
+            <span class="watch-later-drop-dot" id="watch-later-drop-dot" hidden aria-hidden="true"></span>
+          </button>
+
+          <button type="button" class="btn btn-secondary btn-sm mobile-topbar-more-btn" id="mobile-topbar-more-btn" aria-expanded="false" aria-controls="topbar-actions" aria-label="展開或收合更多頂欄工具與設定" data-i18n-aria="topbar.moreToolsAria" data-tip="展開更多工具：幸運挑選、即時匯率、本地地區、幣別、性能模式、視覺特效與主題" data-i18n-tip="topbar.moreToolsTip">
+            <svg width="16" height="16" class="mobile-more-icon-open" aria-hidden="true" focusable="false"><use href="#ig-icon-more-tools"/></svg>
+            <svg width="16" height="16" class="mobile-more-icon-close" aria-hidden="true" focusable="false"><use href="#ig-icon-close"/></svg>
+            <span class="mobile-more-label" data-i18n="topbar.moreTools">更多</span>
+          </button>
+        </div>
+
+        <div class="topbar-actions" id="topbar-actions">
+          <p class="topbar-mobile-meta" id="mobile-meta-timestamps" data-i18n="brand.loadingMeta">載入資料更新時間中…</p>
+
+          <button type="button" class="btn btn-lucky btn-sm" id="topbar-lucky-btn" data-tooltip="從目前篩選池中隨機抽選一款跨區神價遊戲" data-i18n-tip="topbar.luckyPickTip">
+            <svg width="15" height="15" aria-hidden="true" focusable="false"><use href="#ig-icon-clover"/></svg>
+            <span data-i18n="topbar.luckyPick">幸運挑選</span>
+          </button>
+
+          <div class="fx-pill" id="fx-rate-badge" data-tooltip="即時美元兌新台幣參考匯率（實際扣款依發卡行或 GalaCredit 為準）">
+            <svg width="14" height="14" class="fx-pill-icon" aria-hidden="true" focusable="false"><use href="#ig-icon-fx"/></svg>
+            <span class="fx-pill-label" data-i18n="topbar.fxLabel">匯率</span>
+            <span class="fx-pill-value num" id="fx-rate-value">1 USD ≈ — TWD</span>
+          </div>
+
+          <button type="button" class="btn btn-fx-toggle btn-sm" id="fx-toggle-btn" aria-pressed="true" data-tooltip="切換純 SVG 動態幾何背景、小貓跟隨夥伴、水晶指針游標與點擊粒子特效" data-i18n-tip="topbar.fxToggleTip">
+            <svg width="15" height="15" aria-hidden="true" focusable="false"><use href="#ig-icon-sparkles"/></svg>
+            <span data-i18n="topbar.fxToggle">視覺特效</span>
+          </button>
+
+          <button type="button" class="btn btn-perf-mode btn-sm" id="perf-mode-btn" aria-pressed="false" data-tip="關閉毛玻璃模糊、陰影與動態特效，降低 GPU 與電量消耗 (P)" data-i18n-tip="topbar.perfModeTip">
+            <svg width="15" height="15" aria-hidden="true" focusable="false"><use href="#ig-icon-bolt"/></svg>
+            <span data-i18n="topbar.perfMode">性能模式</span>
+          </button>
+
+          <div class="segmented" id="display-currency-group" role="group" aria-label="基準顯示幣別" data-i18n-aria="topbar.displayCurrencyAria">
+            <button type="button" class="seg-btn is-active" data-display-currency="USD" aria-pressed="true" data-tooltip="表格基準價以美元（USD）顯示" data-i18n-tip="topbar.displayCurrencyUsdTip">USD</button>
+            <button type="button" class="seg-btn" id="display-currency-local-btn" data-display-currency="LOCAL" aria-pressed="false" data-tooltip="表格基準價即時換算為新台幣（TWD）顯示">TWD</button>
+          </div>
+
+          <div class="segmented topbar-theme-group" role="group" aria-label="顯示主題" data-i18n-aria="topbar.themeAria">
+            <button type="button" class="seg-btn is-active" data-theme-choice="auto" aria-pressed="true" aria-label="跟隨系統主題" data-i18n-aria="topbar.themeAutoAria" data-tooltip="自動跟隨作業系統淺色／深色外觀" data-i18n-tip="topbar.themeAutoTip">
+              <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-theme-auto"/></svg>
+              <span data-i18n="topbar.themeAuto">系統</span>
+            </button>
+            <button type="button" class="seg-btn" data-theme-choice="light" aria-pressed="false" aria-label="切換為淺色主題" data-i18n-aria="topbar.themeLightAria" data-tooltip="切換為淺色 Liquid Glass 主題" data-i18n-tip="topbar.themeLightTip">
+              <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-theme-light"/></svg>
+              <span data-i18n="topbar.themeLight">淺色</span>
+            </button>
+            <button type="button" class="seg-btn" data-theme-choice="dark" aria-pressed="false" aria-label="切換為深色主題" data-i18n-aria="topbar.themeDarkAria" data-tooltip="切換為深色 Liquid Glass 主題" data-i18n-tip="topbar.themeDarkTip">
+              <svg width="13" height="13" aria-hidden="true" focusable="false"><use href="#ig-icon-theme-dark"/></svg>
+              <span data-i18n="topbar.themeDark">深色</span>
+            </button>
+          </div>
+
+          <div class="topbar-locale-group">
+            <div class="glass-select-host glass-select-host--region" data-glass-select="region" data-glass-icon="ig-icon-pin">
+              <label for="user-region-select" class="sr-only" data-i18n="topbar.regionAria">選擇本地地區</label>
+              <svg width="14" height="14" class="glass-select-fallback-icon" aria-hidden="true" focusable="false"><use href="#ig-icon-pin"/></svg>
+              <select id="user-region-select" class="topbar-select glass-select-native" aria-label="選擇本地地區" data-i18n-aria="topbar.regionAria" data-tip="切換您的本地地區與幣別（自動偵測依瀏覽器時區，零外連 API）" data-i18n-tip="topbar.regionTip">
+                <option value="auto">自動（台灣 · TWD）</option>
+              </select>
+            </div>
           </div>
 
           <button type="button" class="btn btn-icon-pill btn-shortcuts" id="btn-shortcuts" aria-label="鍵盤快捷鍵一覽（?）" data-i18n-aria="shortcuts.openAria" data-tip="鍵盤快捷鍵一覽（按 ? 開啟）" data-i18n-tip="shortcuts.openTip">
