@@ -1521,19 +1521,19 @@ body.fx-enabled .fx-overlay {
   }
 }
 
-/* 僅在開啟自訂游標、且無任何原生 <dialog open> 時才隱藏系統游標（雙重保護） */
-body.fx-cursor-active:not(.has-open-dialog):not(:has(dialog[open])) {
+/* 僅在開啟自訂游標、且無任何原生 <dialog open> 或 GlassSelect 浮層展開時才隱藏系統游標（多層保護） */
+body.fx-cursor-active:not(.has-open-dialog):not(:has(dialog[open])):not(.has-open-glass-select):not(:has(.glass-select-popover:popover-open)):not(:has(.glass-select-popover.is-fallback-open)) {
   cursor: none;
 }
 
-body.fx-cursor-active:not(.has-open-dialog):not(:has(dialog[open])) a,
-body.fx-cursor-active:not(.has-open-dialog):not(:has(dialog[open])) button,
-body.fx-cursor-active:not(.has-open-dialog):not(:has(dialog[open])) select,
-body.fx-cursor-active:not(.has-open-dialog):not(:has(dialog[open])) summary,
-body.fx-cursor-active:not(.has-open-dialog):not(:has(dialog[open])) label,
-body.fx-cursor-active:not(.has-open-dialog):not(:has(dialog[open])) [role="tab"],
-body.fx-cursor-active:not(.has-open-dialog):not(:has(dialog[open])) input[type="checkbox"],
-body.fx-cursor-active:not(.has-open-dialog):not(:has(dialog[open])) input[type="range"] {
+body.fx-cursor-active:not(.has-open-dialog):not(:has(dialog[open])):not(.has-open-glass-select):not(:has(.glass-select-popover:popover-open)):not(:has(.glass-select-popover.is-fallback-open)) a,
+body.fx-cursor-active:not(.has-open-dialog):not(:has(dialog[open])):not(.has-open-glass-select):not(:has(.glass-select-popover:popover-open)):not(:has(.glass-select-popover.is-fallback-open)) button,
+body.fx-cursor-active:not(.has-open-dialog):not(:has(dialog[open])):not(.has-open-glass-select):not(:has(.glass-select-popover:popover-open)):not(:has(.glass-select-popover.is-fallback-open)) select,
+body.fx-cursor-active:not(.has-open-dialog):not(:has(dialog[open])):not(.has-open-glass-select):not(:has(.glass-select-popover:popover-open)):not(:has(.glass-select-popover.is-fallback-open)) summary,
+body.fx-cursor-active:not(.has-open-dialog):not(:has(dialog[open])):not(.has-open-glass-select):not(:has(.glass-select-popover:popover-open)):not(:has(.glass-select-popover.is-fallback-open)) label,
+body.fx-cursor-active:not(.has-open-dialog):not(:has(dialog[open])):not(.has-open-glass-select):not(:has(.glass-select-popover:popover-open)):not(:has(.glass-select-popover.is-fallback-open)) [role="tab"],
+body.fx-cursor-active:not(.has-open-dialog):not(:has(dialog[open])):not(.has-open-glass-select):not(:has(.glass-select-popover:popover-open)):not(:has(.glass-select-popover.is-fallback-open)) input[type="checkbox"],
+body.fx-cursor-active:not(.has-open-dialog):not(:has(dialog[open])):not(.has-open-glass-select):not(:has(.glass-select-popover:popover-open)):not(:has(.glass-select-popover.is-fallback-open)) input[type="range"] {
   cursor: none;
 }
 
@@ -1555,30 +1555,43 @@ body:has(dialog[open]) .fx-cat-svg * {
   animation-play-state: paused !important;
 }
 
-/* 當 Apple 26 Liquid Glass 下拉浮層（popover="auto" top-layer）展開時，立即恢復系統游標並隱藏被 top-layer 遮擋的水晶游標 */
+/* 當 Apple 26 Liquid Glass 下拉浮層（popover="auto" top-layer 或 fallback）展開時，立即恢復系統游標並隱藏被 top-layer 遮擋的水晶游標 */
 body.has-open-glass-select,
 body.has-open-glass-select *,
 body:has(.glass-select-popover:popover-open),
-body:has(.glass-select-popover:popover-open) * {
-  cursor: auto;
+body:has(.glass-select-popover:popover-open) *,
+body:has(.glass-select-popover.is-fallback-open),
+body:has(.glass-select-popover.is-fallback-open) * {
+  cursor: auto !important;
 }
 
-body.has-open-glass-select .glass-select-trigger,
-body.has-open-glass-select .glass-select-option,
-body.has-open-glass-select .glass-select-search-clear,
-body:has(.glass-select-popover:popover-open) .glass-select-trigger,
-body:has(.glass-select-popover:popover-open) .glass-select-option,
-body:has(.glass-select-popover:popover-open) .glass-select-search-clear {
-  cursor: pointer;
+body.has-open-glass-select :is(a, button:not(:disabled), .glass-select-trigger:not(:disabled), .glass-select-option:not(:disabled), .glass-select-search-clear),
+body.has-open-glass-select :is(a, button:not(:disabled), .glass-select-trigger:not(:disabled), .glass-select-option:not(:disabled), .glass-select-search-clear) *,
+body:has(.glass-select-popover:popover-open) :is(a, button:not(:disabled), .glass-select-trigger:not(:disabled), .glass-select-option:not(:disabled), .glass-select-search-clear),
+body:has(.glass-select-popover:popover-open) :is(a, button:not(:disabled), .glass-select-trigger:not(:disabled), .glass-select-option:not(:disabled), .glass-select-search-clear) *,
+body:has(.glass-select-popover.is-fallback-open) :is(a, button:not(:disabled), .glass-select-trigger:not(:disabled), .glass-select-option:not(:disabled), .glass-select-search-clear),
+body:has(.glass-select-popover.is-fallback-open) :is(a, button:not(:disabled), .glass-select-trigger:not(:disabled), .glass-select-option:not(:disabled), .glass-select-search-clear) * {
+  cursor: pointer !important;
 }
 
-body.has-open-glass-select .glass-select-search-input,
-body:has(.glass-select-popover:popover-open) .glass-select-search-input {
-  cursor: text;
+body.has-open-glass-select :is(button:disabled, .glass-select-trigger:disabled, .glass-select-option:disabled),
+body.has-open-glass-select :is(button:disabled, .glass-select-trigger:disabled, .glass-select-option:disabled) *,
+body:has(.glass-select-popover:popover-open) :is(button:disabled, .glass-select-trigger:disabled, .glass-select-option:disabled),
+body:has(.glass-select-popover:popover-open) :is(button:disabled, .glass-select-trigger:disabled, .glass-select-option:disabled) *,
+body:has(.glass-select-popover.is-fallback-open) :is(button:disabled, .glass-select-trigger:disabled, .glass-select-option:disabled),
+body:has(.glass-select-popover.is-fallback-open) :is(button:disabled, .glass-select-trigger:disabled, .glass-select-option:disabled) * {
+  cursor: not-allowed !important;
+}
+
+body.has-open-glass-select :is(.glass-select-search-input, input[type="text"], input[type="search"], textarea),
+body:has(.glass-select-popover:popover-open) :is(.glass-select-search-input, input[type="text"], input[type="search"], textarea),
+body:has(.glass-select-popover.is-fallback-open) :is(.glass-select-search-input, input[type="text"], input[type="search"], textarea) {
+  cursor: text !important;
 }
 
 body.has-open-glass-select .fx-cursor-svg,
-body:has(.glass-select-popover:popover-open) .fx-cursor-svg {
+body:has(.glass-select-popover:popover-open) .fx-cursor-svg,
+body:has(.glass-select-popover.is-fallback-open) .fx-cursor-svg {
   opacity: 0 !important;
   visibility: hidden !important;
 }

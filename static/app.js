@@ -2050,10 +2050,11 @@ const GLASS_SELECT_DEFAULTS = Object.freeze({
 const glassSelectByEl = new WeakMap();
 const glassSelectInstances = new Set();
 let glassSelectIdSeq = 0;
+let onGlassSelectCursorStateChange = null;
 
-function hasAnyOpenGlassSelect() {
+function hasAnyOpenGlassSelect({ exclude = null } = {}) {
   for (const inst of glassSelectInstances) {
-    if (inst.isOpen()) return true;
+    if (inst !== exclude && inst.isOpen()) return true;
   }
   return false;
 }
@@ -2064,6 +2065,8 @@ function syncGlassSelectCursorGuard() {
   document.body.classList.toggle('has-open-glass-select', anyOpen);
   if (anyOpen) {
     dom.fxCursorSvg?.classList.remove('is-visible', 'is-pressing');
+  } else {
+    onGlassSelectCursorStateChange?.();
   }
 }
 
@@ -2562,6 +2565,9 @@ function mountGlassSelect(selectEl, options = {}) {
   let typeaheadTimer = null;
 
   function isOpen() {
+    if (popoverEl.classList.contains('is-fallback-open')) {
+      return true;
+    }
     if (supportsPopover) {
       try {
         return popoverEl.matches(':popover-open');
@@ -2940,6 +2946,7 @@ function mountGlassSelect(selectEl, options = {}) {
       try {
         if (!popoverEl.matches(':popover-open')) {
           popoverEl.showPopover();
+          syncGlassSelectCursorGuard();
         } else {
           onOpenedState();
         }
@@ -2959,6 +2966,8 @@ function mountGlassSelect(selectEl, options = {}) {
       try {
         if (popoverEl.matches(':popover-open')) {
           popoverEl.hidePopover();
+          popoverEl.classList.remove('is-fallback-open');
+          syncGlassSelectCursorGuard();
           if (restoreFocus && triggerBtn.isConnected) {
             triggerBtn.focus({ preventScroll: true });
           }
@@ -3081,10 +3090,22 @@ function mountGlassSelect(selectEl, options = {}) {
     }
   });
 
+  popoverEl.addEventListener('beforetoggle', (event) => {
+    if (event.newState === 'open') {
+      document.body?.classList?.toggle('has-open-glass-select', true);
+      dom.fxCursorSvg?.classList.remove('is-visible', 'is-pressing');
+    } else if (event.newState === 'closed') {
+      queueMicrotask(() => {
+        syncGlassSelectCursorGuard();
+      });
+    }
+  });
+
   popoverEl.addEventListener('toggle', (event) => {
     if (event.newState === 'open') {
       onOpenedState();
     } else {
+      popoverEl.classList.remove('is-fallback-open');
       onClosedState({ restoreFocus: false });
     }
   });
@@ -3166,6 +3187,7 @@ function mountGlassSelect(selectEl, options = {}) {
       hostEl.classList.remove('is-enhanced');
       glassSelectByEl.delete(selectEl);
       glassSelectInstances.delete(instance);
+      syncGlassSelectCursorGuard();
     },
   };
 
@@ -4527,19 +4549,30 @@ const fxEngine = (() => {
     if (dialogOpen || selectOpen) {
       stopAutoScroll();
       dom.fxCursorSvg?.classList.remove('is-visible', 'is-pressing');
-    } else if (pointerVisible) {
-      dom.fxCursorSvg?.classList.add('is-visible');
+    } else if (pointerVisible && dom.fxCursorSvg) {
+      dom.fxCursorSvg.style.transform = `translate3d(${pointerX.toFixed(1)}px, ${pointerY.toFixed(1)}px, 0)`;
+      dom.fxCursorSvg.classList.add('is-visible');
     }
   }
 
   function handlePointerMove(event) {
     if (!active || event.pointerType !== 'mouse') return;
     if (hasAnyOpenDialog()) {
+      pointerX = event.clientX;
+      pointerY = event.clientY;
+      pointerVisible = true;
+      lastSparkleX = pointerX;
+      lastSparkleY = pointerY;
       stopAutoScroll();
       syncDialogCursorGuard();
       return;
     }
     if (hasAnyOpenGlassSelect()) {
+      pointerX = event.clientX;
+      pointerY = event.clientY;
+      pointerVisible = true;
+      lastSparkleX = pointerX;
+      lastSparkleY = pointerY;
       stopAutoScroll();
       syncGlassSelectCursorGuard();
       return;
@@ -4593,7 +4626,7 @@ const fxEngine = (() => {
   // 僅於自訂鼠標啟用且無 <dialog> 開啟、且非 a[href] 連結時攔截系統醜黑四向游標並啟動平滑自動捲動；
   // 支援單擊鎖定與按住拖曳雙手勢，並 100% 保留中鍵點擊連結開新分頁與特效關閉時原生態行為
   function handleMouseDown(event) {
-    if (!active || hasAnyOpenDialog()) return;
+    if (!active || hasAnyOpenDialog() || hasAnyOpenGlassSelect()) return;
 
     if (autoScrollActive && autoScrollMode === 'locked') {
       event.preventDefault();
@@ -4650,12 +4683,17 @@ const fxEngine = (() => {
   function handlePointerDown(event) {
     if (!active) return;
     if (autoScrollActive) return;
-    if (event.button === 1 && event.pointerType === 'mouse' && !hasAnyOpenDialog()) {
+    if (
+      event.button === 1 &&
+      event.pointerType === 'mouse' &&
+      !hasAnyOpenDialog() &&
+      !hasAnyOpenGlassSelect()
+    ) {
       syncCursorActiveState();
       return;
     }
     if (event.button !== 0) return;
-    if (event.pointerType === 'mouse' && !hasAnyOpenDialog()) {
+    if (event.pointerType === 'mouse' && !hasAnyOpenDialog() && !hasAnyOpenGlassSelect()) {
       dom.fxCursorSvg?.classList.add('is-pressing');
       const semantic = detectClickSemantic(event.target);
       spawnClickBurst(event.clientX, event.clientY, semantic);
@@ -4672,6 +4710,7 @@ const fxEngine = (() => {
   function handleWindowFocus() {
     syncCursorActiveState();
     syncDialogCursorGuard();
+    syncGlassSelectCursorGuard();
   }
 
   function handleWindowBlur() {
@@ -4728,6 +4767,7 @@ const fxEngine = (() => {
       }
     }
     syncDialogCursorGuard();
+    syncGlassSelectCursorGuard();
   }
 
   function bind() {
@@ -4769,7 +4809,9 @@ const fxEngine = (() => {
     applyState();
   }
 
-  return { bind, applyState, canRunMotionFx, triggerCatReaction };
+  onGlassSelectCursorStateChange = syncCursorActiveState;
+
+  return { bind, applyState, canRunMotionFx, triggerCatReaction, syncCursorActiveState };
 })();
 
 /* ==========================================================================
@@ -5133,6 +5175,7 @@ function applyLang(nextLang, { persist = true, rerender = true } = {}) {
   renderUserRegionOptions();
   syncUserRegionUi();
   refreshAllGlassSelects();
+  syncGlassSelectCursorGuard();
   if (dom.fxToggleBtn && state.perfMode) {
     dom.fxToggleBtn.setAttribute('data-tooltip', t('topbar.fxSuppressedTip'));
   }
@@ -9099,11 +9142,13 @@ function bindLightDismissDialog(dialogEl, closeButtons = []) {
     glassTooltip.hide();
     closeAllGlassSelects({ restoreFocus: false });
     syncDialogCursorGuard();
+    syncGlassSelectCursorGuard();
   });
   dialogEl.addEventListener('cancel', () => {
     glassTooltip.hide();
     closeAllGlassSelects({ restoreFocus: false });
     syncDialogCursorGuard();
+    syncGlassSelectCursorGuard();
   });
 
   if (typeof MutationObserver !== 'undefined') {

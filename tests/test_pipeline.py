@@ -3868,6 +3868,400 @@ class TestGlassSelectNoHScrollAndShortcuts(unittest.TestCase):
         # 確認零 SVG <filter>
         self.assertNotRegex(self.html_no_comments, r"<(?:filter|feGaussianBlur)\b")
 
+    def test_glass_select_cursor_visibility_css_and_sync_regression(self) -> None:
+        """回歸測試：展開語言選單或任一 GlassSelect 浮層時，禁止 cursor: none 殘留，且強制恢復系統游標並與 JS 精準同步。"""
+        def split_top_level_selectors(sel_text: str) -> list[str]:
+            parts: list[str] = []
+            buf: list[str] = []
+            depth = 0
+            for ch in sel_text:
+                if ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth = max(0, depth - 1)
+                if ch == "," and depth == 0:
+                    item = "".join(buf).strip()
+                    if item:
+                        parts.append(item)
+                    buf = []
+                else:
+                    buf.append(ch)
+            tail = "".join(buf).strip()
+            if tail:
+                parts.append(tail)
+            return parts
+
+        # 1. 所有 cursor: none 的 CSS 規則（含 body.fx-cursor-active 及其子元素）皆必須從源頭排除 GlassSelect 開啟狀態
+        cursor_none_selectors: list[str] = []
+        cursor_auto_blocks: list[tuple[str, str]] = []
+        cursor_pointer_blocks: list[tuple[str, str]] = []
+        cursor_text_blocks: list[tuple[str, str]] = []
+        hide_fx_cursor_blocks: list[tuple[str, str]] = []
+
+        for raw_block in self.css_no_comments.split("}"):
+            if "{" not in raw_block:
+                continue
+            sel, body = raw_block.rsplit("{", 1)
+            sel_clean = sel.strip()
+            body_clean = body.strip()
+            if re.search(r"\bcursor\s*:\s*none\b", body_clean):
+                for s in split_top_level_selectors(sel_clean):
+                    cursor_none_selectors.append(s)
+            if "has-open-glass-select" in sel_clean and re.search(r"\bcursor\s*:\s*auto\s*!important", body_clean):
+                cursor_auto_blocks.append((sel_clean, body_clean))
+            if "has-open-glass-select" in sel_clean and re.search(r"\bcursor\s*:\s*pointer\s*!important", body_clean):
+                cursor_pointer_blocks.append((sel_clean, body_clean))
+            if "has-open-glass-select" in sel_clean and re.search(r"\bcursor\s*:\s*text\s*!important", body_clean):
+                cursor_text_blocks.append((sel_clean, body_clean))
+            if "has-open-glass-select" in sel_clean and ".fx-cursor-svg" in sel_clean:
+                hide_fx_cursor_blocks.append((sel_clean, body_clean))
+
+        self.assertGreaterEqual(
+            len(cursor_none_selectors),
+            9,
+            "應涵蓋 body.fx-cursor-active 本體與 8 類互動元素的 cursor: none 選擇器",
+        )
+        required_exclusions = (
+            ":not(.has-open-dialog)",
+            ":not(:has(dialog[open]))",
+            ":not(.has-open-glass-select)",
+            ":not(:has(.glass-select-popover:popover-open))",
+            ":not(:has(.glass-select-popover.is-fallback-open))",
+        )
+        for sel in cursor_none_selectors:
+            self.assertIn("body.fx-cursor-active", sel, f"非預期 cursor: none 選擇器：{sel}")
+            for excl in required_exclusions:
+                self.assertIn(
+                    excl,
+                    sel,
+                    f"隱藏原生游標的規則遺漏排除條件 {excl}，將導致展開選單時游標消失：{sel}",
+                )
+
+        # 2. 開啟 GlassSelect 時恢復系統游標的規則必須具備 !important 且覆蓋三種開啟條件與內外部元素
+        self.assertTrue(cursor_auto_blocks, "缺少展開 GlassSelect 時恢復 cursor: auto !important 的規則")
+        merged_auto_sel = "\n".join(s for s, _ in cursor_auto_blocks)
+        for tok in (
+            "body.has-open-glass-select",
+            "body:has(.glass-select-popover:popover-open)",
+            "body:has(.glass-select-popover.is-fallback-open)",
+        ):
+            self.assertIn(tok, merged_auto_sel, f"cursor: auto !important 規則缺少條件：{tok}")
+
+        self.assertTrue(cursor_pointer_blocks, "缺少展開 GlassSelect 時恢復 cursor: pointer !important 的規則")
+        merged_ptr_sel = "\n".join(s for s, _ in cursor_pointer_blocks)
+        for tok in (
+            "body.has-open-glass-select",
+            "body:has(.glass-select-popover:popover-open)",
+            "body:has(.glass-select-popover.is-fallback-open)",
+            ".glass-select-trigger",
+            ".glass-select-option",
+            ".glass-select-search-clear",
+            "button",
+            "a",
+        ):
+            self.assertIn(tok, merged_ptr_sel, f"cursor: pointer !important 規則缺少目標：{tok}")
+
+        self.assertTrue(cursor_text_blocks, "缺少展開 GlassSelect 時恢復 cursor: text !important 的規則")
+        merged_txt_sel = "\n".join(s for s, _ in cursor_text_blocks)
+        for tok in (
+            "body.has-open-glass-select",
+            "body:has(.glass-select-popover:popover-open)",
+            "body:has(.glass-select-popover.is-fallback-open)",
+            ".glass-select-search-input",
+        ):
+            self.assertIn(tok, merged_txt_sel, f"cursor: text !important 規則缺少目標：{tok}")
+
+        self.assertTrue(hide_fx_cursor_blocks, "缺少展開 GlassSelect 時隱藏自訂水晶游標的規則")
+        merged_hide_sel = "\n".join(s for s, _ in hide_fx_cursor_blocks)
+        self.assertIn(".glass-select-popover:popover-open", merged_hide_sel)
+        self.assertIn(".glass-select-popover.is-fallback-open", merged_hide_sel)
+
+        # 3. Node VM 動態實測：原生 Popover 模式與 Fallback 模式下，開合/選選項/Esc/外部關閉/銷毀皆精準同步 has-open-glass-select
+        node_script = r"""
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const [staticDir] = process.argv.slice(2);
+
+class MiniClassList {
+  constructor() { this.set = new Set(); }
+  add(...cs) { cs.forEach((c) => c && this.set.add(c)); }
+  remove(...cs) { cs.forEach((c) => this.set.delete(c)); }
+  toggle(c, force) {
+    const next = force === undefined ? !this.set.has(c) : Boolean(force);
+    if (next) this.set.add(c); else this.set.delete(c);
+    return next;
+  }
+  contains(c) { return this.set.has(c); }
+}
+
+class PopoverEl {
+  constructor(tag) {
+    this.tagName = String(tag).toUpperCase();
+    this.children = [];
+    this.parentNode = null;
+    this.attributes = new Map();
+    this.listeners = new Map();
+    this.dataset = {};
+    this.style = { setProperty() {} };
+    this.classList = new MiniClassList();
+    this.hidden = false;
+    this.disabled = false;
+    this.tabIndex = 0;
+    this.value = '';
+    this.textContent = '';
+    this.isConnected = true;
+    this._popoverOpen = false;
+  }
+  get id() { return this.attributes.get('id') || ''; }
+  set id(v) { this.attributes.set('id', String(v)); }
+  get popover() { return this.attributes.get('popover') ?? null; }
+  set popover(v) { this.attributes.set('popover', String(v)); }
+  get className() { return Array.from(this.classList.set).join(' '); }
+  set className(v) {
+    this.classList = new MiniClassList();
+    String(v || '').split(/\s+/).filter(Boolean).forEach((c) => this.classList.add(c));
+  }
+  get options() {
+    return this.children.filter((c) => c.tagName === 'OPTION');
+  }
+  setAttribute(k, v) {
+    this.attributes.set(k, String(v));
+    if (k === 'class') this.className = v;
+  }
+  getAttribute(k) { return this.attributes.has(k) ? this.attributes.get(k) : null; }
+  removeAttribute(k) { this.attributes.delete(k); }
+  hasAttribute(k) { return this.attributes.has(k); }
+  append(...nodes) {
+    for (const n of nodes) {
+      if (!n) continue;
+      if (n.tagName === '#FRAGMENT') { this.append(...n.children); continue; }
+      n.parentNode = this;
+      this.children.push(n);
+    }
+  }
+  replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
+  remove() {
+    if (!this.parentNode) return;
+    const idx = this.parentNode.children.indexOf(this);
+    if (idx >= 0) this.parentNode.children.splice(idx, 1);
+    this.parentNode = null;
+  }
+  addEventListener(type, fn) {
+    if (!this.listeners.has(type)) this.listeners.set(type, []);
+    this.listeners.get(type).push(fn);
+  }
+  removeEventListener(type, fn) {
+    const arr = this.listeners.get(type);
+    if (!arr) return;
+    const idx = arr.indexOf(fn);
+    if (idx >= 0) arr.splice(idx, 1);
+  }
+  dispatchEvent(ev) {
+    const list = this.listeners.get(ev.type) || [];
+    for (const fn of [...list]) fn(ev);
+    return true;
+  }
+  closest(sel) {
+    let cur = this;
+    while (cur) {
+      if (sel === '.glass-select-host' && cur.classList.contains('glass-select-host')) return cur;
+      if (sel === 'dialog' && cur.tagName === 'DIALOG') return cur;
+      cur = cur.parentNode;
+    }
+    return null;
+  }
+  contains(other) {
+    let cur = other;
+    while (cur) {
+      if (cur === this) return true;
+      cur = cur.parentNode;
+    }
+    return false;
+  }
+  matches(sel) {
+    if (sel === ':popover-open') return this._popoverOpen;
+    return false;
+  }
+  showPopover() {
+    if (this._failShowPopover) throw new Error('Simulated showPopover failure');
+    if (this._popoverOpen) return;
+    this.dispatchEvent({ type: 'beforetoggle', oldState: 'closed', newState: 'open' });
+    this._popoverOpen = true;
+    queueMicrotask(() => {
+      this.dispatchEvent({ type: 'toggle', oldState: 'closed', newState: 'open' });
+    });
+  }
+  hidePopover() {
+    if (!this._popoverOpen) return;
+    this.dispatchEvent({ type: 'beforetoggle', oldState: 'open', newState: 'closed' });
+    this._popoverOpen = false;
+    queueMicrotask(() => {
+      this.dispatchEvent({ type: 'toggle', oldState: 'open', newState: 'closed' });
+    });
+  }
+  focus() {}
+  blur() {}
+  getBoundingClientRect() { return { left: 900, right: 1060, top: 20, bottom: 52, width: 160, height: 32 }; }
+}
+
+const bodyEl = new PopoverEl('body');
+const docListeners = new Map();
+globalThis.Node = PopoverEl;
+globalThis.Element = PopoverEl;
+globalThis.HTMLElement = PopoverEl;
+globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+globalThis.window = {
+  innerWidth: 1280,
+  innerHeight: 800,
+  location: { hostname: 'superboy234.github.io', origin: 'https://superboy234.github.io' },
+  matchMedia: () => ({ matches: false, addEventListener() {} }),
+  addEventListener() {},
+  removeEventListener() {},
+};
+globalThis.requestAnimationFrame = (cb) => cb();
+globalThis.document = {
+  documentElement: { dataset: {}, lang: 'zh-Hant' },
+  body: bodyEl,
+  activeElement: null,
+  createElement: (tag) => new PopoverEl(tag),
+  createElementNS: (_ns, tag) => new PopoverEl(tag),
+  createDocumentFragment: () => new PopoverEl('#fragment'),
+  getElementById: () => null,
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  addEventListener(type, fn) {
+    if (!docListeners.has(type)) docListeners.set(type, []);
+    docListeners.get(type).push(fn);
+  },
+  removeEventListener(type, fn) {
+    const arr = docListeners.get(type);
+    if (!arr) return;
+    const idx = arr.indexOf(fn);
+    if (idx >= 0) arr.splice(idx, 1);
+  },
+};
+
+globalThis.__IG_TEST_MODE__ = true;
+await import(pathToFileURL(path.join(staticDir, 'app.js')).href);
+const eng = globalThis.__IG_STATIC_ENGINE__;
+
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+const host = new PopoverEl('div');
+host.className = 'glass-select-host';
+host.dataset.glassSelect = 'lang';
+const sel = new PopoverEl('select');
+sel.id = 'lang-select';
+for (const code of ['zh-Hant', 'zh-Hans', 'en', 'ja']) {
+  const o = new PopoverEl('option');
+  o.value = code;
+  o.textContent = code;
+  sel.append(o);
+}
+sel.value = 'zh-Hant';
+host.append(sel);
+bodyEl.append(host);
+
+const inst = eng.mountGlassSelect(sel);
+const beforeOpen = bodyEl.classList.contains('has-open-glass-select');
+
+// 1. 原生 Popover 開啟 -> 點選選項（英文）收合
+inst.open();
+const usedNativePopover = inst.popoverEl._popoverOpen === true && !inst.popoverEl.classList.contains('is-fallback-open');
+const afterOpenImmediate = bodyEl.classList.contains('has-open-glass-select');
+await flush();
+const afterOpenToggle = bodyEl.classList.contains('has-open-glass-select');
+const enBtn = inst.listEl.children.find((n) => n.dataset?.value === 'en');
+enBtn.dispatchEvent({ type: 'click', preventDefault() {}, stopPropagation() {} });
+const afterSelectImmediate = bodyEl.classList.contains('has-open-glass-select');
+await flush();
+const afterSelectToggle = bodyEl.classList.contains('has-open-glass-select');
+
+// 2. 原生 Popover 開啟 -> Esc 關閉
+inst.open();
+await flush();
+const openBeforeEsc = bodyEl.classList.contains('has-open-glass-select');
+inst.popoverEl.dispatchEvent({ type: 'keydown', key: 'Escape', preventDefault() {}, stopPropagation() {} });
+const afterEscImmediate = bodyEl.classList.contains('has-open-glass-select');
+await flush();
+const afterEscToggle = bodyEl.classList.contains('has-open-glass-select');
+
+// 3. 原生 Popover 模擬外部點擊 light-dismiss（直接 hidePopover）
+inst.open();
+await flush();
+const openBeforeDismiss = bodyEl.classList.contains('has-open-glass-select');
+inst.popoverEl.hidePopover();
+await flush();
+const afterDismiss = bodyEl.classList.contains('has-open-glass-select');
+
+// 4. Fallback 模式（showPopover 拋錯退回 is-fallback-open）開合與銷毀
+inst.popoverEl._failShowPopover = true;
+inst.open();
+const fallbackOpenBody = bodyEl.classList.contains('has-open-glass-select');
+const fallbackIsOpen = inst.isOpen();
+inst.close({ restoreFocus: false });
+const fallbackClosedBody = bodyEl.classList.contains('has-open-glass-select');
+const fallbackClosedIsOpen = inst.isOpen();
+
+// 5. 開啟狀態下直接 destroy() 不可殘留 body class
+inst.open();
+const openBeforeDestroy = bodyEl.classList.contains('has-open-glass-select');
+inst.destroy();
+const afterDestroy = bodyEl.classList.contains('has-open-glass-select');
+
+process.stdout.write(JSON.stringify({
+  beforeOpen,
+  usedNativePopover,
+  afterOpenImmediate,
+  afterOpenToggle,
+  afterSelectImmediate,
+  afterSelectToggle,
+  selectedValue: sel.value,
+  openBeforeEsc,
+  afterEscImmediate,
+  afterEscToggle,
+  openBeforeDismiss,
+  afterDismiss,
+  fallbackOpenBody,
+  fallbackIsOpen,
+  fallbackClosedBody,
+  fallbackClosedIsOpen,
+  openBeforeDestroy,
+  afterDestroy,
+}));
+"""
+        with tempfile.TemporaryDirectory(prefix="ig_glass_cursor_") as tmp:
+            script_path = Path(tmp) / "test_glass_cursor.mjs"
+            script_path.write_text(node_script, encoding="utf-8")
+            proc = subprocess.run(
+                ["node", str(script_path), str(STATIC_DIR)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=15,
+            )
+        self.assertEqual(proc.returncode, 0, f"Node VM GlassSelect 游標同步測試失敗：\n{proc.stderr}\n{proc.stdout}")
+        out = json.loads(proc.stdout.strip())
+        self.assertFalse(out["beforeOpen"])
+        self.assertTrue(out["usedNativePopover"])
+        self.assertTrue(out["afterOpenImmediate"])
+        self.assertTrue(out["afterOpenToggle"])
+        self.assertFalse(out["afterSelectImmediate"])
+        self.assertFalse(out["afterSelectToggle"])
+        self.assertEqual(out["selectedValue"], "en")
+        self.assertTrue(out["openBeforeEsc"])
+        self.assertFalse(out["afterEscImmediate"])
+        self.assertFalse(out["afterEscToggle"])
+        self.assertTrue(out["openBeforeDismiss"])
+        self.assertFalse(out["afterDismiss"])
+        self.assertTrue(out["fallbackOpenBody"])
+        self.assertTrue(out["fallbackIsOpen"])
+        self.assertFalse(out["fallbackClosedBody"])
+        self.assertFalse(out["fallbackClosedIsOpen"])
+        self.assertTrue(out["openBeforeDestroy"])
+        self.assertFalse(out["afterDestroy"])
+
     def test_node_vm_glass_select_language_search_sync_and_shortcuts(self) -> None:
         """透過 Node VM 實測 GlassSelect 語言雙語選單、多語搜尋過濾、DOM 同步與全域鍵盤快捷鍵系統。"""
         node_script = r"""
